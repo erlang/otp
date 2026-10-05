@@ -1420,12 +1420,12 @@ static int send_request_to_worker(AddrByte *pr, int rsize, Worker *pw)
     AddrByte hdr[PACKET_BYTES];
 
     PUT_PACKET_BYTES(hdr, rsize);
-    if (write_exact(pw->writeto, hdr, PACKET_BYTES) < 0) { 
-	warning("Unable to write to child process.");
+    if (write_exact(pw->writeto, hdr, PACKET_BYTES) != PACKET_BYTES) {
+	warning("Unable to write to child process, errno %d.", (int) errno);
 	return -1;
     }
-    if (write_exact(pw->writeto, (AddrByte *) pr, rsize) < 0) { 
-	warning("Unable to write to child process.");
+    if (write_exact(pw->writeto, (AddrByte *) pr, rsize) != rsize) {
+	warning("Unable to write to child process, errno %d.", (int) errno);
 	return -1;
     }
     return 0;
