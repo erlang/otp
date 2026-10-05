@@ -286,11 +286,11 @@ typedef struct {
     int que_size;
 } Worker;
 
-int num_busy_workers;
-int num_free_workers;
-int num_stalled_workers;
-int max_workers;
-int greedy_threshold;
+int num_busy_workers = 0;
+int num_free_workers = 0;
+int num_stalled_workers = 0;
+int max_workers = 0;
+int greedy_threshold = 0;
 Worker *busy_workers;  /* Workers doing any job that someone really is 
 			  interested in */
 Worker *free_workers;  /* Really free workers */
@@ -407,6 +407,16 @@ static int send_request_to_worker(AddrByte *pr, int rsize, Worker *pw);
 #endif
 
 #define ERL_DBG_LVL_ENV_VAR "ERL_INET_GETHOST_DEBUG"
+
+#define NOF_W 3
+/* It's important that the free workers list is handled first */
+Worker ** const workers[NOF_W] =
+    {&free_workers, &busy_workers, &stalled_workers};
+int * const wsizes[NOF_W] =
+    {&num_free_workers, &num_busy_workers, &num_stalled_workers};
+int (* const handlers[NOF_W])(int) =
+    {&handle_io_free, &handle_io_busy, &handle_io_stalled};
+
 
 static int
 get_env_debug_level(void)
@@ -739,14 +749,8 @@ static void main_loop(void)
 #endif
     int new_data;
     int save_serial;
-    /* It's important that the free workers list is handled first */
-    Worker *workers[3] = {free_workers, busy_workers, stalled_workers};
-    int *wsizes[3] = {&num_free_workers, &num_busy_workers,
-		      &num_stalled_workers};
-    int (*handlers[3])(int) = {&handle_io_free, &handle_io_busy, 
-			       &handle_io_stalled};
     Worker *cw;
-    AddrByte domainbuff[DOMAINNAME_MAX];
+    static AddrByte domainbuff[DOMAINNAME_MAX];
 
 #ifdef WIN32
 
@@ -775,9 +779,9 @@ static void main_loop(void)
 #ifdef WIN32
 	num_handles = 0;
 	handles[num_handles++] = event_mesq(from_erlang);
-	for (w = 0; w < 3; ++w) {
+	for (w = 0; w < NOF_W; ++w) {
 	    for (i = 0; i < *wsizes[w]; ++i) {
-		handles[num_handles++] = event_mesq(workers[w][i].readfrom);
+		handles[num_handles++] = event_mesq((*workers[w])[i].readfrom);
 	    }
 	}
 
@@ -803,12 +807,14 @@ static void main_loop(void)
 	max_fd = 0;
 	FD_ZERO(&fds);
 	FD_SET(0,&fds);
-	for (w = 0; w < 3; ++w) {
+	for (w = 0; w < NOF_W; ++w) {
 	    for (i = 0; i < *wsizes[w]; ++i) {
-		FD_SET(workers[w][i].readfrom,&fds);
-		if (workers[w][i].readfrom > max_fd) {
-		    max_fd =  workers[w][i].readfrom;
-		}
+                int fd = (*workers[w])[i].readfrom;
+                if (fd < 0 || FD_SETSIZE <= fd) {
+                    fatal("File descriptor out of FD_SETSIZE range: %d.", fd);
+                }
+		FD_SET(fd,&fds);
+		if (fd > max_fd) max_fd = fd;
 	    }
 	}
 	for (;;) {
@@ -822,9 +828,13 @@ static void main_loop(void)
 	    }
 	    break;
 	}
-	for (w = 0; w < 3; ++w) {
+	for (w = 0; w < NOF_W; ++w) {
 	    for (i = 0; i < *wsizes[w]; ++i) {
-		if (FD_ISSET(workers[w][i].readfrom, &fds)) {
+                int fd = (*workers[w])[i].readfrom;
+                if (fd < 0 || max_fd < fd) {
+                    fatal("File descriptor out of max_fd range: %d.", fd);
+                }
+		if (FD_ISSET(fd, &fds)) {
 		    int hres = (*handlers[w])(i);
 		    if (hres < 0) {
 			return;
@@ -907,13 +917,13 @@ static void main_loop(void)
 #endif
 			debug_level = tmp_debug_level;
 			DEBUGF(debug_level, ("debug_level = %d", debug_level));
-			for (w = 0; w < 3; ++w) {
+			for (w = 0; w < NOF_W; ++w) {
 			    for (i = 0; i < *wsizes[w]; i++) {
 				int res;
 #ifdef WIN32
 				QueItem *m;
 #endif
-				cw = &(workers[w][i]);
+				cw = &(*workers[w])[i];
 #ifdef WIN32
 				m = ALLOC(sizeof(QueItem) - 1 + qi->req_size);
 				memcpy(m->request, qi->request,
@@ -928,7 +938,8 @@ static void main_loop(void)
 				if (res != 0) {
 				    kill_worker(cw);
 				    (*wsizes[w])--;
-				    *cw = workers[w][*wsizes[w]];
+				    *cw = (*workers[w])[*wsizes[w]];
+                                    i--; /* Take this worker next */
 				}
 			    }
 			}
@@ -1041,14 +1052,23 @@ static void main_loop(void)
 
 static void init_workers(int max)
 {
+    size_t alloc_size;
     max_workers = max;
     num_busy_workers = 0;
     num_free_workers = 0;
     num_stalled_workers = 0;
 
-    busy_workers = ALLOC(sizeof(Worker) * max_workers);
-    free_workers = ALLOC(sizeof(Worker) * max_workers);
-    stalled_workers = ALLOC(sizeof(Worker) * max_workers);
+    alloc_size = sizeof(Worker) * max_workers;
+    busy_workers = ALLOC(alloc_size);
+    free_workers = ALLOC(alloc_size);
+    stalled_workers = ALLOC(alloc_size);
+
+#ifdef DEBUG
+    memset(busy_workers, 0, alloc_size);
+    memset(free_workers, 0, alloc_size);
+    memset(stalled_workers, 0, alloc_size);;
+#endif
+
 #ifndef WIN32
     init_signals();
 #endif
@@ -1066,23 +1086,29 @@ static void kill_worker(Worker *pw)
 static void kill_worker(Worker *pw)
 {
     fd_set fds;
+    int fd;
     struct timeval tmo;
     int selret;
     static char buff[1024];
 
-    DEBUGF(3,("Killing worker[%ld] with fd %d, serial %d", 
+    fd = pw->readfrom;
+
+    DEBUGF(3,("Killing worker[%ld] with fd %d, serial %d",
 	      (long) pw->pid,
-	      (int) pw->readfrom, 
+	      (int) fd,
 	      (int) pw->serial));
     kill(pw->pid, SIGUSR1);
-    /* This is all just to check that the child died, not 
-       really necessary */
+    /* This is all just to check that the child died, not
+     * really necessary */
+    if (fd < 0 || FD_SETSIZE <= fd) {
+        fatal("File descriptor to kill is out of FD_SETSIZE range: %d.", fd);
+    }
+    FD_ZERO(&fds);
+    FD_SET(fd, &fds);
+    tmo.tv_usec=0;
+    tmo.tv_sec = CHILDWAIT_TMO;
     for(;;) {
-	FD_ZERO(&fds);
-	FD_SET(pw->readfrom, &fds);
-	tmo.tv_usec=0;
-	tmo.tv_sec = CHILDWAIT_TMO;
-	selret = select(pw->readfrom+1, &fds, NULL, NULL, &tmo);
+	selret = select(fd+1, &fds, NULL, NULL, &tmo);
 	if (selret < 0) {
 	    if (errno != EINTR) {
 		warning("Unable to select on dying child file descriptor, "
@@ -1095,7 +1121,7 @@ static void kill_worker(Worker *pw)
 	    break;
 	} else {
 	    int ret;
-	    if ((ret = read(pw->readfrom, buff, 1024)) < 0) {
+	    if ((ret = read(fd, buff, 1024)) < 0) {
 		if (errno != EINTR) {
 		    warning("Child file descriptor not closed properly, "
 			    "errno = %d", errno);
@@ -1108,7 +1134,7 @@ static void kill_worker(Worker *pw)
 	}
     }
     /* Waiting is done by signal handler... */
-    close(pw->readfrom);
+    close(fd);
     close(pw->writeto);
     pw->state = WORKER_EMPTY;
     /* Leave rest as is... */
@@ -1119,13 +1145,19 @@ static void kill_all_workers(void)
 {
     int i;
     for (i = 0; i < num_busy_workers; ++i) {
-	kill(busy_workers[i].pid, SIGUSR1);
+        if (busy_workers[i].state != WORKER_EMPTY) {
+            kill(busy_workers[i].pid, SIGUSR1);
+        }
     }
     for (i = 0; i < num_free_workers; ++i) {
-	kill(free_workers[i].pid, SIGUSR1);
+        if (free_workers[i].state != WORKER_EMPTY) {
+            kill(free_workers[i].pid, SIGUSR1);
+        }
     }
     for (i = 0; i < num_stalled_workers; ++i) {
-	kill(stalled_workers[i].pid, SIGUSR1);
+        if (stalled_workers[i].state != WORKER_EMPTY) {
+            kill(stalled_workers[i].pid, SIGUSR1);
+        }
     }
 }
 #endif /* !WIN32 */
@@ -1670,14 +1702,12 @@ static int create_worker(Worker *pworker, int save_que)
 static void close_all_worker_fds(void) 
 {
     int w,i;
-    Worker *workers[3] = {free_workers, busy_workers, stalled_workers};
-    int wsizes[3] = {num_free_workers, num_busy_workers,
-		      num_stalled_workers};
-    for (w = 0; w < 3; ++w) {
-	for (i = 0; i < wsizes[w]; ++i) {
-	    if (workers[w][i].state != WORKER_EMPTY) {
-		close(workers[w][i].readfrom);
-		close(workers[w][i].writeto);
+    for (w = 0; w < NOF_W; ++w) {
+	for (i = 0; i < *wsizes[w]; ++i) {
+            Worker *cw = &(*workers[w])[i];
+	    if (cw->state != WORKER_EMPTY) {
+		close(cw->readfrom);
+		close(cw->writeto);
 	    }
 	}
     }
