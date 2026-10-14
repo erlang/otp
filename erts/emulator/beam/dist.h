@@ -474,7 +474,7 @@ extern int erts_dsig_prepare(ErtsDSigSendContext *,
 void erts_dist_print_procs_suspended_on_de(fmtfn_t to, void *to_arg);
 int erts_auto_connect(DistEntry* dep, Process *proc, ErtsProcLocks proc_locks);
 
-Uint erts_ttb_iov_size(int use_termv, Sint vlen, Uint fragments);
+size_t erts_ttb_iov_size(int use_termv, Sint vlen, Uint fragments);
 void erts_ttb_iov_init(TTBEncodeContext *ctx, int use_termv, char *ptr,
                        Sint vlen, Uint fragments, Uint fragments_size);
 
