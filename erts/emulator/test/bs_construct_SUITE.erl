@@ -1053,7 +1053,7 @@ append_unit_16(Bin) ->
 bs_append_overflow(_Config) ->
     Memsize = memsize(),
     io:format("Memsize = ~w Bytes~n", [Memsize]),
-    case erlang:system_info(wordsize) of
+    case erlang:system_info({wordsize,external}) of
 	8 ->
             %% Not possible to test on a 64-bit computer.
 	    {skip, "64-bit architecture"};
