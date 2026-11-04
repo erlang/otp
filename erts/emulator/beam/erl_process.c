@@ -6057,6 +6057,10 @@ init_scheduler_data(ErtsSchedulerData* esdp, int num,
         runq->scheduler = esdp;
     }
 
+#if !HEAP_ON_C_STACK
+    esdp->tmp_heap_top = esdp->tmp_heap;
+#endif
+
     init_scheduler_registers(esdp);
 
     esdp->dirty_shadow_process = shadow_proc;
@@ -11579,7 +11583,8 @@ sched_sig_sys_task(Process *c_p, void *vst, int *redsp, ErlHeapFragment **bp)
 	    notify_sys_task_executed(c_p, st, am_false, 1);
 	else if (fail_state & ERTS_PSFLG_DIRTY_RUNNING) {
 	    int i, arity = 2;
-	    Eterm heap[1 + 2 + ERTS_MAX_PROC_SYS_TASK_ARGS];
+            DeclareUseTmpHeap(heap, 1 + 2 + ERTS_MAX_PROC_SYS_TASK_ARGS);
+
 	    heap[1] = st->reply_tag;
 	    heap[2] = st->req_id;
 	    for (i = 0;
@@ -11593,6 +11598,7 @@ sched_sig_sys_task(Process *c_p, void *vst, int *redsp, ErlHeapFragment **bp)
 					c_p->common.id, make_tuple(&heap[0]));
 	    erts_cleanup_offheap(&st->off_heap);
 	    erts_free(ERTS_ALC_T_PROC_SYS_TSK, st);
+            UnUseTmpHeap(heap);
 	}
 	else {
 	    ERTS_INTERNAL_ERROR("Unknown failure schedule_process_sys_task()");
@@ -12469,7 +12475,7 @@ erl_create_process(Process* parent, /* Parent of process (default group leader).
     erts_aint32_t state = 0;
     erts_aint32_t prio = (erts_aint32_t) PRIORITY_NORMAL;
     ErtsProcLocks locks = ERTS_PROC_LOCKS_ALL;
-    Eterm node_token_heap[6];
+    DeclareUseTmpHeapNoSched(node_token_heap, 6);
     Eterm group_leader, parent_id, spawn_ref, token;
 #ifdef SHCOPY_SPAWN
     erts_shcopy_t info;
@@ -12799,7 +12805,7 @@ erl_create_process(Process* parent, /* Parent of process (default group leader).
         p->seq_trace_clock = 0;
     }
     else {
-        Eterm tmp_heap[9]; /* 8-tuple */
+        DeclareUseTmpHeapNoSched(tmp_heap, 9); /* 8-tuple */
         Eterm seq_msg;
         Uint token_sz;
         Eterm *hp;
@@ -12829,7 +12835,7 @@ erl_create_process(Process* parent, /* Parent of process (default group leader).
 
         if (parent) {
             /* Simulate spawn_request message... */
-            Eterm tmp_heap2[4];
+            DeclareUseTmpHeapNoSched(tmp_heap2, 4);
             Eterm mfa;
             erts_proc_unlock(parent, ERTS_PROC_LOCK_STATUS|ERTS_PROC_LOCK_TRACE);
             mfa = TUPLE3(&tmp_heap2[0], mod, func, make_small(arity)) ;
@@ -12845,7 +12851,7 @@ erl_create_process(Process* parent, /* Parent of process (default group leader).
              * we don't inherit our parent's lastcnt. */
             p->seq_trace_clock = unsigned_val(SEQ_TRACE_T_SERIAL(token));
             p->seq_trace_lastcnt = p->seq_trace_clock;
-
+            UnUseTmpHeapNoSched(tmp_heap2);
         }
         else {
             /*
@@ -12886,6 +12892,7 @@ erl_create_process(Process* parent, /* Parent of process (default group leader).
             /* Restore serial for the argument list message... */
             SEQ_TRACE_T_SERIAL(token) = serial;
         }
+        UnUseTmpHeapNoSched(tmp_heap);
     }
 
     if (parent && (ERTS_IS_P_TRACED_FL(parent, F_TRACE_PROCS))) {
@@ -12996,7 +13003,7 @@ erl_create_process(Process* parent, /* Parent of process (default group leader).
 
             if (have_seqtrace(token)) {
                 /* Simulate spawn reply message... */
-                Eterm tmp_heap[5];
+                DeclareUseTmpHeapNoSched(tmp_heap, 5);
                 Eterm seq_msg;
                 Uint serial;
 
@@ -13013,6 +13020,7 @@ erl_create_process(Process* parent, /* Parent of process (default group leader).
                 parent->seq_trace_clock = serial;
                 seq_trace_output(token, seq_msg, SEQ_TRACE_RECEIVE,
                                  parent_id, parent);
+                UnUseTmpHeapNoSched(tmp_heap);
             }
 
         }
@@ -13097,13 +13105,14 @@ erl_create_process(Process* parent, /* Parent of process (default group leader).
         }
 
         if (have_seqtrace(token)) {
-            Eterm tmp_heap[5];
+            DeclareUseTmpHeapNoSched(tmp_heap, 5);
             Eterm seq_msg;
             seq_trace_update_serial(p);
             seq_msg = TUPLE4(&tmp_heap[0], so->tag,
                              spawn_ref, am_ok, p->common.id);
             token = SEQ_TRACE_TOKEN(p);
             seq_trace_output(token, seq_msg, SEQ_TRACE_SEND, parent_id, p);
+            UnUseTmpHeapNoSched(tmp_heap);
         }
 
         code = erts_dsig_prepare(&ctx, so->dist_entry, NULL, 0,
@@ -13124,6 +13133,7 @@ erl_create_process(Process* parent, /* Parent of process (default group leader).
         }
     
         erts_proc_unlock(p, locks & ERTS_PROC_LOCK_MAIN);
+        erts_dsig_postpare(&ctx);
     }
 
     res = p->common.id;
@@ -13152,7 +13162,7 @@ erl_create_process(Process* parent, /* Parent of process (default group leader).
             reds = CONTEXT_REDS;
         BUMP_REDS(parent, (int) reds);
     }
-
+    UnUseTmpHeapNoSched(node_token_heap);
     return res;
 
  error:
@@ -13160,6 +13170,7 @@ erl_create_process(Process* parent, /* Parent of process (default group leader).
     if (parent)
         erts_proc_unlock(parent, locks & ERTS_PROC_LOCKS_ALL_MINOR);
 
+    UnUseTmpHeapNoSched(node_token_heap);
     return res;
 }
 
@@ -13661,6 +13672,9 @@ erts_proc_exit_handle_dist_monitor(ErtsMonitor *mon, void *vctxt, Sint reds)
         erts_monitor_release(mon);
     else
         erts_monitor_release_both(mdp);
+
+    erts_dsig_postpare(&ctx);
+
     return reds_consumed;
 }
 
@@ -13778,6 +13792,8 @@ proc_exit_handle_pend_spawn_monitors(ErtsMonitor *mon, void *vctxt, Sint reds)
         break;
     }
 
+    erts_dsig_postpare(&ctx);
+
 done:
     
     if (mdp)
@@ -13813,6 +13829,7 @@ erts_proc_exit_dist_demonitor(Process *c_p, DistEntry *dep, Uint32 conn_id,
     default:
         break;
     }
+    erts_dsig_postpare(&ctx);
 }
 
 int
@@ -13857,15 +13874,19 @@ erts_proc_exit_handle_monitor(ErtsMonitor *mon, void *vctxt, Sint reds)
             /* Target of a dist port monitor is never inserted... */
             ERTS_INTERNAL_ERROR("Unexpected dist port monitor");
             break;
-        case ERTS_MON_TYPE_DIST_PROC: {
-            ErtsMonLnkDist *dist;
-            DistEntry *dep;
-            ErtsDSigSendContext ctx;
-            int code;
-            Eterm watcher;
-            Eterm watched;
+        case ERTS_MON_TYPE_DIST_PROC:
+            if (is_not_immed(reason)) {
+                erts_monitor_tree_insert(&ctxt->dist_monitors, mon);
+                return 1;
+            }
+            else {
+                ErtsMonLnkDist *dist;
+                DistEntry *dep;
+                ErtsDSigSendContext ctx;
+                int code;
+                Eterm watcher;
+                Eterm watched;
 
-            if (is_immed(reason)) {
                 mdp = erts_monitor_to_data(mon);
 
                 if (mon->flags & ERTS_ML_FLG_NAME)
@@ -13898,12 +13919,11 @@ erts_proc_exit_handle_monitor(ErtsMonitor *mon, void *vctxt, Sint reds)
                 }
                 if (!erts_monitor_dist_delete(&mdp->origin))
                     mdp = NULL;
-            } else {
-                erts_monitor_tree_insert(&ctxt->dist_monitors, mon);
-                return 1;
+
+                erts_dsig_postpare(&ctx);
             }
             break;
-        }
+
         default:
             ERTS_INTERNAL_ERROR("Invalid target monitor type");
             break;
@@ -14082,6 +14102,9 @@ erts_proc_exit_handle_dist_link(ErtsLink *lnk, void *vctxt, Sint reds)
         erts_link_release_both(&elnk->ld);
     else if (lnk)
         erts_link_release(lnk);
+
+    erts_dsig_postpare(&ctx);
+
     return reds_consumed;
 }
 
@@ -14120,11 +14143,7 @@ erts_proc_exit_handle_link(ErtsLink *lnk, void *vctxt, Sint reds)
         break;
     }
     case ERTS_LNK_TYPE_DIST_PROC: {
-        DistEntry *dep;
-        ErtsMonLnkDist *dist;
         ErtsLink *dlnk;
-        ErtsDSigSendContext ctx;
-        int code;
 
         dlnk = erts_link_to_other(lnk, &elnk);
         if (elnk->unlinking) {
@@ -14134,6 +14153,11 @@ erts_proc_exit_handle_link(ErtsLink *lnk, void *vctxt, Sint reds)
         }
 
         if (is_immed(reason)) {
+            DistEntry *dep;
+            ErtsMonLnkDist *dist;
+            ErtsDSigSendContext ctx;
+            int code;
+
             dist = elnk->dist;
 
             ASSERT(is_external_pid(lnk->other.item));
@@ -14160,6 +14184,7 @@ erts_proc_exit_handle_link(ErtsLink *lnk, void *vctxt, Sint reds)
             default:
                 break;
             }
+            erts_dsig_postpare(&ctx);
         } else {
             erts_link_tree_insert(&ctxt->dist_links, lnk);
             return 1;

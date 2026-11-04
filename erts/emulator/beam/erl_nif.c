@@ -3951,7 +3951,7 @@ int enif_monitor_process(ErlNifEnv* env, void* obj, const ErlNifPid* target_pid,
                          ErlNifMonitor* monitor)
 {
     ErtsResource* rsrc = DATA_TO_RESOURCE(obj);
-    Eterm tmp[ERTS_REF_THING_SIZE];
+    DeclareTmpHeap(tmp_ref_heap, ERTS_REF_THING_SIZE);
     Eterm ref;
     ErtsResourceMonitors *rm;
     ErtsMonitorData *mdp;
@@ -3971,7 +3971,8 @@ int enif_monitor_process(ErlNifEnv* env, void* obj, const ErlNifPid* target_pid,
     if (target_pid->pid == am_undefined)
         return 1;
 
-    ref = erts_make_ref_in_buffer(tmp);
+    UseTmpHeap(tmp_ref_heap);
+    ref = erts_make_ref_in_buffer(tmp_ref_heap);
 
     mdp = erts_monitor_create(ERTS_MON_TYPE_RESOURCE, ref,
                               (UWord) rsrc, target_pid->pid,
@@ -3996,13 +3997,14 @@ int enif_monitor_process(ErlNifEnv* env, void* obj, const ErlNifPid* target_pid,
         ASSERT(erts_refc_read(&bin->binary.intern.refc, 1) != 0);
         erts_mtx_unlock(&rm->lock);
         erts_monitor_release_both(mdp);
-
+        UnUseTmpHeap(tmp_ref_heap);
         return 1;
     }
 
     if (monitor)
         erts_ref_to_driver_monitor(ref,monitor);
 
+    UnUseTmpHeap(tmp_ref_heap);
     return 0;
 }
 
@@ -4020,7 +4022,7 @@ int enif_demonitor_process(ErlNifEnv* env, void* obj, const ErlNifMonitor* monit
 #endif
     ErtsResourceMonitors *rm;
     ErtsMonitor *mon;
-    Eterm ref_heap[ERTS_REF_THING_SIZE];
+    DeclareUseTmpHeap(ref_heap, ERTS_REF_THING_SIZE);
     Eterm ref;
 
     ASSERT(bin->magic_binary.destructor == NIF_RESOURCE_DTOR);
@@ -4035,6 +4037,8 @@ int enif_demonitor_process(ErlNifEnv* env, void* obj, const ErlNifMonitor* monit
     if (mon)
         erts_monitor_tree_delete(&rm->root, mon);
     erts_mtx_unlock(&rm->lock);
+
+    UnUseTmpHeap(ref_heap);
 
     if (!mon)
         return 1;

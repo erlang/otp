@@ -1821,7 +1821,6 @@ resume_from_trap:
         ASSERT(!(p->flags & F_DISABLE_GC));
     }
     PSTACK_DESTROY(s);
-    UnUseTmpHeap(2,p);
     BUMP_REDS(p, (initial_reds - reds) / MAP_MERGE_LOOP_FACTOR);
     return res;
 
@@ -1848,7 +1847,6 @@ trap:  /* Yield */
     BUMP_ALL_REDS(p);
     ERTS_BIF_PREP_TRAP1(trap_ret, &hashmap_merge_trap_export,
                         p, ctx->trap_bin);
-    UnUseTmpHeap(2,p);
     return trap_ret;
 }
 
@@ -2665,7 +2663,7 @@ Eterm erts_hashmap_insert_up(Eterm *hp, Eterm key, Eterm value,
     Eterm *nhp = NULL;
     Uint32 ix, cix, bp, hval;
     Uint slot, n;
-    Eterm fake;
+    DeclareUseTmpHeap(fake, 1);
 
     res = CONS(hp, key, value); hp += 2;
 
@@ -2704,8 +2702,8 @@ Eterm erts_hashmap_insert_up(Eterm *hp, Eterm key, Eterm value,
             }
 	    case TAG_PRIMARY_HEADER:
 		/* subnodes, fake it */
-		fake = node;
-		node  = make_boxed(&fake);
+                fake[0] = node;
+                node  = make_boxed(fake);
                 ERTS_FALLTHROUGH();
 	    case TAG_PRIMARY_BOXED:
 		ptr = boxed_val(node);
@@ -2789,7 +2787,7 @@ Eterm erts_hashmap_insert_up(Eterm *hp, Eterm key, Eterm value,
 
     } while(!ESTACK_ISEMPTY(*sp));
 
-    UnUseTmpHeapNoproc(1);
+    UnUseTmpHeap(fake);
     return res;
 }
 
@@ -3023,7 +3021,6 @@ unroll:
 	erts_validate_and_sort_flatmap(mp);
 
 	DESTROY_WSTACK(wstack);
-        UnUseTmpHeapNoproc(2);
 	return make_flatmap(mp);
     }
 
@@ -3181,7 +3178,6 @@ unroll:
     HRelease(p, hp_end, hp);
 not_found:
     DESTROY_ESTACK(stack);
-    UnUseTmpHeapNoproc(2);
     return res;
 }
 

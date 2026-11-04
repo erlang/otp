@@ -374,7 +374,11 @@ typedef struct erts_dsig_send_context {
     Eterm ctl;
     Eterm msg;
     Eterm from;
+#if HALFWORD_HEAP
+    Eterm *ctl_heap;
+#else
     Eterm ctl_heap[8]; /* 7-tuple (SPAWN_REQUEST_TT) */
+#endif
     Eterm return_term;
 
     DistEntry *dep;
@@ -400,6 +404,12 @@ typedef struct erts_dsig_send_context {
     }u;
 
 } ErtsDSigSendContext;
+
+#if HALFWORD_HEAP
+#  define erts_dsig_postpare(CTX) erts_free(ERTS_ALC_T_TMP, (CTX)->ctl_heap)
+#else
+#  define erts_dsig_postpare(CTX) (void)0
+#endif
 
 typedef struct dist_sequences DistSeqNode;
 

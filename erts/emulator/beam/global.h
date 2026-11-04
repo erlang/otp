@@ -1660,16 +1660,122 @@ extern erts_driver_t fd_driver;
 
 int erts_beam_jump_table(void);
 
-#define DeclareTmpHeap(VariableName,Size,Process) \
+#if !HEAP_ON_C_STACK
+
+/*
+ * Macros for local temporay term heaps. They need special care
+ * on halfword emulator where we cannot store terms on the C-stack.
+ */
+
+/* Temp heap variable _declaration_. No allocation. */
+#  define DeclareTmpHeap(VariableName,Size) \
+     Eterm* VariableName = (Eterm*)(((UWord)(Size) << 1) | 1)
+#  define DeclareTmpHeapProc(V,S,P) DeclareTmpHeap(V,S)
+
+/* Temp heap allocation. Must be preceeded by DeclareTmpHeap*. */
+#  define UseTmpHeap(V) UseTmpHeapSched(V, erts_get_scheduler_data())
+#  define UseTmpHeapProc(V, P) UseTmpHeapSched(V, (P)->scheduler_data)
+#  define UseTmpHeapSched(VariableName, Sched) \
+     do { \
+       const UWord size = (UWord)VariableName >> 1; \
+       ASSERT((UWord)VariableName & 1); \
+       VariableName = (Sched)->tmp_heap_top; \
+       (Sched)->tmp_heap_top += size; \
+       ASSERT(!((UWord)VariableName & 1)); \
+     } while (0)
+
+/* Declare + Use temp heap in one go */
+#  define DeclareUseTmpHeap(VariableName, Size) \
+     DeclareUseTmpHeapSched(VariableName, Size, erts_get_scheduler_data())
+#  define DeclareUseTmpHeapProc(VariableName, Size, Process) \
+     DeclareUseTmpHeapSched(VariableName, Size, (Process)->scheduler_data)
+#  define DeclareUseTmpHeapSched(VariableName, Size, Sched) \
+     Eterm * const VariableName = ((Sched)->tmp_heap_top += (Size), \
+                                   ASSERT((Sched)->tmp_heap_top <= (Sched)->tmp_heap + sizeof((Sched)->tmp_heap)/sizeof(Eterm)), \
+                                   (Sched)->tmp_heap_top - (Size))
+
+/* Temp heap deallocation to be done before variable goes out of scope.
+ * Must be preceeded by Use* or DeclareUse* */
+#  define UnUseTmpHeap(V) UnUseTmpHeapSched(V,erts_get_scheduler_data())
+#  define UnUseTmpHeapProc(V,P) UnUseTmpHeapSched(V,(P)->scheduler_data)
+#  define UnUseTmpHeapSched(VariableName,Sched) \
+     do { \
+         ASSERT(!((UWord)VariableName & 1)); \
+         (Sched)->tmp_heap_top = VariableName; \
+     } while (0)
+
+/* When thread may be a non-scheduler: */
+#  define DeclareUseTmpHeapNoSched(VariableName,Size) \
+     Eterm * const VariableName = erts_alloc_stack_tmp_heap(Size)
+#  define UnUseTmpHeapNoSched(V) \
+     erts_free_stack_tmp_heap(V)
+
+ERTS_GLB_INLINE Eterm* erts_alloc_stack_tmp_heap(Uint size);
+ERTS_GLB_INLINE void erts_free_stack_tmp_heap(Eterm *heap);
+
+#  if ERTS_GLB_INLINE_INCL_FUNC_DEF
+ERTS_GLB_INLINE Eterm* erts_alloc_stack_tmp_heap(Uint size)
+{
+    ErtsSchedulerData* esdp = erts_get_scheduler_data();
+    if (esdp) {
+        esdp->tmp_heap_top += size;
+        ASSERT(esdp->tmp_heap_top <= esdp->tmp_heap + sizeof(esdp->tmp_heap)/sizeof(Eterm));
+        return esdp->tmp_heap_top - size;
+    } else {
+         return erts_alloc(ERTS_ALC_T_TMP, size * sizeof(Eterm));
+    }
+}
+ERTS_GLB_INLINE void erts_free_stack_tmp_heap(Eterm *ptr)
+{
+    ErtsSchedulerData* esdp = erts_get_scheduler_data();
+    if (esdp) {
+        ASSERT(ptr >= esdp->tmp_heap && ptr < esdp->tmp_heap_top);
+        esdp->tmp_heap_top = ptr;
+    } else {
+        erts_free(ERTS_ALC_T_TMP, ptr);
+    }
+}
+#  endif
+
+/*
+ * Begin-End can be used in functions with complex control flow
+ * to avoid lots of UnUseTempHeap and instead do one EndTmpHeapUse
+ * to deallocate all at the end of the function.
+ */
+#  define BeginTmpHeapUse() BeginTmpHeapUseSched(erts_get_scheduler_data())
+#  define BeginTmpHeapUseProc(Process) BeginTmpHeapUseSched((Process)->scheduler_data)
+#  define BeginTmpHeapUseSched(Sched) Eterm* const saved__tmp_heap_top = ((Sched)->tmp_heap_top)
+
+#  define EndTmpHeapUse() EndTmpHeapUseSched(erts_get_scheduler_data())
+#  define EndTmpHeapUseProc(Process) EndTmpHeapUseSched((Process)->scheduler_data)
+#  define EndTmpHeapUseSched(Sched) ((Sched)->tmp_heap_top) = saved__tmp_heap_top
+
+#else // HEAP_ON_C_STACK
+
+#  define DeclareTmpHeap(VariableName,Size) \
      Eterm VariableName[Size]
-#define DeclareTypedTmpHeap(Type,VariableName,Process)	\
-     Type VariableName[1]
-#define DeclareTmpHeapNoproc(VariableName,Size) \
+#  define DeclareTmpHeapProc(VariableName,Size,Process) \
      Eterm VariableName[Size]
-#define UseTmpHeap(Size,Proc) /* Nothing */
-#define UnUseTmpHeap(Size,Proc) /* Nothing */
-#define UseTmpHeapNoproc(Size) /* Nothing */
-#define UnUseTmpHeapNoproc(Size) /* Nothing */
+
+#  define DeclareUseTmpHeap(VariableName,Size) \
+     Eterm VariableName[Size]
+#  define DeclareUseTmpHeapProc(VariableName, Size, Process) \
+     Eterm VariableName[Size]
+
+#  define DeclareUseTmpHeapNoSched(VariableName,Size) \
+     Eterm VariableName[Size]
+
+#  define UseTmpHeap(Size) /* Nothing */
+#  define UseTmpHeapProc(Size,Proc) /* Nothing */
+
+#  define UnUseTmpHeap(VariableName) /*Nothing*/
+#  define UnUseTmpHeapProc(VariableName,Proc) /*Nothing*/
+#  define UnUseTmpHeapNoSched(Variablename) /*Nothing*/
+
+#  define BeginTmpHeapUse() int dummy__tmp_heap__variable
+#  define EndTmpHeapUse() (void)dummy__tmp_heap__variable
+
+#endif  // HEAP_ON_C_STACK
 
 ERTS_GLB_INLINE void dtrace_pid_str(Eterm pid, char *process_buf);
 ERTS_GLB_INLINE void dtrace_proc_str(Process *process, char *process_buf);

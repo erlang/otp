@@ -2448,14 +2448,13 @@ erts_memory(fmtfn_t *print_to_p, void *print_to_arg, void *proc, Eterm earg)
         uintps[length++] = &size.low;
 #endif
     }
+    else if (is_nil(earg)) {
+        return NIL;
+    }
     else {
-	DeclareTmpHeapNoproc(tmp_heap,2);
+        DeclareUseTmpHeap(tmp_heap,2);
 	Eterm wanted_list;
 
-	if (is_nil(earg))
-	    return NIL;
-
-	UseTmpHeapNoproc(2);
 	if (is_not_atom(earg))
 	    wanted_list = earg;
 	else {
@@ -2538,12 +2537,12 @@ erts_memory(fmtfn_t *print_to_p, void *print_to_arg, void *proc, Eterm earg)
                 break;
 #endif
 	    default:
-		UnUseTmpHeapNoproc(2);
+                UnUseTmpHeap(tmp_heap);
 		return am_badarg;
 	    }
 	    wanted_list = CDR(list_val(wanted_list));
 	}
-	UnUseTmpHeapNoproc(2);
+        UnUseTmpHeap(tmp_heap);
 	if (is_not_nil(wanted_list))
 	    return am_badarg;
     }
@@ -3562,7 +3561,7 @@ erts_request_alloc_info(struct process *c_p,
 			int internal)
 {
     ErtsAllocInfoReq *air = aireq_alloc();
-    Eterm req_ai[ERTS_ALC_INFO_A_END] = {0};
+    bool req_ai[ERTS_ALC_INFO_A_END] = {false};
     Eterm alist;
     int airix = 0, ai;
 
@@ -3606,7 +3605,7 @@ erts_request_alloc_info(struct process *c_p,
 	    if (req_ai[ai])
 		return 0;
 	    air->allocs[airix++] = ai;
-	    req_ai[ai] = 1;
+            req_ai[ai] = true;
 	    saved = 1;
 	}
 

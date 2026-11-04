@@ -2770,7 +2770,9 @@ reply_dist_unlink_ack(Process *c_p, ErtsSigDistUnlinkOp *sdulnk)
          */
         if (dep != erts_this_dist_entry && sdulnk->nodename == dep->sysname) {
             ErtsDSigSendContext ctx;
-            int code = erts_dsig_prepare(&ctx, dep, NULL, 0,
+            int code;
+
+            code = erts_dsig_prepare(&ctx, dep, NULL, 0,
                                          ERTS_DSP_NO_LOCK, 1, 1, 0);
             switch (code) {
             case ERTS_DSIG_PREP_CONNECTED:
@@ -2786,6 +2788,7 @@ reply_dist_unlink_ack(Process *c_p, ErtsSigDistUnlinkOp *sdulnk)
             default:
                 break;
             }
+            erts_dsig_postpare(&ctx);
         }
     }
 
@@ -2799,7 +2802,8 @@ erts_proc_sig_send_dist_monitor_down(DistEntry *dep, Eterm ref,
                                      ErlHeapFragment *hfrag,
                                      Eterm reason)
 {
-    Eterm monitored, heap[3];
+    DeclareUseTmpHeapNoSched(heap, 3);
+    Eterm monitored;
 
     if (is_atom(from))
         monitored = TUPLE2(&heap[0], from, dep->sysname);
@@ -2809,6 +2813,7 @@ erts_proc_sig_send_dist_monitor_down(DistEntry *dep, Eterm ref,
     send_gen_exit_signal(NULL, dep->sysname, monitored, am_process,
                          to, ERTS_SIG_Q_OP_MONITOR_DOWN,
                          reason, dist_ext, hfrag, ref, NIL, 0, 0, 0, 0);
+    UnUseTmpHeapNoSched(heap);
 }
 
 void
@@ -2840,8 +2845,9 @@ erts_proc_sig_send_monitor_down(ErtsPTabElementCommon *sender, Eterm from,
         }
     }
     else {
+        DeclareUseTmpHeap(heap, 3);
         ErtsMonitorData *mdp = erts_monitor_to_data(mon);
-        Eterm from_tag, monitored, from_type, heap[3];
+        Eterm from_tag, monitored, from_type;
 
         if (ERTS_ML_GET_TYPE(mon) == ERTS_MON_TYPE_SUSPEND) {
             /*
@@ -2889,6 +2895,7 @@ erts_proc_sig_send_monitor_down(ErtsPTabElementCommon *sender, Eterm from,
                              to, ERTS_SIG_Q_OP_MONITOR_DOWN,
                              reason, NULL, NULL, mdp->ref, NIL,
                              0, 0, 0, 0);
+        UnUseTmpHeap(heap);
     }
 
     erts_monitor_release(mon);
@@ -5816,7 +5823,9 @@ handle_dist_spawn_reply(Process *c_p, ErtsSigRecvTracing *tracing,
 
         if (dep != erts_this_dist_entry && dist->nodename == dep->sysname) {
             ErtsDSigSendContext ctx;
-            int code = erts_dsig_prepare(&ctx, dep, NULL, 0,
+            int code;
+
+            code = erts_dsig_prepare(&ctx, dep, NULL, 0,
                                          ERTS_DSP_NO_LOCK, 1, 1, 0);
             switch (code) {
             case ERTS_DSIG_PREP_CONNECTED:
@@ -5833,6 +5842,7 @@ handle_dist_spawn_reply(Process *c_p, ErtsSigRecvTracing *tracing,
             default:
                 break;
             }
+            erts_dsig_postpare(&ctx);
         }
         /* delete monitor structure... */
         adjust_monitor = 0;
