@@ -2164,7 +2164,7 @@ ets_insert_2_list_continuation(Process* p,
     long init_reds;
     BIF_RETTYPE ret;
 
-    reds = DBG_RANDOM_REDS(reds, (Uint)ctx);
+    reds = DBG_RANDOM_REDS(reds, (UWord)ctx);
     init_reds = reds;
 
     ERTS_LC_ASSERT(ctx->status != ETS_INSERT_2_LIST_GLOBAL
@@ -2263,7 +2263,7 @@ static BIF_RETTYPE ets_insert_2_list_driver(Process* p,
         long reds = ITERATIONS_PER_RED * ERTS_BIF_REDS_LEFT(p);
         long init_reds;
 
-        reds = DBG_RANDOM_REDS(reds, (Uint)p);
+        reds = DBG_RANDOM_REDS(reds, (UWord)p);
         init_reds = reds;
 
         ictx.continuation_state = NULL;
@@ -3079,9 +3079,15 @@ BIF_RETTYPE ets_delete_1(BIF_ALIST_1)
 	 * (it looks like an continuation pointer), but that is will crash the
 	 * emulator if this BIF is call traced.
 	 */
+#if HALFWORD_HEAP
+        Eterm *hp = HAlloc(BIF_P, 3);
+        hp[0] = make_pos_bignum_header(2);
+        *((UWord *) (UWord) (hp+1)) = (UWord) tb;
+#else
 	Eterm *hp = HAlloc(BIF_P, 2);
 	hp[0] = make_pos_bignum_header(1);
 	hp[1] = (Eterm) tb;
+#endif
         BUMP_ALL_REDS(BIF_P);
 	BIF_TRAP1(&ets_delete_continue_exp, BIF_P, make_big(hp));
     }
@@ -4408,7 +4414,8 @@ BIF_RETTYPE ets_match_object_3(BIF_ALIST_3)
 
 BIF_RETTYPE ets_info_1(BIF_ALIST_1)
 {
-    static Eterm fields[] = {am_protection, am_keypos, am_type, am_named_table,
+    static const Eterm fields[] = {
+                             am_protection, am_keypos, am_type, am_named_table,
                              am_node, am_size, am_name, am_heir, am_owner, am_memory, am_compressed,
                              am_write_concurrency,
                              am_read_concurrency,
@@ -5401,7 +5408,11 @@ static BIF_RETTYPE ets_delete_trap(BIF_ALIST_1)
     Eterm* ptr = big_val(cont);
     DbTable *tb = *((DbTable **) (UWord) (ptr + 1));
 
+#if HALFWORD_HEAP
+    ASSERT(*ptr == make_pos_bignum_header(2));
+#else
     ASSERT(*ptr == make_pos_bignum_header(1));
+#endif
 
     reds = free_table_continue(BIF_P, tb, reds);
     if (reds < 0) {
@@ -5666,10 +5677,8 @@ static void print_table(fmtfn_t to, void *to_arg, bool show,  DbTable* tb)
 
     erts_print(to, to_arg, "Objects: %d\n", (int)DB_GET_APPROX_NITEMS(tb));
     erts_print(to, to_arg, "Words: %bpu\n",
-	       (Uint) ((DB_GET_APPROX_MEM_CONSUMED(tb)
-			+ sizeof(Uint)
-			- 1)
-		       / sizeof(Uint)));
+               (UWord) ((DB_GET_APPROX_MEM_CONSUMED(tb)
+                         + sizeof(UWord) - 1) / sizeof(UWord)));
     erts_print(to, to_arg, "Type: %T\n", table_info(&hf, tb, am_type));
     erts_print(to, to_arg, "Protection: %T\n", table_info(&hf, tb, am_protection));
     erts_print(to, to_arg, "Compressed: %T\n", table_info(&hf, tb, am_compressed));
@@ -5689,7 +5698,7 @@ db_info_print(DbTable *tb, void *vpdbip)
 {
     ErtsPrintDbInfo *pdbip = (ErtsPrintDbInfo *) vpdbip;
     erts_print(pdbip->to, pdbip->to_arg, "=ets:%T\n", tb->common.owner);
-    erts_print(pdbip->to, pdbip->to_arg, "Slot: %bpu\n", (Uint) tb);
+    erts_print(pdbip->to, pdbip->to_arg, "Slot: %bpu\n", (UWord)tb);
     print_table(pdbip->to, pdbip->to_arg, pdbip->show, tb);
 }
 
