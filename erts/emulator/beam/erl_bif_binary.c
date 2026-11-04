@@ -2687,7 +2687,7 @@ BIF_RETTYPE binary_referenced_byte_size_1(BIF_ALIST_1)
     ERTS_DECLARE_DUMMY(Uint offset);
     ERTS_DECLARE_DUMMY(Eterm br_flags);
     const BinRef *br;
-    Uint size;
+    UWord size;
 
     if (is_not_bitstring(BIF_ARG_1)) {
         BIF_ERROR(BIF_P, BADARG);
@@ -2719,7 +2719,7 @@ BIF_RETTYPE binary_referenced_byte_size_1(BIF_ALIST_1)
 #endif
 
 static int get_need(Uint u) {
-#if defined(ARCH_64)
+#if ERTS_SIZEOF_ETERM == 8
     if (u > 0xFFFFFFFFUL) {
 	if (u > 0xFFFFFFFFFFFFUL) {
 	    if (u > 0xFFFFFFFFFFFFFFUL) {
