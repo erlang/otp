@@ -12682,6 +12682,40 @@ static int packet_header_length(tcp_descriptor *desc) {
 }
 
 
+/* Come up with a packet buffer size */
+static int tcp_guess_psize(tcp_descriptor *desc, int n, int nread)
+{
+    int psize;
+
+    ASSERT( TCP_MAX_PACKET_SIZE >= INET_DEF_BUFFER );
+    ASSERT( TCP_MAX_PACKET_SIZE - INET_DEF_BUFFER >= nread );
+
+    psize = desc->inet.psize;
+
+    if (psize > 0 && psize >= n && psize - n >= nread) {
+        /* We have a max packet size larger than
+         * the so far known needed packet size
+         * - use that to expand the buffer
+         */
+        return psize;
+    }
+
+    psize = TCP_MAX_PACKET_SIZE;
+    if (psize - INET_DEF_BUFFER - nread >= n) {
+        /* We have room to expand by one default buffer size
+         * without exceeding TCP_MAX_PACKET_SIZE
+         */
+        return n + nread + INET_DEF_BUFFER;
+    }
+
+    if (psize - nread >= n) {
+        /* TCP_MAX_PACKET_SIZE will have to do */
+        return psize;
+    }
+
+    return -1;
+}
+
 /*
 ** Calculate number of bytes that remain to read before deliver
 ** Assume buf, ptr_start, ptr has been setup
@@ -12733,38 +12767,50 @@ static int tcp_remain(tcp_descriptor* desc, int* len)
 
         *len = 0;
         nread = packet_header_length(desc);
-        if (nread != 0) {
-            tcp_restart_input(desc); /* Move the data to buffer start */
+        if (nread != 0) { /* We should read another nread bytes */
+            if (nsz >= nread) { /* Enough headroom */
+            }
+            else if (desc->i_bufsz - n >= nread) { /* Enough buffer space */
+                tcp_restart_input(desc); /* Move the data to buffer start */
+                DEBUGF((" => restart more=%d\r\n", nread));
+            }
+            else {
+                int psize;
+                if ((psize = tcp_guess_psize(desc, n, nread)) < 0)
+                    goto error;
+                if (tcp_expand_buffer(desc, psize) < 0)
+                    return -1;
+                DEBUGF((" => remain=%d\r\n", nread));
+            }
             return nread;
         }
 
-        if (nsz == 0) { /* No remaining space - buffer is full */
-            if (nfill == n) {   /* The current packet itself fills the buffer */
-                if (desc->inet.psize != 0 && desc->inet.psize > nfill) {
-                    /* There is a max packet size that is larger than
-                     * the current buffer - expand the buffer
-                     * to max packet size
-                     */
-                    if (tcp_expand_buffer(desc, desc->inet.psize) < 0)
-                        return -1;
-                    return desc->inet.psize - n;;
-                }
-                else
-                    goto error;
-            }
-            DEBUGF((" => restart more=%d\r\n", nfill - n));
+        /* nread == 0; read_ahead.
+         * TCP_PB_RAW also sets nread == 0, but tlen > 0,
+         * so it does not end up here.
+         */
+        if (nsz > 0) { /* We have headroom */
+            nread = nsz; /* Return headroom */
+        }
+        else if (nfill > n) {/* We have buffer space */
             tcp_restart_input(desc); /* Move the data to buffer start */
-            /* Return the unused buffer space before desc->i_ptr_start */
-            return nfill - n;
+            /* Return unused buffer space before desc->i_ptr_start */
+            nread = nfill - n;
+            DEBUGF((" => restart more=%d\r\n", nread));
         }
         else {
-            DEBUGF((" => more=%d \r\n", nsz));
-            tcp_restart_input(desc); /* Move the data to buffer start */
-            return nsz; /* Remaining buffer space */
+            int psize;
+            if ((psize = tcp_guess_psize(desc, n, nread)) < 0)
+                goto error;
+            if (tcp_expand_buffer(desc, psize) < 0)
+                return -1;
+            nread = desc->i_bufsz - (desc->i_ptr - desc->i_buf->orig_bytes);
+            DEBUGF((" => remain=%d\r\n", nread));
         }
+        return nread;
     }
 
-error:
+ error:
     DEBUGF((" => packet error\r\n"));
     return -1;
 }
