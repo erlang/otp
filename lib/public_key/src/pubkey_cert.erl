@@ -218,27 +218,27 @@ validate_issuer(Cert, Issuer, UserState, VerifyFun) ->
 validate_names(Cert, Permit, Exclude, Last, UserState, VerifyFun) ->
     OtpCert = otp_cert(Cert),
     case is_self_signed(OtpCert) andalso (not Last) of
-	true ->
-	    UserState;
-	false ->
-	    TBSCert = OtpCert#'OTPCertificate'.tbsCertificate,
-	    Subject = TBSCert#'OTPTBSCertificate'.subject,
-	    Extensions =
-		extensions_list(TBSCert#'OTPTBSCertificate'.extensions),
-	    AltSubject =
-		select_extension(?'id-ce-subjectAltName', Extensions),
+        true ->
+            UserState;
+        false ->
+            TBSCert = OtpCert#'OTPCertificate'.tbsCertificate,
+            Subject = TBSCert#'OTPTBSCertificate'.subject,
+            Extensions =
+                extensions_list(TBSCert#'OTPTBSCertificate'.extensions),
+            AltSubject =
+                select_extension(?'id-ce-subjectAltName', Extensions),
 
-	    EmailAddress = extract_email(Subject),
-	    Name = [{directoryName, Subject}|EmailAddress],
+            EmailAddress = extract_email(Subject),
+            Name = subject_and_email_names(Subject, EmailAddress),
 
-	    AltNames = case AltSubject of
-			   undefined ->
-			       [];
-			   _ ->
-			       AltSubject#'Extension'.extnValue
-		       end,
+            AltNames = case AltSubject of
+                           undefined ->
+                               [];
+                           _ ->
+                               AltSubject#'Extension'.extnValue
+                       end,
 
-	    case is_permitted_name(Name, Permit, Exclude) of
+            case is_permitted_name(Name, Permit, Exclude) of
                 false ->
                     verify_fun(Cert, {bad_cert, distinguished_name_not_permitted},
                                UserState, VerifyFun);
@@ -250,11 +250,21 @@ validate_names(Cert, Permit, Exclude, Last, UserState, VerifyFun) ->
                         true ->
                             UserState
                     end
-	    end
+            end
     end.
 
 is_permitted_name(Name, Permit, Exclude) ->
     (is_permitted(Name, Permit) andalso (not is_excluded(Name, Exclude))).
+
+%% Build the list of names to check against the name constraints. An
+%% empty subject DN carries no name to constrain (RFC 5280 4.1.2.6: such
+%% a certificate must use subjectAltName), so drop the directoryName
+%% entry and rely on the SAN and any subject email. A non-empty subject
+%% DN is included as a directoryName.
+subject_and_email_names({rdnSequence, []}, EmailAddress) ->
+    EmailAddress;
+subject_and_email_names(Subject, EmailAddress) ->
+    [{directoryName, Subject} | EmailAddress].
 
 %%--------------------------------------------------------------------
 -spec validate_signature(#cert{}, DER::binary(),
@@ -1558,15 +1568,20 @@ is_valid_uri(AbsURI) ->
             false
     end.
 
-is_rdnSeq({rdnSequence,[]}, {rdnSequence,[none]}) ->
-    true;
 is_rdnSeq({rdnSequence,DirName}, {rdnSequence,Permitted}) ->
     is_dir_name(DirName, Permitted, false).
 
 is_permitted(_, no_constraints) ->
     true;
-is_permitted(Names, Constraints) ->
-    is_valid_name(Names, Constraints, true).
+is_permitted(Names, PermittedPerCA) when is_list(PermittedPerCA) ->
+    %% RFC 5280 6.1.4 (g): the permitted set is the intersection of every
+    %% constraining CA's permittedSubtrees. We keep each CA's subtrees
+    %% separately (per_ca list) and require the names to satisfy every
+    %% CA's set independently. This is a true intersection and matches
+    %% OpenSSL and Go. (Each CA's set keeps "match any within the set"
+    %% semantics, so subtree containment per CA still works.)
+    lists:all(fun(Constraints) -> is_valid_name(Names, Constraints, true) end,
+              PermittedPerCA).
 
 is_excluded([], _) ->
     false;
@@ -1589,98 +1604,37 @@ is_valid_name([{Type, Name} | Rest], Constraints, Default) ->
     end.
 
 add_name_constraints(NewPermittedTrees, NewExcludedTrees,
-		     #path_validation_state{
-					  permitted_subtrees = PermittedTrees,
-					  excluded_subtrees = ExcludedTrees} =
-		     ValidationState) ->
-    NewPermitted = subtree_intersection(NewPermittedTrees, PermittedTrees),
+                     #path_validation_state{
+                        permitted_subtrees = PermittedPerCA,
+                        excluded_subtrees = ExcludedTrees} =
+                         ValidationState) ->
+    %% Per-CA model (RFC 5280 6.1.4 (g)): keep this CA's permitted
+    %% subtrees as a separate set rather than merging them into one
+    %% list. A name must later satisfy every set (see is_permitted/2).
+    %% Excluded subtrees are a union, as before.
+    NewPermitted = case NewPermittedTrees of
+                       asn1_NOVALUE ->
+                           PermittedPerCA;
+                       _ ->
+                           add_permitted_set(NewPermittedTrees, PermittedPerCA)
+                   end,
     NewExcluded = subtree_union(NewExcludedTrees, ExcludedTrees),
     ValidationState#path_validation_state{permitted_subtrees = NewPermitted,
 					  excluded_subtrees = NewExcluded}.
+
+add_permitted_set(Trees, no_constraints) ->
+    [Trees];
+add_permitted_set(Trees, PerCA) when is_list(PerCA) ->
+    [Trees | PerCA].
+
 subtree_union(asn1_NOVALUE, Trees) ->
     Trees;
 subtree_union(Trees1, Trees2) ->
     Trees1 ++ Trees2.
 
-subtree_intersection(asn1_NOVALUE, Trees) ->
-    Trees;
-subtree_intersection(List, no_constraints) ->
-    List;
-subtree_intersection([Tree | Trees1], Trees2) ->
-    Trees = is_in_intersection(Tree, Trees2),
-    subtree_intersection(Trees1, Trees);
-subtree_intersection([], TreesInt) ->
-    TreesInt.
-
-is_in_intersection(#'GeneralSubtree'{base  =
-				     {directoryName, {rdnSequence, Name1}}}
-		   = Name,
-		   [#'GeneralSubtree'{base =
-				      {directoryName, {rdnSequence, Name2}}}
-		    | Trees]) ->
-    case is_dir_name(Name1, Name2, false) of
-	true ->
-	    [Name|Trees];
-	false ->
-	    [Name#'GeneralSubtree'{base =
-				   {directoryName, {rdnSequence,[none]}}}
-	     | Trees]
-    end;
-is_in_intersection(#'GeneralSubtree'{base = {iPAddress, IpMask1}} = Name,
-                   [#'GeneralSubtree'{base = {iPAddress, IpMask2}} | Trees])
-  when byte_size(IpMask1) =:= byte_size(IpMask2),
-       (byte_size(IpMask1) =:= 8 orelse byte_size(IpMask1) =:= 32) ->
-    %% Same address family (IPv4 or IPv6 address + mask)
-    [Name#'GeneralSubtree'{base = {iPAddress, ip_constraints_intersection(IpMask1, IpMask2)}}
-     | Trees];
-is_in_intersection(#'GeneralSubtree'{base = {iPAddress, _}} = Name,
-                   [#'GeneralSubtree'{base = {iPAddress, _}} | Trees]) ->
-    %% Different address families (or malformed), no address is in both
-    [Name#'GeneralSubtree'{base = {iPAddress, <<>>}} | Trees];
-is_in_intersection(#'GeneralSubtree'{base = {x400Address, OrAddr1}} = Addr,
-		   [#'GeneralSubtree'{base = {x400Address, OrAddr2}}
-		    | Trees]) ->
-    case is_or_address(OrAddr1, OrAddr2) of
-	true ->
-	    [Addr|Trees];
-	false ->
-	    [#'GeneralSubtree'{base = {x400Address, ""}} | Trees]
-    end;
-
-is_in_intersection(#'GeneralSubtree'{base = {Type, Name1}} = Name,
-		   [#'GeneralSubtree'{base = {Type, Name2}}
-		    | Trees]) ->
-    case case_insensitive_match(Name1, Name2) of
-	true ->
-	    [Name|Trees];
-	false ->
-	    [#'GeneralSubtree'{base = {Type, ""}} | Trees]
-    end;
-is_in_intersection(New, []) ->
-    [New];
-is_in_intersection(Name, [Other | IntCandidates]) ->
-    [Other|is_in_intersection(Name, IntCandidates)].
-
 type_subtree_names(Type, SubTrees) ->
     [Name || #'GeneralSubtree'{base = {TreeType, Name}} <- SubTrees,
 	     TreeType =:= Type].
-
-%% Intersection of two address ranges, given as address followed by
-%% subnet mask (RFC 5280 4.2.1.10), of the same address family.
-ip_constraints_intersection(IpMask1, IpMask2) ->
-    Bits = byte_size(IpMask1) * 4,
-    <<Ip1:Bits, Mask1:Bits>> = IpMask1,
-    <<Ip2:Bits, Mask2:Bits>> = IpMask2,
-    AndMask = Mask1 band Mask2,
-    if (Ip1 band AndMask) == (Ip2 band AndMask) ->
-            %% The bits that both specify are the same
-            Mask = Mask1 bor Mask2,                     % Both masks
-            Ip = (Ip1 band Mask1) bor (Ip2 band Mask2), % Both addresses
-            <<Ip:Bits, Mask:Bits>>;
-       true ->
-            %% No overlap, matches no address (see is_permitted_ip/2)
-            <<>>
-    end.
 
 is_permitted_ip(<<IP:4/binary>>, <<Permitted:4/binary, Mask:4/binary>>) ->
     ip_mask_match(IP, Permitted, Mask);
