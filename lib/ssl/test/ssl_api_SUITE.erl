@@ -4118,6 +4118,9 @@ format_error(Config) when is_list(Config) ->
          {{options, {certfile, {"TestFileName", eacces}}},
           "Invalid certificate file TestFileName: permission denied"}],
     [Expected = ssl:format_error(Err) || {Err, Expected} <- FileErrors],
+    Unexpected = "Unexpected error: {unknown,reason}",
+    Unexpected = ssl:format_error({unknown, reason}),
+    Unexpected = ssl:format_error({error, {unknown, reason}}),
     ok.
 
 %%--------------------------------------------------------------------
