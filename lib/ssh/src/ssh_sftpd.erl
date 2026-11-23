@@ -51,21 +51,21 @@ Specifies a channel process to handle an SFTP subsystem.
 
 
 -record(state, {
-	  xf,   			% [{channel,ssh_xfer states}...]
-	  cwd,				% current dir (on first connect)
-	  root,				% root dir
-	  remote_channel,		% remote channel
-	  pending,                      % binary() 
-	  file_handler,			% atom() - callback module 
-	  file_state,                   % state for the file callback module
-	  max_files,                    % integer >= 0 max no files sent during READDIR
-	  max_handles,                  % integer > 0  - max number of file handles
-	  max_path,                     % integer > 0 - max length of path
-	  options,			% from the subsystem declaration
-	  handles			% list of open handles
-	  %% handle is either {<int>, directory, {AbsPath, unread|eof}} or
-	  %% {<int>, file, {AbsPath, IoDevice}}
-	 }).
+                xf,             % [{channel,ssh_xfer states}...]
+                cwd,            % current dir (on first connect)
+                root,           % root dir
+                root_resolved,  % flag whether root was successfully resolved in init
+                pending,        % binary()
+                file_handler,   % atom() - callback module
+                file_state,     % state for the file callback module
+                max_files,      % integer >= 0 max no files sent during READDIR
+                max_handles,    % integer > 0  - max number of file handles
+                max_path,       % integer > 0 - max length of path
+                options,        % from the subsystem declaration
+                handles         % list of open handles
+                %% handle is either {<int>, directory, {AbsPath, unread|eof}} or
+                %% {<int>, file, {AbsPath, IoDevice}}
+               }).
 
 %%====================================================================
 %% API
@@ -85,6 +85,12 @@ Options:
   server. The default value is `ssh_sftpd_file`, which uses the `m:file` and
   `m:filelib` APIs to access the standard OTP file server. This option can be
   used to plug in other file servers.
+
+  When `root` is set, every path is resolved component by component with
+  `read_link/2` of the file handler, to keep symbolic links within root.
+  `read_link/2` must then return `{error, einval}` for a path that exists but
+  is not a symbolic link, also if the file server has no symbolic links. Any
+  other error fails the request.
 
 - **`max_files`** - The default value is `0`, which means that there is no upper
   limit. If supplied, the number of filenames returned to the SFTP client per
@@ -163,13 +169,15 @@ init(Options) ->
     %% supplied by the user.
     {Root, State} = 
 	case resolve_symlinks(Root0, 
+                              false,
+                              false,
 			      #state{root = Root0,
 				     file_handler = FileMod, 
 				     file_state = FS1}) of
 	    {{ok, Root1}, State0} ->
-		{Root1, State0};
+                {Root1, State0#state{root_resolved = true}};
 	    {{error, _}, State0} ->
-		{Root0, State0}
+                {Root0, State0#state{root_resolved = false}}
 	end,
     MaxLength = proplists:get_value(max_files, Options, 0),
     MaxHandles = proplists:get_value(max_handles, Options, 1000),
@@ -335,50 +343,52 @@ handle_op(?SSH_FXP_INIT, Version, B, State) when is_binary(B) ->
 handle_op(?SSH_FXP_REALPATH, ReqId,
           <<?UINT32(RLen), RPath:RLen/binary>>,
           State0) ->
-    RelPath = relate_file_name(RPath, State0, _Canonicalize=false),
-    {Res, #state{root = Root} = State} = resolve_symlinks(RelPath, State0),
+    Res = case State0#state.root of
+              "" ->
+                  resolve_symlinks(relate_file_name(RPath, State0, false),
+                                   false, false, State0);
+              _ ->
+                  resolve_in_root(RPath, false, true, State0)
+          end,
     case Res of
-        {ok, AbsPath} ->
-            case Root =:= "" orelse is_within_root(Root, AbsPath) of
-                true ->
-                    NewAbsPath = chroot_filename(AbsPath, State),
-                    XF = State#state.xf,
-                    Attr = #ssh_xfer_attr{type=directory},
-                    ssh_xfer:xf_send_name(XF, ReqId, NewAbsPath, Attr),
-                    State;
-                false ->
-                    send_status({error, enoent}, ReqId, State)
-            end;
-        {error, _} = Error ->
+        {{ok, AbsPath}, State} ->
+            NewAbsPath = chroot_filename(AbsPath, State),
+            XF = State#state.xf,
+            Attr = #ssh_xfer_attr{type=directory},
+            ssh_xfer:xf_send_name(XF, ReqId, NewAbsPath, Attr),
+            State;
+        {{error, _} = Error, State} ->
             send_status(Error, ReqId, State)
     end;
 handle_op(?SSH_FXP_OPENDIR, ReqId,
 	 <<?UINT32(RLen), RPath:RLen/binary>>,
 	  State0 = #state{xf = #ssh_xfer{vsn = Vsn},
-			  file_handler = FileMod, file_state = FS0,
                           max_handles = MaxHandles}) ->
-    RelPath = unicode:characters_to_list(RPath),
-    AbsPath = relate_file_name(RelPath, State0),
     
-    XF = State0#state.xf,
-    {IsDir, FS1} = FileMod:is_dir(AbsPath, FS0),
-    State1 = State0#state{file_state = FS1},
-    HandlesCnt = length(State0#state.handles),
-    case IsDir of
-	false when Vsn > 5 ->
-	    ssh_xfer:xf_send_status(XF, ReqId, ?SSH_FX_NOT_A_DIRECTORY,
-				    "Not a directory"),
-	    State1;
-	false ->
-	    ssh_xfer:xf_send_status(XF, ReqId, ?SSH_FX_FAILURE,
-				    "Not a directory"),
-	    State1;
-	true when HandlesCnt < MaxHandles ->
-	    add_handle(State1, XF, ReqId, directory, {AbsPath,unread});
-        true ->
-	    ssh_xfer:xf_send_status(XF, ReqId, ?SSH_FX_FAILURE,
-				    "max_handles limit reached"),
-	    State1
+    case resolve_in_root(RPath, false, true, State0) of
+        {{ok, AbsPath}, State1 = #state{file_handler = FileMod, file_state = FS0}} ->
+            XF = State1#state.xf,
+            {IsDir, FS1} = FileMod:is_dir(AbsPath, FS0),
+            State = State1#state{file_state = FS1},
+            HandlesCnt = length(State#state.handles),
+            case IsDir of
+                false when Vsn > 5 ->
+                    ssh_xfer:xf_send_status(XF, ReqId, ?SSH_FX_NOT_A_DIRECTORY,
+                                            "Not a directory"),
+                    State;
+                false ->
+                    ssh_xfer:xf_send_status(XF, ReqId, ?SSH_FX_FAILURE,
+                                            "Not a directory"),
+                    State;
+                true when HandlesCnt < MaxHandles ->
+                    add_handle(State, XF, ReqId, directory, {AbsPath, unread});
+                true ->
+                    ssh_xfer:xf_send_status(XF, ReqId, ?SSH_FX_FAILURE,
+                                            "max_handles limit reached"),
+                    State
+            end;
+        {{error, _} = Error, State} ->
+            send_status(Error, ReqId, State)
     end;
 handle_op(?SSH_FXP_READDIR, ReqId,
 	  <<?UINT32(HLen), BinHandle:HLen/binary>>,
@@ -444,38 +454,48 @@ handle_op(?SSH_FXP_WRITE, ReqId,
 				    ?SSH_FX_INVALID_HANDLE),
 	    State
     end;
-handle_op(?SSH_FXP_READLINK, ReqId, <<?UINT32(PLen), RelPath:PLen/binary>>, 
-	  State = #state{file_handler = FileMod, file_state = FS0}) ->
-    AbsPath = relate_file_name(RelPath, State),
-    {Res, FS1} = FileMod:read_link(AbsPath, FS0),
-    case Res of
-	{ok, NewPath} ->
-        AbsTarget = filename:absname(NewPath, filename:dirname(AbsPath)),
-        ChrootedPath = chroot_filename(canonicalize_filename(AbsTarget), State),
-        ssh_xfer:xf_send_name(State#state.xf, ReqId, ChrootedPath,
-                              #ssh_xfer_attr{type=regular});
-	{error, Error} ->
-	    ssh_xfer:xf_send_status(State#state.xf, ReqId,
-				    ssh_xfer:encode_erlang_status(Error))
-    end,
-    State#state{file_state = FS1};
+handle_op(?SSH_FXP_READLINK, ReqId, <<?UINT32(PLen), RelPath:PLen/binary>>, State0) ->
+    case resolve_in_root(RelPath, false, false, State0) of
+        {{ok, AbsPath}, State = #state{file_handler = FileMod, file_state = FS0}} ->
+            {Res, FS1} = FileMod:read_link(AbsPath, FS0),
+            case Res of
+                {ok, NewPath} ->
+                    AbsTarget = filename:absname(NewPath, filename:dirname(AbsPath)),
+                    ChrootedPath = chroot_filename(canonicalize_filename(AbsTarget), State),
+                    ssh_xfer:xf_send_name(State#state.xf, ReqId, ChrootedPath,
+                                          #ssh_xfer_attr{type=regular});
+                {error, Error} ->
+                    ssh_xfer:xf_send_status(State#state.xf, ReqId,
+                                            ssh_xfer:encode_erlang_status(Error))
+            end,
+            State#state{file_state = FS1};
+        {{error, _} = Error, State} ->
+            send_status(Error, ReqId, State)
+    end;
 handle_op(?SSH_FXP_SETSTAT, ReqId, <<?UINT32(PLen), BPath:PLen/binary,
 				    Attr/binary>>, State0) ->
-    Path = relate_file_name(BPath, State0),
-    {Status, State1} = set_stat(Attr, Path, State0),
-    send_status(Status, ReqId, State1);
+    case resolve_in_root(BPath, false, true, State0) of
+        {{ok, Path}, State1} ->
+            {Status, State} = set_stat(Attr, Path, State1),
+            send_status(Status, ReqId, State);
+        {{error, _} = Error, State} ->
+            send_status(Error, ReqId, State)
+    end;
 handle_op(?SSH_FXP_MKDIR, ReqId, <<?UINT32(PLen), BPath:PLen/binary,
-				  Attr/binary>>, 
-	  State0 = #state{file_handler = FileMod, file_state = FS0}) ->
-    Path = relate_file_name(BPath, State0),
-    {Res, FS1} = FileMod:make_dir(Path, FS0),
-    State1 = State0#state{file_state = FS1},
-    case Res of
-	ok ->
-	    {_, State2} = set_stat(Attr, Path, State1),
-	    send_status(ok, ReqId, State2);
-	{error, Error} ->
-	    send_status({error, Error}, ReqId, State1)
+                                  Attr/binary>>, State0) ->
+    case resolve_in_root(BPath, true, false, State0) of
+        {{ok, Path}, State1 = #state{file_handler = FileMod, file_state = FS0}} ->
+            {Res, FS1} = FileMod:make_dir(Path, FS0),
+            State2 = State1#state{file_state = FS1},
+            case Res of
+                ok ->
+                    {_, State} = set_stat(Attr, Path, State2),
+                    send_status(ok, ReqId, State);
+                {error, Error} ->
+                    send_status({error, Error}, ReqId, State2)
+            end;
+        {{error, _} = Error, State} ->
+            send_status(Error, ReqId, State)
     end;
 handle_op(?SSH_FXP_FSETSTAT, ReqId, <<?UINT32(HLen), BinHandle:HLen/binary, 
 				     Attr/binary>>, 
@@ -491,29 +511,37 @@ handle_op(?SSH_FXP_FSETSTAT, ReqId, <<?UINT32(HLen), BinHandle:HLen/binary,
 	    State0
     end;
 handle_op(?SSH_FXP_REMOVE, ReqId, <<?UINT32(PLen), BPath:PLen/binary>>, 
-	  State0 = #state{file_handler = FileMod, file_state = FS0, xf = #ssh_xfer{vsn = Vsn}}) ->
-    Path = relate_file_name(BPath, State0),
-    {IsDir, _FS1} = FileMod:is_dir(Path, FS0),
-    case IsDir of %% This version 6 we still have ver 5
-	true when Vsn > 5 ->
-	    ssh_xfer:xf_send_status(State0#state.xf, ReqId,
-				    ?SSH_FX_FILE_IS_A_DIRECTORY, "File is a directory"),
-            State0;
-	true ->
-	    ssh_xfer:xf_send_status(State0#state.xf, ReqId,
-				    ?SSH_FX_FAILURE, "File is a directory"),
-            State0;
-	false ->
-	    {Status, FS1} = FileMod:delete(Path, FS0),
-	    State1 = State0#state{file_state = FS1},
-	    send_status(Status, ReqId, State1)
+          State0 = #state{xf = #ssh_xfer{vsn = Vsn}}) ->
+    case resolve_in_root(BPath, false, false, State0) of
+        {{ok, Path}, State1 = #state{file_handler = FileMod, file_state = FS0}} ->
+            {IsDir, FS1} = FileMod:is_dir(Path, FS0),
+            State2 = State1#state{file_state = FS1},
+            case IsDir of %% This version 6 we still have ver 5
+                true when Vsn > 5 ->
+                    ssh_xfer:xf_send_status(State2#state.xf, ReqId,
+                                            ?SSH_FX_FILE_IS_A_DIRECTORY, "File is a directory"),
+                    State2;
+                true ->
+                    ssh_xfer:xf_send_status(State2#state.xf, ReqId,
+                                            ?SSH_FX_FAILURE, "File is a directory"),
+                    State2;
+                false ->
+                    {Status, FS2} = FileMod:delete(Path, FS1),
+                    State = State2#state{file_state = FS2},
+                    send_status(Status, ReqId, State)
+            end;
+        {{error, _} = Error, State} ->
+            send_status(Error, ReqId, State)
     end;
-handle_op(?SSH_FXP_RMDIR, ReqId, <<?UINT32(PLen), BPath:PLen/binary>>, 
-	  State0 = #state{file_handler = FileMod, file_state = FS0}) ->
-    Path = relate_file_name(BPath, State0),
-    {Status, FS1} = FileMod:del_dir(Path, FS0),
-    State1 = State0#state{file_state = FS1},
-    send_status(Status, ReqId, State1);
+handle_op(?SSH_FXP_RMDIR, ReqId, <<?UINT32(PLen), BPath:PLen/binary>>, State0) ->
+    case resolve_in_root(BPath, false, false, State0) of
+        {{ok, Path}, State1 = #state{file_handler = FileMod, file_state = FS0}} ->
+            {Status, FS1} = FileMod:del_dir(Path, FS0),
+            State = State1#state{file_state = FS1},
+            send_status(Status, ReqId, State);
+        {{error, _} = Error, State} ->
+            send_status(Error, ReqId, State)
+    end;
 
 handle_op(?SSH_FXP_RENAME, ReqId,
   	  Bin = <<?UINT32(PLen), _:PLen/binary, ?UINT32(PLen2), _:PLen2/binary>>,
@@ -522,42 +550,49 @@ handle_op(?SSH_FXP_RENAME, ReqId,
 
 handle_op(?SSH_FXP_RENAME, ReqId,
 	  <<?UINT32(PLen), BPath:PLen/binary, ?UINT32(PLen2), BPath2:PLen2/binary, ?UINT32(Flags)>>,
-	  State0 = #state{file_handler = FileMod, file_state = FS0}) ->
-    Path = relate_file_name(BPath, State0),
-    Path2 = relate_file_name(BPath2, State0),
-    case Flags band ?SSH_FXP_RENAME_ATOMIC of
-	0 ->
-	    case Flags band ?SSH_FXP_RENAME_OVERWRITE of
-		0 ->
-		    {Res, FS1} = FileMod:read_link_info(Path2, FS0),
-		    State1 = State0#state{file_state = FS1},
-		    case Res of
-			{ok, _Info} ->
-			    ssh_xfer:xf_send_status(
-			      State1#state.xf, 
-			      ReqId,
-			      ?SSH_FX_FILE_ALREADY_EXISTS),
-			    State1;
-			_ ->
-			    rename(Path, Path2, ReqId, State1)
-		    end;
-		_ ->
-		    rename(Path, Path2, ReqId, State0)
-	    end;
-	_ ->
-	    ssh_xfer:xf_send_status(State0#state.xf, ReqId,
-				    ?SSH_FX_OP_UNSUPPORTED),
-	    State0
+          State0) ->
+    case resolve_rename_paths(BPath, BPath2, State0) of
+        {ok, Path, Path2, State1 = #state{file_handler = FileMod, file_state = FS0}} ->
+            case Flags band ?SSH_FXP_RENAME_ATOMIC of
+                0 ->
+                    case Flags band ?SSH_FXP_RENAME_OVERWRITE of
+                        0 ->
+                            {Res, FS1} = FileMod:read_link_info(Path2, FS0),
+                            State = State1#state{file_state = FS1},
+                            case Res of
+                                {ok, _Info} ->
+                                    ssh_xfer:xf_send_status(
+                                      State#state.xf,
+                                      ReqId,
+                                      ?SSH_FX_FILE_ALREADY_EXISTS),
+                                    State;
+                                _ ->
+                                    rename(Path, Path2, ReqId, State)
+                            end;
+                        _ ->
+                            rename(Path, Path2, ReqId, State1)
+                    end;
+                _ ->
+                    ssh_xfer:xf_send_status(State1#state.xf, ReqId,
+                                            ?SSH_FX_OP_UNSUPPORTED),
+                    State1
+            end;
+        {{error, _} = Error, State} ->
+            send_status(Error, ReqId, State)
     end;
 handle_op(?SSH_FXP_SYMLINK, ReqId,
 	  <<?UINT32(PLen), Link:PLen/binary, ?UINT32(PLen2),
 	    Target:PLen2/binary>>, 
-	  State0 = #state{file_handler = FileMod, file_state = FS0}) ->
-    LinkPath = relate_file_name(Link, State0),
-    TargetPath = relate_file_name(Target, State0),
-    {Status, FS1} = FileMod:make_symlink(TargetPath, LinkPath, FS0),
-    State1 = State0#state{file_state = FS1},
-    send_status(Status, ReqId, State1).
+          State0) ->
+    case resolve_in_root(Link, true, false, State0) of
+        {{ok, LinkPath}, State1 = #state{file_handler = FileMod, file_state = FS0}} ->
+            TargetPath = relate_file_name(Target, State1),
+            {Status, FS1} = FileMod:make_symlink(TargetPath, LinkPath, FS0),
+            State = State1#state{file_state = FS1},
+            send_status(Status, ReqId, State);
+        {{error, _} = Error, State} ->
+            send_status(Error, ReqId, State)
+    end.
 
 new_handle_id([]) -> 0;
 new_handle_id([{_, _, _} | _] = Handles) ->
@@ -717,7 +752,7 @@ close_our_file({_,Fd}, FileMod, FS0) ->
 %%% stat: do the stat
 stat(_Vsn, ReqId, Data, State, F) ->
     <<?UINT32(BLen), BPath:BLen/binary, _/binary>> = Data,
-    stat(ReqId, unicode:characters_to_list(BPath), State, F).
+    stat(ReqId, BPath, State, F).
 
 fstat(Vsn, ReqId, Data, State) when Vsn =< 3->
     <<?UINT32(HLen), Handle:HLen/binary>> = Data,
@@ -737,8 +772,12 @@ fstat(ReqId, BinHandle, State) ->
     end.
 
 stat(ReqId, RelPath, State0, F) ->
-    AbsPath = relate_file_name(RelPath, State0),
-    do_stat(ReqId, AbsPath, State0, F).
+    case resolve_in_root(RelPath, false, F =:= read_file_info, State0) of
+        {{ok, AbsPath}, State} ->
+            do_stat(ReqId, AbsPath, State, F);
+        {{error, _} = Error, State} ->
+            send_status(Error, ReqId, State)
+    end.
 
 do_stat(ReqId, AbsPath, State0=#state{file_handler=FileMod, file_state=FS0}, F) ->
     XF = State0#state.xf,
@@ -817,14 +856,12 @@ sftp_to_erlang_access_flags(Flags, Vsn) ->
 open(Vsn, ReqId, Data, State) when Vsn =< 3 ->
     <<?UINT32(BLen), BPath:BLen/binary, ?UINT32(PFlags),
      _Attrs/binary>> = Data,
-    Path = unicode:characters_to_list(BPath),
     FlagBits = ssh_xfer:decode_open_flags(Vsn, PFlags),
     Flags = lists:usort(sftp_to_erlang_flags(FlagBits, Vsn)),
-    do_open(ReqId, State, Path, Flags);
+    do_open(ReqId, State, BPath, Flags);
 open(Vsn, ReqId, Data, State) when Vsn >= 4 ->
     <<?UINT32(BLen), BPath:BLen/binary, ?UINT32(Access),
      ?UINT32(PFlags), _Attrs/binary>> = Data,
-    Path = unicode:characters_to_list(BPath),
     FlagBits = ssh_xfer:decode_open_flags(Vsn, PFlags),
     AcessBits = ssh_xfer:decode_ace_mask(Access),
     %% TODO: There are still flags that are not
@@ -833,87 +870,127 @@ open(Vsn, ReqId, Data, State) when Vsn >= 4 ->
     %% to understand as they are NFS flags
     AcessFlags = sftp_to_erlang_access_flags(AcessBits, Vsn),
     Flags = lists:usort(sftp_to_erlang_flags(FlagBits, Vsn) ++ AcessFlags),
-    do_open(ReqId, State, Path, Flags).
+    do_open(ReqId, State, BPath, Flags).
 
 do_open(ReqId, State0, Path, Flags) ->
-    #state{file_handler = FileMod, file_state = FS0, xf = #ssh_xfer{vsn = Vsn},
-           max_handles = MaxHandles} = State0,
+    #state{xf = #ssh_xfer{vsn = Vsn}, max_handles = MaxHandles} = State0,
     HandlesCnt = length(State0#state.handles),
-    AbsPath = relate_file_name(Path, State0),
-    {IsDir, _FS1} = FileMod:is_dir(AbsPath, FS0),
-    case IsDir of 
-	true when Vsn > 5 ->
-	    ssh_xfer:xf_send_status(State0#state.xf, ReqId,
-				    ?SSH_FX_FILE_IS_A_DIRECTORY, "File is a directory"),
-	    State0;
-	true ->
-	    ssh_xfer:xf_send_status(State0#state.xf, ReqId,
-				    ?SSH_FX_FAILURE, "File is a directory"),
-	    State0;
-	false when HandlesCnt < MaxHandles ->
-	    OpenFlags = [binary | Flags],
-	    {Res, FS1} = FileMod:open(AbsPath, OpenFlags, FS0),
-	    State1 = State0#state{file_state = FS1},
-	    case Res of
-		{ok, IoDevice} ->
-		    add_handle(State1, State0#state.xf, ReqId, file, {AbsPath,IoDevice});
-		{error, Error} ->
-		    ssh_xfer:xf_send_status(State1#state.xf, ReqId,
-					    ssh_xfer:encode_erlang_status(Error)),
-		    State1
-	    end;
-        false ->
-	    ssh_xfer:xf_send_status(State0#state.xf, ReqId,
-				    ?SSH_FX_FAILURE, "max_handles limit reached"),
-	    State0
+    %% TODO: It seems we don't handle open flags properly, and create non-existing file when we
+    %% shouldn't. Resolve this separately.
+    case resolve_in_root(Path, true, true, State0) of
+        {{ok, AbsPath}, State1 = #state{file_handler = FileMod, file_state = FS0}} ->
+            {IsDir, FS1} = FileMod:is_dir(AbsPath, FS0),
+            State2 = State1#state{file_state = FS1},
+            case IsDir of
+                true when Vsn > 5 ->
+                    ssh_xfer:xf_send_status(State2#state.xf, ReqId,
+                                            ?SSH_FX_FILE_IS_A_DIRECTORY, "File is a directory"),
+                    State2;
+                true ->
+                    ssh_xfer:xf_send_status(State2#state.xf, ReqId,
+                                            ?SSH_FX_FAILURE, "File is a directory"),
+                    State2;
+                false when HandlesCnt < MaxHandles ->
+                    OpenFlags = [binary | Flags],
+                    {Res, FS2} = FileMod:open(AbsPath, OpenFlags, FS1),
+                    State = State2#state{file_state = FS2},
+                    case Res of
+                        {ok, IoDevice} ->
+                            add_handle(State, State0#state.xf, ReqId, file, {AbsPath,IoDevice});
+                        {error, Error} ->
+                            ssh_xfer:xf_send_status(State#state.xf, ReqId,
+                                                    ssh_xfer:encode_erlang_status(Error)),
+                            State
+                    end;
+                false ->
+                    ssh_xfer:xf_send_status(State2#state.xf, ReqId,
+                                            ?SSH_FX_FAILURE, "max_handles limit reached"),
+                    State2
+            end;
+        {{error, _} = Error, State} ->
+            send_status(Error, ReqId, State)
     end.
 
 %% resolve all symlinks in a path
-resolve_symlinks(Path, State) ->
-    resolve_symlinks(Path, _LinkCnt=32, State).
+resolve_symlinks(Path, AllowLastMissing, Clamp, State0) ->
+    case resolve_symlinks_1(Path, AllowLastMissing, 32, Clamp, State0) of
+        {{ok, AccPath}, _LinkCnt, State} ->
+            {{ok, AccPath}, State};
+        {Error, State} ->
+            {Error, State}
+    end.
 
-resolve_symlinks(Path, LinkCnt, State0) ->
-    resolve_symlinks_2(filename:split(Path), State0, LinkCnt, []).
+resolve_symlinks_1(Path, AllowLastMissing, LinkCnt, Clamp, State) ->
+    resolve_symlinks_2(filename:split(Path), AllowLastMissing, LinkCnt, Clamp, State, []).
 
-resolve_symlinks_2(_Path, State, LinkCnt, _AccPath) when LinkCnt =:= 0 ->
-    %% Too many links (there might be a symlink loop)
-    {{error, emlink}, State};
-resolve_symlinks_2(["." | RestPath], State0, LinkCnt, AccPath) ->
-    resolve_symlinks_2(RestPath, State0, LinkCnt, AccPath);
-resolve_symlinks_2([".." | RestPath], State0, LinkCnt, AccPath) ->
+resolve_symlinks_2(["." | RestPath], AllowLastMissing, LinkCnt, Clamp, State, AccPath) ->
+    resolve_symlinks_2(RestPath, AllowLastMissing, LinkCnt, Clamp, State, AccPath);
+resolve_symlinks_2([".." | RestPath], AllowLastMissing, LinkCnt, Clamp,
+                   #state{root = Root} = State, AccPath) when Clamp, Root =/= "", Root =:= AccPath ->
+    %% If root directory is set, make .. a noop so client gets clamped at root directory
+    %% instead of getting an error. Only applied to client supplied path components (Clamp == true),
+    %% symlink targets are resolved with Clamp = false.
+    resolve_symlinks_2(RestPath, AllowLastMissing, LinkCnt, Clamp, State, AccPath);
+resolve_symlinks_2([".." | RestPath], AllowLastMissing, LinkCnt, Clamp, State, AccPath) ->
     %% Remove the last path component
-    AccPathComps0 = filename:split(AccPath),
-    Path =  case lists:droplast(AccPathComps0) of
-		[] ->
-		    "";
-		AccPathComps ->
-		    filename:join(AccPathComps)
-	    end,
-    resolve_symlinks_2(RestPath, State0, LinkCnt, Path);
-resolve_symlinks_2([PathComp | RestPath], State0, LinkCnt, AccPath0) ->
+    Path = case filename:split(AccPath) of
+               [_FsRoot] when AccPath =/= [] ->
+                   case filename:pathtype(AccPath) of
+                       relative ->
+                           %% Only one component in relative path, parent of "a" is ""
+                           "";
+                       _ ->
+                           %% ".." of the file system root is the root itself (POSIX)
+                           AccPath
+                   end;
+               [] ->
+                   "";
+               AccPathComps ->
+                   filename:join(lists:droplast(AccPathComps))
+           end,
+    resolve_symlinks_2(RestPath, AllowLastMissing, LinkCnt, Clamp, State, Path);
+resolve_symlinks_2([PathComp | RestPath], AllowLastMissing, LinkCnt0, Clamp, State0, AccPath0) ->
     #state{file_handler = FileMod, file_state = FS0} = State0,
-    AccPath1 = filename:join(AccPath0, PathComp),
-    {Res, FS1} = FileMod:read_link(AccPath1, FS0),
+    AccPath = filename:join(AccPath0, PathComp),
+    {Res, FS1} = FileMod:read_link(AccPath, FS0),
     State1 = State0#state{file_state = FS1},
     case Res of
-	{ok, Target0} ->     % path is a symlink
-	    %% The target may be a relative or an absolute path and
-	    %% may contain symlinks
-	    Target1 = filename:absname(Target0, AccPath0),
-	    {FollowRes, State2} = resolve_symlinks(Target1, LinkCnt-1, State1),
- 	    case FollowRes of
- 		{ok, Target} ->
- 		    resolve_symlinks_2(RestPath, State2, LinkCnt-1, Target);
- 		{error, _} = Error ->
- 		    {Error, State2}
- 	    end;
-	{error, einval} ->   % path exists, but is not a symlink
-	    resolve_symlinks_2(RestPath, State1, LinkCnt, AccPath1);
-	{error, _} = Error ->
-	    {Error, State1}
+        {ok, _Target0} when LinkCnt0 =:= 0 ->
+            %% Too many links (there might be a symlink loop)
+            {{error, emlink}, State1};
+        {ok, Target0} -> % path is a symlink
+            %% The target may be a relative or an absolute path and
+            %% may contain symlinks
+            Target1 = filename:absname(Target0, AccPath0),
+            AllowMissing = AllowLastMissing andalso RestPath =:= [],
+            %% Set Clamp = false, so symlink targets don't get clamped to root, they should return
+            %% error for such cases instead
+            case resolve_symlinks_1(Target1, AllowMissing, LinkCnt0-1, false, State1) of
+                {{ok, Target}, LinkCnt, #state{root = Root} = State} when Clamp, Root =/= "" ->
+                    %% Clamp == true, user supplied path, check if it's within configured root
+                    case is_within_root(Root, Target) of
+                        true ->
+                            resolve_symlinks_2(RestPath, AllowLastMissing, LinkCnt, Clamp, State, Target);
+                        false ->
+                            {{error, enoent}, State}
+                    end;
+                {{ok, Target}, LinkCnt, State} ->
+                    %% Clamp == false, we process such symlink targets even if they go outside configured
+                    %% root. They will be rejected if final path ends outside root, otherwise we allow
+                    %% to escape root temporarily if the final path goes back into root.
+                    resolve_symlinks_2(RestPath, AllowLastMissing, LinkCnt, Clamp, State, Target);
+                {Error, State} ->
+                    {Error, State}
+            end;
+        {error, einval} -> % path exists, but is not a symlink
+            resolve_symlinks_2(RestPath, AllowLastMissing, LinkCnt0, Clamp, State1, AccPath);
+        {error, enoent} when AllowLastMissing, RestPath =:= [] ->
+            {{ok, AccPath}, LinkCnt0, State1};
+        {error, _} = Error ->
+            {Error, State1}
     end;
-resolve_symlinks_2([], State, _LinkCnt, AccPath) ->
-    {{ok, AccPath}, State}.
+resolve_symlinks_2([], _AllowLastMissing, LinkCnt, _Clamp, State, AccPath) ->
+    {{ok, AccPath}, LinkCnt, State}.
 
 
 %% The File argument is always in a user visible file system, i.e.
@@ -1158,6 +1235,76 @@ maybe_increase_recv_window(ConnectionManager, ChannelId, Options) ->
 					 Increment);
 	Increment =< 0 ->
 	    do_nothing
+    end.
+
+%% Resolve client path to filesystem path if it's within configured root.
+%% Otherwise return enoent. If root is not configured, behave like relate_file_name/2
+%% AllowLastMissing controls whether last element of path can be non-existant
+%% ResolveLast parameter controls whether last element of path is resolved or not.
+%% This is needed because some operations act on symlink itself instead of what it points to.
+resolve_in_root(ClientPath, _AllowLastMissing, _ResolveLast, #state{root = ""} = State) ->
+    AbsPath = relate_file_name(ClientPath, State),
+    {{ok, AbsPath}, State};
+resolve_in_root(ClientPath, AllowLastMissing, ResolveLast,
+                #state{root = Root0, root_resolved = false} = State0) ->
+    %% Root couldn't be resolved at init, try to resolve it again if it's set
+    case resolve_symlinks(Root0, false, false, State0) of
+        {{ok, Root}, State1} ->
+            State = State1#state{root = Root, root_resolved = true},
+            resolve_in_root(ClientPath, AllowLastMissing, ResolveLast, State);
+        {{error, _}, State} ->
+            %% If root cannot be resolved, return enoent for all paths to avoid path
+            %% existance oracle outside root
+            {{error, enoent}, State}
+    end;
+resolve_in_root(ClientPath, AllowLastMissing, ResolveLast, State0) ->
+    RelPath = relate_file_name(ClientPath, State0, false),
+    {Res, #state{root = Root} = State} =
+        case ResolveLast of
+            true ->
+                resolve_symlinks(RelPath, AllowLastMissing, true, State0);
+            false ->
+                resolve_parent(RelPath, State0)
+        end,
+    case Res of
+        {ok, AbsPath} ->
+            case Root =:= "" orelse is_within_root(Root, AbsPath) of
+                true ->
+                    {{ok, AbsPath}, State};
+                false ->
+                    {{error, enoent}, State}
+            end;
+        {error, _} = Error ->
+            {Error, State}
+    end.
+
+%% Resolve all symlinks except last component.
+resolve_parent(Path, State0) ->
+    %% Split is used because filename:basename("/a/b/c/") returns "c"
+    %% but filename:dirname("/a/b/c/") returns "/a/b/c" (only trailing slash removed)
+    case lists:reverse(filename:split(Path)) of
+        [Base | Rest] when Base =/= ".", Base =/= "..", Rest =/= [] ->
+            case resolve_symlinks(filename:join(lists:reverse(Rest)), false, true, State0) of
+                {{ok, Dir}, State} ->
+                    {{ok, filename:join(Dir, Base)}, State};
+                Error ->
+                    Error
+            end;
+        _ ->
+            resolve_symlinks(Path, false, true, State0)
+    end.
+
+resolve_rename_paths(BPath1, BPath2, State0) ->
+    case resolve_in_root(BPath1, false, false, State0) of
+        {{ok, Path1}, State1} ->
+            case resolve_in_root(BPath2, true, false, State1) of
+                {{ok, Path2}, State} ->
+                    {ok, Path1, Path2, State};
+                {Error, State} ->
+                    {Error, State}
+            end;
+        {Error, State} ->
+            {Error, State}
     end.
 
 %%%################################################################
