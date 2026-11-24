@@ -275,12 +275,13 @@ _Example:_
 """.
 -doc(#{group => <<"Functions">>,since => <<"OTP 20.0">>}).
 -spec to_graphemes(String::unicode:chardata()) -> [grapheme_cluster()].
-to_graphemes(CD0) ->
-    case unicode_util:gc(CD0) of
-        [GC|CD] -> [GC|to_graphemes(CD)];
-        [] -> [];
-        {error, Err} -> error({badarg, Err})
-    end.
+to_graphemes(CD) when is_list(CD) ->
+    case is_ascii_list(CD) of
+        true -> CD;
+        false -> to_graphemes_list(CD)
+    end;
+to_graphemes(CD) ->
+    to_graphemes_bin(CD).
 
 %% Compare two strings return boolean, assumes that the input are
 %% normalized to same form, see unicode:characters_to_nfX_xxx(..)
@@ -769,7 +770,7 @@ to_integer(String) ->
             case is_empty(Head) of
                 true -> {error, no_integer};
                 false ->
-                    List = unicode:characters_to_list(Head),
+                    List = cs_to_list(Head),
                     case string:list_to_integer(List) of
                         {error, _} = Err -> Err;
                         {Int, Rest} ->
@@ -810,7 +811,7 @@ to_float(String) ->
             case is_empty(Head) of
                 true -> {error, no_float};
                 false ->
-                    List = unicode:characters_to_list(Head),
+                    List = cs_to_list(Head),
                     case string:list_to_float(List) of
                         {error, _} = Err -> Err;
                         {Float, Rest} ->
@@ -845,9 +846,9 @@ nomatch
 -spec prefix(String::unicode:chardata(), Prefix::unicode:chardata()) ->
                     'nomatch' | unicode:chardata().
 prefix(Str, Prefix0) ->
-    Result = case unicode:characters_to_list(Prefix0) of
+    Result = case cs_to_list(Prefix0) of
                  [] -> Str;
-                 Prefix -> prefix_1(Str, Prefix)
+                 Prefix -> prefix_gc(Str, Prefix)
              end,
     case Result of
         [] when is_binary(Str) -> <<>>;
@@ -889,7 +890,7 @@ split(String, SearchPattern, Where) ->
     case is_empty(SearchPattern) of
         true -> [String];
         false ->
-            SearchPatternCPs = unicode:characters_to_list(SearchPattern),
+            SearchPatternCPs = cs_to_list(SearchPattern),
             case split_1(String, SearchPatternCPs, {undefined, undefined}, 0, Where, [], []) of
                 {_Curr, []} -> [String];
                 {_Curr, Acc} when Where =:= trailing -> Acc;
@@ -1029,9 +1030,9 @@ nomatch
 find(String, "", _) -> String;
 find(String, <<>>, _) -> String;
 find(String, SearchPattern, leading) ->
-    find_l(String, unicode:characters_to_list(SearchPattern), {undefined, undefined});
+    find_l(String, cs_to_list(SearchPattern), {undefined, undefined});
 find(String, SearchPattern, trailing) ->
-    find_r(String, unicode:characters_to_list(SearchPattern), {undefined, undefined}, nomatch).
+    find_r(String, cs_to_list(SearchPattern), {undefined, undefined}, nomatch).
 
 -doc """
 Returns a float between `+0.0` and `1.0` representing the
@@ -1142,6 +1143,33 @@ _Example:_
 next_codepoint(CD) -> unicode_util:cp(CD).
 
 %% Internals
+
+to_graphemes_list([CP1|[CP2|_]=Cont]) when ?ASCII_LIST(CP1,CP2) ->
+    [CP1|to_graphemes_list(Cont)];
+to_graphemes_list(CD) ->
+    to_graphemes_gc(CD).
+
+to_graphemes_bin(<<CP1, Rest/binary>> = Bin) when CP1 < 128, CP1 =/= $\r ->
+    case Rest of
+        <<CP2, _/binary>> when CP2 < 128 -> [CP1|to_graphemes_bin(Rest)];
+        _ -> to_graphemes_gc(Bin)
+    end;
+to_graphemes_bin(Bin) ->
+    to_graphemes_gc(Bin).
+
+to_graphemes_gc(CD0) ->
+    case unicode_util:gc(CD0) of
+        [GC|CD] when is_binary(CD), is_integer(GC), GC < 128 ->
+            [GC|to_graphemes_bin(CD)];
+        [GC|CD] -> [GC|to_graphemes_list(CD)];
+        [] -> [];
+        {error, Err} -> error({badarg, Err})
+    end.
+
+is_ascii_list([CP|Cs]) when is_integer(CP), 0 =< CP, CP < 128, CP =/= $\r ->
+    is_ascii_list(Cs);
+is_ascii_list([]) -> true;
+is_ascii_list(_) -> false.
 
 length_1([CP1|[CP2|_]=Cont], N) when ?ASCII_LIST(CP1,CP2) ->
     length_1(Cont, N+1);
@@ -1837,31 +1865,58 @@ take_tc(Bin, N, {GCs,_,_}=Seps0) when is_binary(Bin) ->
             end
     end.
 
-prefix_1(Cs0, [GC]) ->
-    case unicode_util:gc(Cs0) of
-        [GC|Cs] -> Cs;
-        _ -> nomatch
+prefix_gc(Str, []) ->
+    Str;
+prefix_gc(Bin, Prefix) when is_binary(Bin) ->
+    prefix_bin(Bin, Prefix);
+prefix_gc([CP1|[CP2|_]=Cont], [CP1|Prefix]) when ?ASCII_LIST(CP1,CP2) ->
+    prefix_gc(Cont, Prefix);
+prefix_gc([CP1|_], [CP|_]) when is_integer(CP1), CP1 =/= CP ->
+    nomatch;
+prefix_gc(Str, Prefix) ->
+    prefix_gc_1(Str, Prefix).
+
+prefix_bin(<<CP1/utf8, Rest/binary>> = Bin, [CP|Prefix] = Prefix0) ->
+    if
+        CP1 =/= CP ->
+            nomatch;
+        CP1 < 128, CP1 =/= $\r ->
+            case Rest of
+                <<CP2, _/binary>> when CP2 < 128 -> prefix_bin(Rest, Prefix);
+                _ -> prefix_gc_1(Bin, Prefix0)
+            end;
+        true ->
+            prefix_gc_1(Bin, Prefix0)
     end;
-prefix_1([CP|Cs], [Pre|PreR]) when is_integer(CP) ->
-    case CP =:= Pre of
-        true -> prefix_1(Cs,PreR);
-        false -> nomatch
-    end;
-prefix_1(<<CP/utf8, Cs/binary>>, [Pre|PreR]) ->
-    case CP =:= Pre of
-        true -> prefix_1(Cs,PreR);
-        false -> nomatch
-    end;
-prefix_1(Cs0, [Pre|PreR]) ->
-    case unicode_util:cp(Cs0) of
-        [Pre|Cs] ->  prefix_1(Cs,PreR);
-        _ -> nomatch
+prefix_bin(Bin, []) ->
+    Bin;
+prefix_bin(Bin, Prefix) ->
+    prefix_gc_1(Bin, Prefix).
+
+prefix_gc_1(Str, Prefix) ->
+    case unicode_util:gc(Str) of
+        [CP|Rest] when is_integer(CP) ->
+            case Prefix of
+                [CP|Prefix1] -> prefix_gc(Rest, Prefix1);
+                _ -> nomatch
+            end;
+        [GC|Rest] ->
+            case prefix_strip(GC, Prefix) of
+                nomatch -> nomatch;
+                Prefix1 -> prefix_gc(Rest, Prefix1)
+            end;
+        [] -> nomatch;
+        {error, Err} -> error({badarg, Err})
     end.
+
+prefix_strip([CP|GC], [CP|Prefix]) -> prefix_strip(GC, Prefix);
+prefix_strip([], Prefix) -> Prefix;
+prefix_strip(_, _) -> nomatch.
 
 split_1([CP1|Cs]=Cs0, [C|_]=Needle, BP, _, Where, Curr, Acc) when is_integer(CP1) ->
     case CP1=:=C of
         true ->
-            case prefix_1(Cs0, Needle) of
+            case prefix_gc(Cs0, Needle) of
                 nomatch -> split_1(Cs, Needle, BP, 0, Where, append(C,Curr), Acc);
                 Rest when Where =:= leading ->
                     [rev(Curr), Rest];
@@ -1897,7 +1952,7 @@ split_1([Bin|Cont0], Needle, BP0, Start, Where, Curr0, Acc)
 split_1(Cs0, [C|_]=Needle, BP, _, Where, Curr, Acc) when is_list(Cs0) ->
     case unicode_util:cp(Cs0) of
         [C|Cs] ->
-            case prefix_1(Cs0, Needle) of
+            case prefix_gc(Cs0, Needle) of
                 nomatch -> split_1(Cs, Needle, BP, 0, Where, append(C,Curr), Acc);
                 Rest when Where =:= leading ->
                     [rev(Curr), Rest];
@@ -2114,7 +2169,7 @@ lexeme_skip(Bin, Seps0) when is_binary(Bin) ->
 find_l([C1|Cs]=Cs0, [C|_]=Needle, BP) when is_integer(C1) ->
     case C1 of
         C ->
-            case prefix_1(Cs0, Needle) of
+            case prefix_gc(Cs0, Needle) of
                 nomatch -> find_l(Cs, Needle, BP);
                 _ -> Cs0
             end;
@@ -2132,7 +2187,7 @@ find_l([Bin|Cont0], Needle, BP0) when is_binary(Bin) ->
 find_l(Cs0, [C|_]=Needle, BP) when is_list(Cs0) ->
     case unicode_util:cp(Cs0) of
         [C|Cs] ->
-            case prefix_1(Cs0, Needle) of
+            case prefix_gc(Cs0, Needle) of
                 nomatch -> find_l(Cs, Needle, BP);
                 _ -> Cs0
             end;
@@ -2150,7 +2205,7 @@ find_l(Bin, Needle, BP0) ->
 find_r([Cp|Cs]=Cs0, [C|_]=Needle, BP, Res) when is_integer(Cp) ->
     case Cp of
         C ->
-            case prefix_1(Cs0, Needle) of
+            case prefix_gc(Cs0, Needle) of
                 nomatch -> find_r(Cs, Needle, BP, Res);
                 _ -> find_r(Cs, Needle, BP, Cs0)
             end;
@@ -2169,7 +2224,7 @@ find_r([Bin|Cont0], Needle, BP0, Res) when is_binary(Bin) ->
 find_r(Cs0, [C|_]=Needle, BP, Res) when is_list(Cs0) ->
     case unicode_util:cp(Cs0) of
         [C|Cs] ->
-            case prefix_1(Cs0, Needle) of
+            case prefix_gc(Cs0, Needle) of
                 nomatch -> find_r(Cs, Needle, BP, Res);
                 _ -> find_r(Cs, Needle, BP, Cs0)
             end;
@@ -2396,7 +2451,7 @@ bin_search_str_1(Bin0, Start, First, SearchCPs) ->
         {Where0, _} ->
             Where = Start+Where0,
             <<Keep:Where/binary, Cs0/binary>> = Bin0,
-            case prefix_1(Cs0, SearchCPs) of
+            case prefix_gc(Cs0, SearchCPs) of
                 nomatch ->
                     <<_/utf8, Cs/binary>> = Cs0,
                     KeepSz = byte_size(Bin0) - byte_size(Cs),
@@ -2416,7 +2471,7 @@ bin_search_str_2(Bin0, Start, Cont, First, SearchCPs) ->
             Where = Start+Where0,
             <<Keep:Where/binary, Cs0/binary>> = Bin0,
             [GC|Cs]=unicode_util:gc(Cs0),
-            case prefix_1(stack(Cs0,Cont), SearchCPs) of
+            case prefix_gc(stack(Cs0,Cont), SearchCPs) of
                 nomatch when is_binary(Cs) ->
                     KeepSz = byte_size(Bin0) - byte_size(Cs),
                     bin_search_str_2(Bin0, KeepSz, Cont, First, SearchCPs);
@@ -2465,6 +2520,17 @@ cs_to_utf8(IoData) ->
     case unicode:characters_to_binary(IoData) of
         {_,_,Rest} -> error({badarg, Rest});
         Bin -> Bin
+    end.
+
+cs_to_list(IoData) ->
+    case is_ascii_list(IoData) of
+        true ->
+            IoData;
+        false ->
+            case unicode:characters_to_list(IoData) of
+                {_,_,Rest} -> error({badarg, Rest});
+                List -> List
+            end
     end.
 
 %%---------------------------------------------------------------------------
