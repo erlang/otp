@@ -43,7 +43,8 @@
          jaro_similarity/1,
          meas/1,
          doctests/1,
-         cluster_boundaries/1
+         cluster_boundaries/1,
+         property_tests/1
         ]).
 
 -export([len/1,old_equal/1,old_concat/1,chr_rchr/1,str_rstr/1]).
@@ -62,7 +63,7 @@ suite() ->
      {timetrap,{minutes,1}}].
 
 all() ->
-    [{group, chardata}, {group, list_string}, doctests].
+    [{group, chardata}, {group, list_string}, doctests, property_tests].
 
 groups() ->
     [{chardata,
@@ -1834,3 +1835,26 @@ doctests(_Config) ->
     ObsoleteFunctions = [{F,A} || {{function,F,A},_,_,#{},#{group := ~"Obsolete API functions"}} <- Docs],
     ok = ct_doctest:module(string, [{skipped_blocks, 1},
                                         {missing_tests, [{trim, 2}] ++ ObsoleteFunctions}]).
+
+%% Run all properties in property_test/string_prop.erl with the
+%% property testing tool found by ct_property_test (eqc, proper or triq).
+property_tests(Config) ->
+    ct:timetrap({minutes, 10}),
+    case ct_property_test:init_per_suite(Config) of
+        {skip, _} = Skip ->
+            Skip;
+        {fail, Reason} ->
+            ct:fail(Reason);
+        PConfig ->
+            Props = lists:sort([P || {P, 0} <- string_prop:module_info(exports),
+                                     lists:prefix("prop_", atom_to_list(P))]),
+            Failed = [P || P <- Props, not run_property(P, PConfig)],
+            case Failed of
+                [] -> ok;
+                _ -> ct:fail({failed_properties, Failed})
+            end
+    end.
+
+run_property(Prop, Config) ->
+    io:format("~n~p:~n", [Prop]),
+    true =:= ct_property_test:quickcheck(string_prop:Prop(), Config).
