@@ -12930,8 +12930,12 @@ static int tcp_recv(tcp_descriptor* desc, int request_len)
         }
         else {
             nread = packet_header_length(desc);
-            if (nread == 0)
+            if (nread == 0) {
                 nread = sz; /* Read ahead */
+            }
+            else if (nread > sz && tcp_expand_buffer(desc, nread) < 0) {
+                return tcp_recv_error(desc, EMSGSIZE);
+            }
 	    desc->i_remain = 0;
         }
     }
