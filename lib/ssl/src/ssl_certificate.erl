@@ -71,7 +71,7 @@
 -include("ssl_record.hrl").
 -include_lib("public_key/include/public_key.hrl"). 
 
--export([trusted_cert_and_paths/4,
+-export([trusted_cert_and_paths/5,
          certificate_chain/3,
          certificate_chain/5,
          file_to_certificats/2,
@@ -90,14 +90,30 @@
 %% Tracing
 -export([handle_trace/3]).
 
+-define(MAX_PEER_CERTS, 30).
 -define(MAX_CHAIN, 12). %% In depth a little longer than default MAX_DEPTH
+%% Cap on signature verification work when reassembling an unordered or
+%% extraneous peer-sent chain, derived from the connection's accepted
+%% depth. A legitimate chain is at most Depth long and needs about
+%% Depth - 1 verifications; real "extra cert" scenarios (e.g. Let's
+%% Encrypt cross-signs) add only a few more candidate issuers, so
+%% 8 * (Depth + 1) is generous headroom while bounding attacker-forced
+%% work to what this connection would ever accept. The budget is
+%% counted in cost units (see verify_cost/1), not in verifications,
+%% because the peer chooses the keys and so the cost of each
+%% verification. ?MAX_SIGNATURE_CHECKS caps the budget, so that a high
+%% depth option does not also raise the work an attacker can force.
+%% ?MAX_PEER_CERTS is the separate hard ceiling on the certificate count.
+-define(MAX_SIGNATURE_CHECKS, 256).
+-define(SIGNATURE_CHECK_BUDGET(Depth),
+        min(8 * ((Depth) + 1), ?MAX_SIGNATURE_CHECKS)).
 
 %%====================================================================
 %% Internal application API
 %%====================================================================
 
 %%--------------------------------------------------------------------
--spec trusted_cert_and_paths([public_key:combined_cert()], ssl_manager:db_handle(), ssl_manager:certdb_ref(), fun()) ->
+-spec trusted_cert_and_paths([public_key:combined_cert()], ssl_manager:db_handle(), ssl_manager:certdb_ref(), fun(), non_neg_integer()) ->
           [{public_key:combined_cert() | unknown_ca | invalid_issuer | selfsigned_peer, [public_key:combined_cert()]}].
 %%
 %% Description: Construct input to public_key:pkix_path_validation/3,
@@ -107,8 +123,11 @@
 %% Returns {RootCert | RootCertRelatedError, Path} 
 %% Note: Path = lists:reverse(Chain) -- Root, that is on the peer cert 
 %% always comes first in the chain but last in the path.
+%% Depth is the connection's accepted chain length (the depth option);
+%% it bounds the signature-verification work when reassembling an
+%% unordered or extraneous peer-sent chain.
 %%--------------------------------------------------------------------
-trusted_cert_and_paths([#cert{otp = Peer}] = Chain,  CertDbHandle, CertDbRef, PartialChainHandler) ->
+trusted_cert_and_paths([#cert{otp = Peer}] = Chain,  CertDbHandle, CertDbRef, PartialChainHandler, _Depth) ->
     case public_key:pkix_is_self_signed(Peer) of
         true ->
             [{selfsigned_peer, Chain}];
@@ -116,12 +135,12 @@ trusted_cert_and_paths([#cert{otp = Peer}] = Chain,  CertDbHandle, CertDbRef, Pa
             [handle_incomplete_chain(Chain, PartialChainHandler, {unknown_ca, Chain},
                                      CertDbHandle, CertDbRef)]
     end;
-trusted_cert_and_paths([Peer | _] = Chain,  CertDbHandle, CertDbRef, PartialChainHandler) ->
+trusted_cert_and_paths([Peer | _] = Chain,  CertDbHandle, CertDbRef, PartialChainHandler, Depth) ->
     %% Construct possible certificate paths from the chain certificates.
     %% If the chain contains extraneous certificates there could be
     %% more than one possible path such chains might be used to phase out
     %% an old certificate.
-    case paths(Chain, CertDbHandle) of
+    case paths(Chain, CertDbHandle, Depth) of
         [] ->
             %% The certificates sent by the peer do not form any path
             %% (for example [Peer, UnrelatedCA] where the real issuer is
@@ -129,7 +148,7 @@ trusted_cert_and_paths([Peer | _] = Chain,  CertDbHandle, CertDbRef, PartialChai
             %% peer-only chain so that the trust store, verify_fun and
             %% partial_chain still get consulted instead of failing with
             %% unknown_ca up front.
-            trusted_cert_and_paths([Peer], CertDbHandle, CertDbRef, PartialChainHandler);
+            trusted_cert_and_paths([Peer], CertDbHandle, CertDbRef, PartialChainHandler, Depth);
         Paths ->
             lists:map(fun(Path) ->
                               case handle_partial_chain(Path, PartialChainHandler, CertDbHandle, CertDbRef) of
@@ -713,70 +732,212 @@ pre_1_3_sign(rsa_pkcs1) ->
 pre_1_3_sign(Other) ->
     Other.
 
-paths(Chain, CertDbHandle) ->
-    paths(Chain, Chain, CertDbHandle, []).
+paths(Chain, CertDbHandle, Depth) ->
+    paths(Chain, Chain, CertDbHandle, Depth, []).
 
-paths([Root], _, _, Path) ->
+paths([Root], _, _, _, Path) ->
     [[Root | Path]];
-paths([#cert{otp=C1}=Cert1, #cert{otp=C2}=Cert2 | Rest], Chain, CertDbHandle, Path) ->
+paths([#cert{otp=C1}=Cert1, #cert{otp=C2}=Cert2 | Rest], Chain, CertDbHandle, Depth, Path) ->
     case public_key:pkix_is_issuer(C1, C2) of
         true ->
             %% Chain ordered so far
-            paths([Cert2 | Rest], Chain, CertDbHandle, [Cert1 | Path]);
+            paths([Cert2 | Rest], Chain, CertDbHandle, Depth, [Cert1 | Path]);
         false ->
             %% Chain is unordered and/or contains extraneous certificates
-            unorded_or_extraneous(Chain)
+            unorded_or_extraneous(Chain, Depth)
     end.
 
-unorded_or_extraneous([Peer | ChainCerts]) ->
-    G = digraph:new([acyclic]),
-    try
-        Certs = [Peer | ChainCerts],
-        lists:foreach(fun(Cert) ->
-            digraph:add_vertex(G, cert_id(Cert), Cert)
-        end, Certs),
-
-        Add = fun(#cert{otp = C1, der = C1Der} = Cert1, #cert{otp = C2} = Cert2) ->
-                      case Cert1 =/= Cert2 andalso public_key:pkix_is_issuer(C1, C2) of
-                          true ->
-                              %% Claim: C2 issued C1 so verify C1's signature with C2's key
-                              Signer = C2#'OTPCertificate'.tbsCertificate,
-                              case verify_cert_signer(C1Der, Signer) of
-                                  true ->
-                                      digraph:add_edge(G, cert_id(Cert1), cert_id(Cert2));
-                                  false ->
-                                      false
-                              end;
-                          _ ->
-                              false
-                      end
-              end,
-
-        _ = [Add(C1, C2) || C1 <- Certs, C2 <- Certs],
-
-        %% Valid path endpoints: self-signed certs OR certs whose
-        %% Path endpoints: certs with no issuer in the sent chain
-        %% (either self-signed or issuer in trust store — handle_partial_chain
-        %% resolves which case applies downstream)
-        Endpoints = [V || V <- digraph:vertices(G),
-                          digraph:out_degree(G, V) =:= 0],
-        PeerId = cert_id(Peer),
-        Paths = lists:filtermap(
-                  fun(RootId) ->
-                          case digraph:get_path(G, PeerId, RootId) of
-                              false ->
-                                  false;
-                              VPath ->
-                                  RevPath = [element(2, digraph:vertex(G, V)) || V <- VPath],
-                                  {true, lists:reverse(RevPath)}
-                          end
-                  end, Endpoints),
-
-        %% Return candidate paths
-        Paths
-    after
-        digraph:delete(G)
+unorded_or_extraneous([Peer | ChainCerts], Depth) ->
+    %% Identical certificates are the same vertex, so drop copies.
+    Certs = dedup_certs([Peer | ChainCerts]),
+    case length(Certs) =< ?MAX_PEER_CERTS of
+        true ->
+            unorded_or_extraneous_paths(Certs, ?SIGNATURE_CHECK_BUDGET(Depth));
+        false ->
+            []
     end.
+
+%% Search for paths from the peer certificate through the sent chain,
+%% a depth-first search from the peer that tries the most likely
+%% issuers first, charges every signature verification against the
+%% budget and, when the budget runs out, keeps the paths found so
+%% far. Each certificate is explored once, and one path is kept per
+%% endpoint: a certificate with no issuer in the sent chain, either
+%% self-signed or issued by a certificate in the trust store
+%% (handle_partial_chain resolves which case applies downstream).
+%% Paths are returned root first.
+unorded_or_extraneous_paths([Peer | _] = Certs, Budget) ->
+    State0 = #{budget => Budget, used => 0, explored => #{}, paths => []},
+    {_, #{paths := Paths}} = explore_issuers(Peer, [], Certs, State0),
+    lists:reverse(Paths).
+
+%% Path is the certificates between Cert and the peer, nearest first.
+explore_issuers(Cert, Path0, Certs, #{explored := Explored} = State) ->
+    Id = cert_id(Cert),
+    case maps:is_key(Id, Explored) of
+        true ->
+            {ok, State};
+        false ->
+            Path = [Cert | Path0],
+            Candidates = issuer_candidates(Cert, Path, Certs),
+            try_issuers(Candidates, Cert, Path, Certs, #{}, false,
+                        State#{explored := Explored#{Id => true}})
+    end.
+
+try_issuers([], _, Path, _, _, false, #{paths := Paths} = State) ->
+    %% No issuer in the sent chain, Path is a complete path
+    {ok, State#{paths := [Path | Paths]}};
+try_issuers([], _, _, _, _, true, State) ->
+    {ok, State};
+try_issuers([{Issuer, Key} | Rest], Cert, Path, Certs, Verified0, HasIssuer, State0) ->
+    case check_issuer(Cert, Key, Verified0, State0) of
+        {stop, _} = Stop ->
+            Stop;
+        {false, Verified, State} ->
+            try_issuers(Rest, Cert, Path, Certs, Verified, HasIssuer, State);
+        {true, Verified, State1} ->
+            case explore_issuers(Issuer, Path, Certs, State1) of
+                {ok, State} ->
+                    try_issuers(Rest, Cert, Path, Certs, Verified, true, State);
+                {stop, _} = Stop ->
+                    Stop
+            end
+    end.
+
+%% A signature check depends only on the certificate and the candidate
+%% issuer key, so check once per distinct key.
+check_issuer(#cert{der = Der}, Key, Verified, #{budget := Budget, used := Used} = State) ->
+    case maps:find(Key, Verified) of
+        {ok, Result} ->
+            {Result, Verified, State};
+        error ->
+            case verify_cost(Key) of
+                skip ->
+                    %% Not a key a CA would use, and too expensive to
+                    %% verify for an untrusted peer
+                    {false, Verified#{Key => false}, State};
+                Cost when Used + Cost > Budget ->
+                    {stop, State};
+                Cost ->
+                    Result = public_key:pkix_verify(Der, Key),
+                    {Result, Verified#{Key => Result}, State#{used := Used + Cost}}
+            end
+    end.
+
+%% Candidate issuers of Cert that are not already on Path, most likely
+%% first the authority key identifier of Cert equal to the subject key
+%% identifier of the candidate (or both absent), then one of them
+%% absent, then a mismatch.
+issuer_candidates(#cert{otp = C1}, Path, Certs) ->
+    AuthKeyId = authority_key_id(C1),
+    Candidates =
+        [{key_id_rank(AuthKeyId, subject_key_id(C2)), Cert2,
+          public_key(TBS#'OTPTBSCertificate'.subjectPublicKeyInfo)}
+         || #cert{otp = C2} = Cert2 <- Certs,
+            not lists:member(Cert2, Path),
+            public_key:pkix_is_issuer(C1, C2),
+            TBS <- [C2#'OTPCertificate'.tbsCertificate]],
+    [{Cert2, Key} || {_, Cert2, Key} <- lists:keysort(1, Candidates)].
+
+key_id_rank(KeyId, KeyId) ->
+    0;
+key_id_rank(undefined, _) ->
+    1;
+key_id_rank(_, undefined) ->
+    1;
+key_id_rank(_, _) ->
+    2.
+
+authority_key_id(#'OTPCertificate'{tbsCertificate = #'OTPTBSCertificate'{extensions = Exts}}) ->
+    case select_extension(?'id-ce-authorityKeyIdentifier', extensions_list(Exts)) of
+        #'Extension'{extnValue = #'AuthorityKeyIdentifier'{keyIdentifier = KeyId}}
+          when is_binary(KeyId) ->
+            KeyId;
+        _ ->
+            undefined
+    end.
+
+subject_key_id(#'OTPCertificate'{tbsCertificate = #'OTPTBSCertificate'{extensions = Exts}}) ->
+    case select_extension(?'id-ce-subjectKeyIdentifier', extensions_list(Exts)) of
+        #'Extension'{extnValue = KeyId} when is_binary(KeyId) ->
+            KeyId;
+        _ ->
+            undefined
+    end.
+
+%% Cost of verifying a signature with a candidate issuer key, in budget
+%% units, or skip. The key comes from a certificate the peer sent and
+%% that is not yet trusted, so the peer chooses this cost. One unit is
+%% about one ML-DSA-87, P-256, or 8192-bit RSA (e = 65537) verification.
+%% The other weights are relative verification times measured with
+%% OpenSSL 3.5.
+verify_cost(#'RSAPublicKey'{} = Key) ->
+    rsa_verify_cost(Key);
+verify_cost({#'RSAPublicKey'{} = Key, _PSSParams}) ->
+    rsa_verify_cost(Key);
+verify_cost({#'ECPoint'{}, {namedCurve, CurveOid}}) ->
+    try pubkey_cert_records:namedCurves(CurveOid) of
+        Curve -> curve_verify_cost(Curve)
+    catch
+        _:_ -> skip
+    end;
+verify_cost({#'ECPoint'{}, _ExplicitParams}) ->
+    %% RFC 5480 requires named curves in certificates
+    skip;
+verify_cost({Y, #'Dss-Parms'{p = P}}) when is_integer(Y) ->
+    %% FIPS 186-4 sizes are at most 3072 bits
+    case P < (1 bsl 3072) of
+        true -> 4;
+        false -> skip
+    end;
+verify_cost(#'ML-DSAPublicKey'{}) ->
+    1;
+verify_cost(#'SLH-DSAPublicKey'{}) ->
+    12;
+verify_cost(_) ->
+    1.
+
+%% A public exponent near the modulus size makes an RSA verification
+%% as expensive as signing. CAs use small exponents (normally 65537).
+rsa_verify_cost(#'RSAPublicKey'{modulus = N, publicExponent = E})
+  when E < (1 bsl 31), N < (1 bsl 8192) ->
+    1;
+rsa_verify_cost(_) ->
+    skip.
+
+curve_verify_cost(Curve) when Curve =:= sect571r1; Curve =:= sect571k1 ->
+    34;
+curve_verify_cost(Curve) when Curve =:= secp521r1;
+                              Curve =:= brainpoolP512r1;
+                              Curve =:= brainpoolP512t1 ->
+    13;
+curve_verify_cost(Curve) when Curve =:= sect409r1; Curve =:= sect409k1 ->
+    6;
+curve_verify_cost(Curve) when Curve =:= sect283r1; Curve =:= sect283k1 ->
+    4;
+curve_verify_cost(Curve) when Curve =:= secp384r1;
+                              Curve =:= brainpoolP384r1;
+                              Curve =:= brainpoolP384t1;
+                              Curve =:= brainpoolP320r1;
+                              Curve =:= brainpoolP320t1 ->
+    3;
+curve_verify_cost(Curve) when Curve =:= brainpoolP256r1;
+                              Curve =:= brainpoolP256t1;
+                              Curve =:= sect233r1;
+                              Curve =:= sect233k1;
+                              Curve =:= sect239k1 ->
+    2;
+curve_verify_cost(_) ->
+    1.
+
+dedup_certs(Certs) ->
+    {Unique, _} = lists:foldl(fun(#cert{der = Der} = Cert, {Acc, Seen}) ->
+                                      case Seen of
+                                          #{Der := _} -> {Acc, Seen};
+                                          _ -> {[Cert | Acc], Seen#{Der => true}}
+                                      end
+                              end, {[], #{}}, Certs),
+    lists:reverse(Unique).
 
 cert_id(#cert{der = Der}) ->
     %% Use a hash as vertex ID for efficient comparison
