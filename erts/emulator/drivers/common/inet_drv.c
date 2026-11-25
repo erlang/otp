@@ -12668,8 +12668,9 @@ static int packet_header_length(tcp_descriptor *desc) {
          */
         return 1;
     }
+    ASSERT( desc->i_ptr >= desc->i_ptr_start );
+    ASSERT( INT_MAX >= desc->i_ptr - desc->i_ptr_start );
     n = desc->i_ptr - desc->i_ptr_start;
-    ASSERT(n >= 0);
 
     if (hlen > n)
         return hlen - n;
@@ -12682,37 +12683,42 @@ static int packet_header_length(tcp_descriptor *desc) {
 }
 
 
-/* Come up with a packet buffer size */
+/* Come up with a packet buffer size.
+ * n:     number of bytes we have so far
+ * nread: number of bytes we intend to read now,
+ *        from packet_header_length(); it is [1..12], or 0
+ */
 static int tcp_guess_psize(tcp_descriptor *desc, int n, int nread)
 {
     int psize;
 
-    ASSERT( TCP_MAX_PACKET_SIZE >= INET_DEF_BUFFER );
-    ASSERT( TCP_MAX_PACKET_SIZE - INET_DEF_BUFFER >= nread );
+    ASSERT( nread >= 0 );
 
+    /* Try to use the set max packet size */
     psize = desc->inet.psize;
-
     if (psize > 0 && psize >= n && psize - n >= nread) {
-        /* We have a max packet size larger than
-         * the so far known needed packet size
-         * - use that to expand the buffer
+        /* We have a set max packet size, and it is larger than
+         * the needed packet size (so far known)
+         * - use that buffer size
          */
         return psize;
     }
 
-    psize = TCP_MAX_PACKET_SIZE;
-    if (psize - INET_DEF_BUFFER - nread >= n) {
-        /* We have room to expand by one default buffer size
-         * without exceeding TCP_MAX_PACKET_SIZE
-         */
-        return n + nread + INET_DEF_BUFFER;
+    /* Try to add one read buffer size */
+    psize = desc->i_bufsz;
+    if (psize < INET_DEF_BUFFER) { /* ... min size: INET_DEF_BUFFER */
+        psize = INET_DEF_BUFFER;
+    }
+    if (INT_MAX - psize >= n && INT_MAX - psize - n >= nread) {
+        /* INT_MAX >= read buffer size + n + nread */
+        return psize + n + nread;
     }
 
-    if (psize - nread >= n) {
-        /* TCP_MAX_PACKET_SIZE will have to do */
-        return psize;
+    /* Try exactly what is known to be needed */
+    if (INT_MAX - nread >= n) {
+        return n + nread;
     }
-
+    /* The packet size overflows an int */
     return -1;
 }
 
@@ -12734,11 +12740,20 @@ static int tcp_guess_psize(tcp_descriptor *desc, int n, int nread)
 */
 static int tcp_remain(tcp_descriptor* desc, int* len)
 {
-    char* ptr = desc->i_ptr_start;
-    int nfill = (desc->i_ptr - desc->i_buf->orig_bytes); /* filled */
-    int nsz   = desc->i_bufsz - nfill;                   /* remain */
-    int n = desc->i_ptr - ptr;  /* number of bytes read */
-    int tlen;
+    char* ptr;
+    int nfill, nsz, n, tlen;
+
+    ASSERT( desc->i_ptr >= desc->i_buf->orig_bytes );
+    ASSERT( INT_MAX >= desc->i_ptr - desc->i_buf->orig_bytes );
+    nfill = desc->i_ptr - desc->i_buf->orig_bytes;              /* filled */
+
+    ASSERT( desc->i_bufsz >= nfill );
+    nsz   = desc->i_bufsz - nfill;                              /* remain */
+
+    ptr   = desc->i_ptr_start;
+    ASSERT( desc->i_ptr >= ptr );
+    ASSERT( INT_MAX >= desc->i_ptr - ptr );
+    n     = desc->i_ptr - ptr;                    /* number of bytes read */
 
     tlen = packet_get_length(desc->inet.htype, ptr, n,
                              desc->inet.psize, desc->i_bufsz,
@@ -12749,7 +12764,7 @@ static int tcp_remain(tcp_descriptor* desc, int* len)
 
     if (tlen > 0) {
         *len = tlen;
-        if (tlen <= n) { /* got a packet */
+        if (n >= tlen) { /* got a packet */
             DEBUGF((" => nothing remain packet=%d\r\n", tlen));
             return 0;
         }
@@ -12919,8 +12934,8 @@ static int tcp_recv(tcp_descriptor* desc, int request_len)
 
 	if ((desc->i_buf = alloc_buffer(sz)) == NULL)
 	    return -1;
-	/* XXX: changing bufsz during recv SHOULD/MAY? affect 
-	 * ongoing operation but is not now 
+	/* XXX: changing bufsz during recv SHOULD/MAY? affect
+	 * ongoing operation but is not now
 	 */
 	desc->i_bufsz = sz; /* use i_bufsz not i_buf->orig_size ! */
 	desc->i_ptr_start = desc->i_buf->orig_bytes;
@@ -12930,17 +12945,27 @@ static int tcp_recv(tcp_descriptor* desc, int request_len)
         }
         else {
             nread = packet_header_length(desc);
-            if (nread == 0) {
-                nread = sz; /* Read ahead */
+            if (nread == 0) { /* read_ahead | TCP_PB_RAW */
+                nread = sz;
             }
-            else if (nread > sz && tcp_expand_buffer(desc, nread) < 0) {
-                return tcp_recv_error(desc, EMSGSIZE);
+            else if (nread > sz) {
+                int psize;
+                if ((psize = tcp_guess_psize(desc, 0, nread)) < 0) {
+                    return tcp_recv_error(desc, EMSGSIZE);
+                }
+                if (tcp_expand_buffer(desc, psize) < 0) {
+                    return tcp_recv_error(desc, ENOMEM);
+                }
             }
 	    desc->i_remain = 0;
         }
     }
     else if (request_len > 0) { /* we have data in buffer and a request */
-        int n = desc->i_ptr - desc->i_ptr_start;
+        int n;
+
+        ASSERT( desc->i_ptr >= desc->i_ptr_start );
+        ASSERT( INT_MAX >= desc->i_ptr - desc->i_ptr_start );
+        n = desc->i_ptr - desc->i_ptr_start;
 
 	if (n >= request_len)
 	    return tcp_deliver(desc, request_len);
@@ -12994,8 +13019,12 @@ static int tcp_recv(tcp_descriptor* desc, int request_len)
         ASSERT(nread >= n);
 
         DEBUGF((" => got %d bytes\r\n", n));
+        ASSERT( desc->i_ptr >= desc->i_ptr_start );
+        ASSERT( INT_MAX >= desc->i_ptr - desc->i_ptr_start );
+        ASSERT( INT_MAX - n >= desc->i_ptr - desc->i_ptr_start );
         desc->i_ptr += n;
         if (desc->i_remain > 0) {
+            ASSERT( desc->i_remain >= n );
             desc->i_remain -= n;
             if (desc->i_remain == 0)
                 return tcp_deliver(desc, desc->i_ptr - desc->i_ptr_start);
