@@ -42,7 +42,8 @@
          lexemes/1, nth_lexeme/1, cd_gc/1,
          jaro_similarity/1,
          meas/1,
-         doctests/1
+         doctests/1,
+         cluster_boundaries/1
         ]).
 
 -export([len/1,old_equal/1,old_concat/1,chr_rchr/1,str_rstr/1]).
@@ -71,7 +72,7 @@ groups() ->
        lexemes, nth_lexeme,
        to_integer, to_float,
        uppercase, lowercase, titlecase, casefold,
-       prefix, find, split, replace, cd_gc,
+       prefix, find, split, replace, cd_gc, cluster_boundaries,
        jaro_similarity,
        meas]},
      {list_string,
@@ -712,6 +713,114 @@ cd_gc(_) ->
     ok.
 
 
+%% The searching functions only match on grapheme cluster boundaries
+%% (GH-12206, GH-12223). Each case is run on the string as a list, a
+%% deep list, a binary and as mixed chardata split at every position,
+%% also with empty binaries in between. Binary input must give binary
+%% results, list input results without binaries.
+cluster_boundaries(_) ->
+    L = 16#1100, V = 16#1161,                  %% Hangul jamo
+    P = 16#600,                                %% Prepend
+    M = 16#301,                                %% Combining acute accent
+    RI1 = 16#1F1EA, RI2 = 16#1F1F8,            %% Regional indicators
+    KA = 16#915, VIR = 16#94D, SSA = 16#937,   %% Devanagari, virama
+    MAN = 16#1F468, ZWJ = 16#200D, WOM = 16#1F469,
+    Cases =
+        [%% GH-12223
+         {prefix, [RI1,RI1,RI2], [[RI1,RI1]], [RI2]},
+         {prefix, [RI1,RI2,$a], [[RI1]], nomatch},
+         {prefix, [KA,VIR,KA], [[KA,VIR]], nomatch},
+         {prefix, [KA,VIR,SSA], [[KA,VIR]], nomatch},
+         {prefix, [MAN,ZWJ,WOM], [[MAN,ZWJ]], nomatch},
+         {prefix, [MAN,ZWJ,WOM], [[MAN]], nomatch},
+         {prefix, [$a,M,$b], ["a"], nomatch},
+         {prefix, "\r\nx", ["\r"], nomatch},
+         %% GH-12206
+         {find, "a\r\nb", ["\n"], nomatch},
+         {find, "a\r\nb", ["\n", trailing], nomatch},
+         {find, "a\r\nb\nc", ["\n"], "\nc"},
+         {find, [$a,M], [[M]], nomatch},
+         {find, [$e,M,$e], ["e", trailing], "e"},
+         {find, [$x,P,$a,$a], ["a"], "a"},
+         {find, [L,V,V], [[V]], nomatch},
+         {find, [RI1,RI2,RI1,RI2], [[RI2,RI1]], nomatch},
+         {find, [MAN,ZWJ,WOM,WOM], [[WOM]], [WOM]},
+         {find, "abc", [[<<>>]], "abc"},
+         {find, "abc", [[[]], trailing], "abc"},
+         {split, "a\r\nb", ["\n"], ["a\r\nb"]},
+         {split, "a\r\nb\nc", ["\n", all], ["a\r\nb", "c"]},
+         {split, "a\r\nb\nc", ["\n", trailing], ["a\r\nb", "c"]},
+         {split, [$a,M,$b,$a], ["a", all], [[$a,M,$b], ""]},
+         {split, [P,$,,$x], [","], [[P,$,,$x]]},
+         {replace, "a\r\nb\nc", ["\n", "|", all], "a\r\nb|c"},
+         {lexemes, "a\r\nb\nc", ["\n"], ["a\r\nb", "c"]},
+         {lexemes, "a\r\nb\nc", [[$\n,[$\r,$\n]]], ["a", "b", "c"]},
+         {lexemes, [$a,P,$,,$b], [","], [[$a,P,$,,$b]]},
+         {lexemes, [L,V,$b,V,$c], [[V]], [[L,V,$b], "c"]},
+         {nth_lexeme, "a\r\nb\nc", [2, "\n"], "c"},
+         {nth_lexeme, [$a,P], [2, [P]], ""},
+         {nth_lexeme, [$,,P,$,,$\r], [2, ","], ""},
+         {trim, "a\r\n", [trailing, "\n"], "a\r\n"},
+         {trim, "a\r\n", [trailing, [$\n,[$\r,$\n]]], "a"},
+         {trim, [$a,M], [trailing, [M]], [$a,M]},
+         {trim, [M,$a], [leading, [M]], "a"},
+         {trim, [$\s,M,$a], [leading, " "], [$\s,M,$a]},
+         {trim, [$a,P,$\s], [trailing, " "], [$a,P,$\s]},
+         {trim, [$\s,P,$\s], [both, " "], [P,$\s]},
+         {chomp, "a\n\r\n", [], "a"},
+         {take, [$\s,M,$a], [" "], {"", [$\s,M,$a]}},
+         {take, [$a,M], [[M], true], {[$a,M], ""}},
+         {take, "a\r\n", ["\n", false, trailing], {"a\r\n", ""}},
+         {take, [$a,M], [[M], false, trailing], {[$a,M], ""}},
+         {take, "ab\r\n", [[[$\r,$\n]], false, trailing], {"ab", "\r\n"}},
+         {take, [$x,$a,M], ["a", true, trailing], {"", [$x,$a,M]}}],
+    [cluster_boundaries_1(C) || C <- Cases],
+
+    %% Invalid UTF-8
+    [?assertError({badarg, _}, F(S)) ||
+        S <- [<<"a,",255,"b">>, [<<"a,">>, <<255,"b">>], ["a,", <<255>>, "b"]],
+        F <- [fun(X) -> string:find(X, "b") end,
+              fun(X) -> string:lexemes(X, ",") end,
+              fun(X) -> string:trim(X, trailing, "b") end,
+              fun(X) -> string:take(X, "b", false, trailing) end]],
+    ok.
+
+cluster_boundaries_1({F, Cps, Args, Exp}=Case) ->
+    B = fun unicode:characters_to_binary/1,
+    Splits = [lists:split(N, Cps) || N <- lists:seq(1, erlang:length(Cps) - 1)],
+    Reprs = [{list, Cps}, {bin, B(Cps)}, {deep, [[C] || C <- Cps]}] ++
+        [{mixed, X} || {H, T} <- Splits,
+                       X <- [[B(H), B(T)], [B(H) | T], H ++ [B(T)],
+                             [<<>>, B(H), <<>>, B(T), <<>>]]],
+    Check = fun(R,S) ->
+                    Res = apply(string, F, [S|Args]),
+                    case {gcb_norm(F, Res), gcb_type(F, R, Res)} of
+                        {Exp, true} -> ok;
+                        Other -> ct:fail({Case, R, S, Res, Other})
+                    end
+            end,
+    [Check(R,S) || {R, S} <- Reprs].
+
+gcb_norm(_, nomatch) -> nomatch;
+gcb_norm(F, L) when F =:= split; F =:= lexemes ->
+    [unicode:characters_to_list(X) || X <- L];
+gcb_norm(_, {A, B}) ->
+    {unicode:characters_to_list(A), unicode:characters_to_list(B)};
+gcb_norm(_, S) -> unicode:characters_to_list(S).
+
+gcb_type(_, _, nomatch) -> true;
+gcb_type(replace, bin, _) -> true;
+gcb_type(F, bin, L) when F =:= split; F =:= lexemes -> lists:all(fun is_binary/1, L);
+gcb_type(_, bin, {A, B}) -> is_binary(A) andalso is_binary(B);
+gcb_type(_, bin, S) -> is_binary(S);
+gcb_type(_, list, R) -> not gcb_has_bin(R);
+gcb_type(_, _, _) -> true.
+
+gcb_has_bin(B) when is_binary(B) -> true;
+gcb_has_bin(L) when is_list(L) -> lists:any(fun gcb_has_bin/1, L);
+gcb_has_bin({A, B}) -> gcb_has_bin(A) orelse gcb_has_bin(B);
+gcb_has_bin(_) -> false.
+
 find(_) ->
     ?TEST(["h", "ejsan"], [""], "hejsan"),
     ?TEST(["h", "ejsan"], [<<>>], "hejsan"),
@@ -825,13 +934,13 @@ nth_lexeme(_) ->
     ?TEST([<<"aae">>,778,"äöo21"], [2,[[$e,778],$o]], "äö"),
     ?TEST([<<"aae">>,778,"öeeåäö"], [2,"e"], "åäö"),
 
-    %% Prepend and Hangul are not handled (see module doc), but
-    %% nth_lexeme/3 must be consistent with lexemes/2
+    %% Prepend and Hangul (GH-12206): a separator that is part of a
+    %% larger cluster does not split
     Prepend = 16#11A84, HangulL = 16#1100, HangulV = 16#1161,
-    ?TEST([$,,Prepend,$,,$\r], [2, ","], [$\r]),
-    ?TEST([$x,$,,Prepend,$,,$y], [2, ","], [Prepend]),
+    ?TEST([$,,Prepend,$,,$\r], [2, ","], []),
+    ?TEST([$x,$,,Prepend,$,,$y], [2, ","], [Prepend,$,,$y]),
     %% Not normalized, NFC composes L+V
-    test(?LINE, ?FUNCTION_NAME, [HangulL,HangulV,$b,HangulV,$c], [2, [HangulV]], "b", false),
+    test(?LINE, ?FUNCTION_NAME, [HangulL,HangulV,$b,HangulV,$c], [2, [HangulV]], "c", false),
     [nth_lexeme_consistent(Str, Seps) ||
         {Str, Seps} <- [{[$,,Prepend,$,,$\r], ","},
                         {[$a,Prepend,$,,$b,$,,$c], ","},
