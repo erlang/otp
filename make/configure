@@ -709,6 +709,7 @@ RANLIB
 DED_LD_FLAG_RUNTIME_LIBRARY_PATH
 DED_LDFLAGS
 DED_LD
+TERMCAP_LIB
 LDFLAGS
 LD
 CXXFLAGS
@@ -808,6 +809,7 @@ CXXFLAGS
 LD
 LDFLAGS
 LIBS
+TERMCAP_LIB
 DED_LD
 DED_LDFLAGS
 DED_LD_FLAG_RUNTIME_LIBRARY_PATH
@@ -1561,6 +1563,9 @@ Some influential environment variables:
   LDFLAGS     linker flags (can be risky to set since LD may be overridden by
               configure)
   LIBS        libraries
+  TERMCAP_LIB linker flags for the termcap library, e.g. /usr/lib/libtinfo.a
+              in order to link it statically (only used when building the
+              emulator)
   DED_LD      linker for Dynamic Erlang Drivers (set all DED_LD* variables or
               none)
   DED_LDFLAGS linker flags for Dynamic Erlang Drivers (set all DED_LD*
@@ -3174,6 +3179,7 @@ ac_cpp='$CPP $CPPFLAGS'
 ac_compile='$CC -c $CFLAGS $CPPFLAGS conftest.$ac_ext >&5'
 ac_link='$CC -o conftest$ac_exeext $CFLAGS $CPPFLAGS $LDFLAGS conftest.$ac_ext $LIBS >&5'
 ac_compiler_gnu=$ac_cv_c_compiler_gnu
+
 
 
 

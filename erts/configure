@@ -698,7 +698,6 @@ SYSTEMD_DAEMON_LIBS
 SOCKET_LIBS
 Z_LIB
 LIBZSTD
-TERMCAP_LIB
 THR_DEFS
 THR_LIBS
 EMU_LOCK_CHECKING
@@ -795,6 +794,7 @@ RANLIB
 DED_LD_FLAG_RUNTIME_LIBRARY_PATH
 DED_LDFLAGS
 DED_LD
+TERMCAP_LIB
 LDFLAGS
 LD
 CXXFLAGS
@@ -925,6 +925,7 @@ CXXFLAGS
 LD
 LDFLAGS
 LIBS
+TERMCAP_LIB
 DED_LD
 DED_LDFLAGS
 DED_LD_FLAG_RUNTIME_LIBRARY_PATH
@@ -1794,6 +1795,9 @@ Some influential environment variables:
   LDFLAGS     linker flags (can be risky to set since LD may be overridden by
               configure)
   LIBS        libraries
+  TERMCAP_LIB linker flags for the termcap library, e.g. /usr/lib/libtinfo.a
+              in order to link it statically (only used when building the
+              emulator)
   DED_LD      linker for Dynamic Erlang Drivers (set all DED_LD* variables or
               none)
   DED_LDFLAGS linker flags for Dynamic Erlang Drivers (set all DED_LD*
@@ -3630,6 +3634,7 @@ ac_cpp='$CPP $CPPFLAGS'
 ac_compile='$CC -c $CFLAGS $CPPFLAGS conftest.$ac_ext >&5'
 ac_link='$CC -o conftest$ac_exeext $CFLAGS $CPPFLAGS $LDFLAGS conftest.$ac_ext $LIBS >&5'
 ac_compiler_gnu=$ac_cv_c_compiler_gnu
+
 
 
 
@@ -16630,11 +16635,55 @@ THR_DEFS=$ETHR_DEFS
 
 
 
-TERMCAP_LIB=
-
-if test "x$with_termcap" != "xno" && test "X$host" != "Xwin32"
+if test "x$with_termcap" = "xno" || test "X$host" = "Xwin32"
 then :
 
+            TERMCAP_LIB=
+
+elif test "x$TERMCAP_LIB" != "x"
+then :
+
+    { printf "%s\n" "$as_me:${as_lineno-$LINENO}: checking for tgetent in $TERMCAP_LIB" >&5
+printf %s "checking for tgetent in $TERMCAP_LIB... " >&6; }
+    termcap_save_LIBS=$LIBS
+    LIBS="$TERMCAP_LIB $LIBS"
+    cat confdefs.h - <<_ACEOF >conftest.$ac_ext
+/* end confdefs.h.  */
+
+/* Override any GCC internal prototype to avoid an error.
+   Use char because int might match the return type of a GCC
+   builtin and then its argument prototype would still apply.
+   The 'extern "C"' is for builds by C++ compilers;
+   although this is not generally supported in C code supporting it here
+   has little cost and some practical benefit (sr 110532).  */
+#ifdef __cplusplus
+extern "C"
+#endif
+char tgetent (void);
+int
+main (void)
+{
+return tgetent ();
+  ;
+  return 0;
+}
+_ACEOF
+if ac_fn_c_try_link "$LINENO"
+then :
+  { printf "%s\n" "$as_me:${as_lineno-$LINENO}: result: yes" >&5
+printf "%s\n" "yes" >&6; }
+else case e in #(
+  e) { printf "%s\n" "$as_me:${as_lineno-$LINENO}: result: no" >&5
+printf "%s\n" "no" >&6; }
+                    as_fn_error $? "No curses library functions found in TERMCAP_LIB=$TERMCAP_LIB" "$LINENO" 5 ;;
+esac
+fi
+rm -f core conftest.err conftest.$ac_objext conftest.beam \
+    conftest$ac_exeext conftest.$ac_ext
+    LIBS=$termcap_save_LIBS
+
+else case e in #(
+  e)
     # try these libs
     termcap_libs="tinfo ncurses curses termcap termlib"
 
@@ -16697,10 +16746,9 @@ fi
     if test "x$TERMCAP_LIB" = "x"; then
 	as_fn_error $? "No curses library functions found" "$LINENO" 5
     fi
-
+   ;;
+esac
 fi
-
-
 
 ac_fn_c_check_header_compile "$LINENO" "termcap.h" "ac_cv_header_termcap_h" "$ac_includes_default"
 if test "x$ac_cv_header_termcap_h" = xyes
