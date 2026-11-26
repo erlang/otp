@@ -164,18 +164,16 @@ functions of both packages have been retained.
          (16#3041 =< CP andalso CP =< 16#3096) orelse  % Hiragana
          (16#30A1 =< CP andalso CP =< 16#30FA))).      % Katakana
 
-%% For integers CP1, CP2 at a cluster boundary: is CP1 a cluster of its
-%% own? True if CP1 attaches to nothing on its right (below 256 except
-%% CR, or PLAIN_RANGE) and CP2 to nothing on its left (below U+0300, or
-%% PLAIN_RANGE).
--define(SINGLE_CP_GC(CP1, CP2),
-        ((CP1 < 256 andalso CP1 =/= $\r) orelse ?PLAIN_RANGE(CP1)) andalso
-        (CP2 < 16#300 orelse ?PLAIN_RANGE(CP2))).
-
 -define(IS_RI(CP), (16#1F1E6 =< CP andalso CP =< 16#1F1FF)).
 
--define(ASCII_LIST(CP1,CP2),
-        is_integer(CP1, 0, 255), is_integer(CP2, 0, 255), CP1 =/= $\r).
+%% Guard: CP1 and CP2 are code points and CP1 is a cluster of its own.
+%% True if CP1 attaches to nothing on its right (below 256 except
+%% CR, or PLAIN_RANGE) and CP2 to nothing on its left (below U+0300, or
+%% PLAIN_RANGE).
+-define(SINGLE_CP(CP1, CP2),
+        is_integer(CP1, 0, 16#10FFFF), is_integer(CP2, 0, 16#10FFFF),
+        ((CP1 < 256 andalso CP1 =/= $\r) orelse ?PLAIN_RANGE(CP1))
+        andalso (CP2 < 16#300 orelse ?PLAIN_RANGE(CP2)) ).
 
 -export_type([grapheme_cluster/0]).
 
@@ -1163,7 +1161,7 @@ next_codepoint(CD) -> unicode_util:cp(CD).
 
 %% Internals
 
-to_graphemes_list([CP1|[CP2|_]=Cont]) when ?ASCII_LIST(CP1,CP2) ->
+to_graphemes_list([CP1|[CP2|_]=Cont]) when ?SINGLE_CP(CP1,CP2) ->
     [CP1|to_graphemes_list(Cont)];
 to_graphemes_list(CD) ->
     to_graphemes_gc(CD).
@@ -1190,7 +1188,7 @@ is_ascii_list([CP|Cs]) when is_integer(CP), 0 =< CP, CP < 128, CP =/= $\r ->
 is_ascii_list([]) -> true;
 is_ascii_list(_) -> false.
 
-length_1([CP1|[CP2|_]=Cont], N) when ?ASCII_LIST(CP1,CP2) ->
+length_1([CP1|[CP2|_]=Cont], N) when ?SINGLE_CP(CP1,CP2) ->
     length_1(Cont, N+1);
 length_1(Str, N) ->
     length_disp(Str, N).
@@ -1230,7 +1228,7 @@ length_b(<<W:56, B, Rest/binary>>, CP1, Cont, N)
        ?are_all_ascii_len_swar(W) ->
     length_b(Rest, B, Cont, N+8);
 length_b(<<CP2/utf8, Rest/binary>>, CP1, Cont, N)
-  when ?ASCII_LIST(CP1,CP2) ->
+  when ?SINGLE_CP(CP1,CP2) ->
     length_b(Rest, CP2, Cont, N+1);
 length_b(<<>>, CP1, Cont, N) ->
     case Cont of
@@ -1283,7 +1281,7 @@ equal_norm_nocase(A0, B0, Norm) ->
         {L1,L2} when is_list(L1), is_list(L2) -> false
     end.
 
-reverse_1([CP1|[CP2|_]=Cont], Acc) when ?ASCII_LIST(CP1,CP2) ->
+reverse_1([CP1|[CP2|_]=Cont], Acc) when ?SINGLE_CP(CP1,CP2) ->
     reverse_1(Cont, [CP1|Acc]);
 reverse_1(CD, Acc) ->
     case unicode_util:gc(CD) of
@@ -1293,7 +1291,7 @@ reverse_1(CD, Acc) ->
     end.
 
 reverse_b(<<CP2/utf8, Rest/binary>>, CP1, Acc)
-  when ?ASCII_LIST(CP1,CP2) ->
+  when ?SINGLE_CP(CP1,CP2) ->
     reverse_b(Rest, CP2,  [CP1|Acc]);
 reverse_b(Bin0, CP1, Acc) ->
     [GC|Bin1] = unicode_util:gc([CP1|Bin0]),
@@ -1309,7 +1307,7 @@ slice_l0(L, N) ->
     slice_l(L, N).
 
 slice_l([CP1|[CP2|_]=Cont], N)
-  when ?ASCII_LIST(CP1,CP2), is_integer(N), N > 0 ->
+  when ?SINGLE_CP(CP1,CP2), is_integer(N), N > 0 ->
     slice_l(Cont, N-1);
 slice_l(CD, N) when is_integer(N), N > 0 ->
     case unicode_util:gc(CD) of
@@ -1325,7 +1323,7 @@ slice_lb(<<W:56, B, Bin/binary>>, CP1, N)
        ?are_all_ascii_len_swar(W) ->
     slice_lb(Bin, B, N-8);
 slice_lb(<<CP2/utf8, Bin/binary>>, CP1, N)
-  when ?ASCII_LIST(CP1,CP2), N > 1 ->
+  when ?SINGLE_CP(CP1,CP2), N > 1 ->
     slice_lb(Bin, CP2, N-1);
 slice_lb(Bin, CP1, N) ->
     [_|Rest] = unicode_util:gc([CP1|Bin]),
@@ -1354,7 +1352,7 @@ slice_trail(Orig, N) when is_binary(Orig) ->
 slice_trail(CD, N) when is_list(CD) ->
     slice_list(CD, N).
 
-slice_list([CP1|[CP2|_]=Cont], N) when ?ASCII_LIST(CP1,CP2),N > 0 ->
+slice_list([CP1|[CP2|_]=Cont], N) when ?SINGLE_CP(CP1,CP2),N > 0 ->
     [CP1|slice_list(Cont, N-1)];
 slice_list(CD, N) when N > 0 ->
     case unicode_util:gc(CD) of
@@ -1369,7 +1367,7 @@ slice_bin(<<W:56, B, Bin/binary>>, CP1, N)
   when CP1 < 128, CP1 =/= $\r, B < 128, B =/= $\r, N > 8,
        ?are_all_ascii_len_swar(W) ->
     slice_bin(Bin, B, N-8);
-slice_bin(<<CP2/utf8, Bin/binary>>, CP1, N) when ?ASCII_LIST(CP1,CP2), N > 0 ->
+slice_bin(<<CP2/utf8, Bin/binary>>, CP1, N) when ?SINGLE_CP(CP1,CP2), N > 0 ->
     slice_bin(Bin, CP2, N-1);
 slice_bin(CD, CP1, N) when N > 0 ->
     [_|Bin] = unicode_util:gc([CP1|CD]),
@@ -1530,7 +1528,7 @@ casefold_bin(CP1, Bin, Changed) ->
 
 %% Fast path for ascii searching for one character in lists
 trim_ls([CP1|[CP2|_]=Cont]=Str, Sep)
-  when ?ASCII_LIST(CP1,CP2) ->
+  when ?SINGLE_CP(CP1,CP2) ->
     case Sep of
         CP1 -> trim_ls(Cont, Sep);
         _ -> Str
@@ -1539,14 +1537,14 @@ trim_ls(Str, Sep) ->
     trim_l(Str, [Sep]).
 
 trim_l([CP1|[CP2|_]=Cont]=Str, Sep)
-  when ?ASCII_LIST(CP1,CP2) ->
+  when ?SINGLE_CP(CP1,CP2) ->
     case lists:member(CP1, Sep) of
         true -> trim_l(Cont, Sep);
         false -> Str
     end;
 trim_l([Bin|Cont0], Sep) when is_binary(Bin) ->
     case bin_search_inv(Bin, Cont0, Sep) of
-        {nomatch, Cont} -> trim_l(Cont, Sep);
+        {nomatch, _, Cont} -> trim_l(Cont, Sep);
         Keep -> Keep
     end;
 trim_l(Str, Sep) when is_list(Str) ->
@@ -1560,20 +1558,16 @@ trim_l(Str, Sep) when is_list(Str) ->
     end;
 trim_l(Bin, Sep) when is_binary(Bin) ->
     case bin_search_inv(Bin, [], Sep) of
-        {nomatch,_} -> <<>>;
+        {nomatch,_,_} -> <<>>;
         [Keep] -> Keep
     end.
 
 %% Fast path for ascii searching for one character in lists
-trim_ts([CP1|[CP2|_]=Cont]=Str, Sep) when is_integer(CP1), is_integer(CP2) ->
-    if ?SINGLE_CP_GC(CP1, CP2) ->
-            Tail = trim_ts(Cont, Sep),
-            case CP1 =:= Sep andalso is_empty(Tail) of
-                true -> [];
-                false -> [CP1|Tail]
-            end;
-       true ->
-            trim_ts_gc(Str, Sep)
+trim_ts([CP1|[CP2|_]=Cont], Sep) when ?SINGLE_CP(CP1, CP2) ->
+    Tail = trim_ts(Cont, Sep),
+    case CP1 =:= Sep andalso is_empty(Tail) of
+        true -> [];
+        false -> [CP1|Tail]
     end;
 trim_ts([Sep], Sep) ->
     [];
@@ -1599,16 +1593,11 @@ trim_ts_gc(Str, Sep) ->
         {error, Err} -> error({badarg, Err})
     end.
 
-trim_t([CP1|[CP2|_]=Cont]=Str, _, {GCs,_,_}=Seps)
-  when is_integer(CP1), is_integer(CP2) ->
-    if ?SINGLE_CP_GC(CP1, CP2) ->
-            Tail = trim_t(Cont, 0, Seps),
-            case lists:member(CP1, GCs) andalso is_empty(Tail) of
-                true -> [];
-                false -> [CP1|Tail]
-            end;
-       true ->
-            trim_t_gc(Str, Seps)
+trim_t([CP1|[CP2|_]=Cont], _, {GCs,_,_}=Seps) when ?SINGLE_CP(CP1, CP2) ->
+    Tail = trim_t(Cont, 0, Seps),
+    case lists:member(CP1, GCs) andalso is_empty(Tail) of
+        true -> [];
+        false -> [CP1|Tail]
     end;
 trim_t([Bin|Cont0], N, {GCs,_,_}=Seps0) when is_binary(Bin) ->
     <<_:N/binary, Rest/binary>> = Bin,
@@ -1618,7 +1607,7 @@ trim_t([Bin|Cont0], N, {GCs,_,_}=Seps0) when is_binary(Bin) ->
             stack(Bin, stack(Used, trim_t(Cont, 0, Seps)));
         [SepStart|Cont1] ->
             case bin_search_inv(SepStart, Cont1, GCs) of
-                {nomatch, Cont} ->
+                {nomatch, Used, Cont} ->
                     Tail = trim_t(Cont, 0, Seps),
                     case is_empty(Tail) of
                         true ->
@@ -1626,7 +1615,6 @@ trim_t([Bin|Cont0], N, {GCs,_,_}=Seps0) when is_binary(Bin) ->
                             <<Keep:KeepSz/binary, _/binary>> = Bin,
                             Keep;
                         false ->
-                            Used = cp_prefix(Cont0, Cont),
                             stack(Bin, stack(Used, Tail))
                     end;
                 [NonSep|Cont] when is_binary(NonSep) ->
@@ -1643,7 +1631,7 @@ trim_t(Bin, N, {GCs,_,_}=Seps0) when is_binary(Bin) ->
         {nomatch,_,_} -> Bin;
         [SepStart] ->
             case bin_search_inv(SepStart, [], GCs) of
-                {nomatch,_} ->
+                {nomatch,_,_} ->
                     KeepSz = byte_size(Bin) - byte_size(SepStart),
                     <<Keep:KeepSz/binary, _/binary>> = Bin,
                     Keep;
@@ -1667,15 +1655,14 @@ trim_t_gc(Str, {GCs,_,_}=Seps) ->
     end.
 
 take_l([CP1|[CP2|_]=Cont]=Str, Seps, Acc)
-  when ?ASCII_LIST(CP1,CP2) ->
+  when ?SINGLE_CP(CP1,CP2) ->
     case lists:member(CP1, Seps) of
         true -> take_l(Cont, Seps, [CP1|Acc]);
         false -> {rev(Acc), Str}
     end;
 take_l([Bin|Cont0], Seps, Acc) when is_binary(Bin) ->
     case bin_search_inv(Bin, Cont0, Seps) of
-        {nomatch, Cont} ->
-            Used = cp_prefix(Cont0, Cont),
+        {nomatch, Used, Cont} ->
             take_l(Cont, Seps, [cs_to_utf8([Bin|Used])|Acc]);
         [Bin1|_]=After when is_binary(Bin1) ->
             First = byte_size(Bin) - byte_size(Bin1),
@@ -1693,7 +1680,7 @@ take_l(Str, Seps, Acc) when is_list(Str) ->
     end;
 take_l(Bin, Seps, Acc) when is_binary(Bin) ->
     case bin_search_inv(Bin, [], Seps) of
-        {nomatch,_} ->
+        {nomatch,_,_} ->
             {btoken(Bin, Acc), <<>>};
         [After] ->
             First = byte_size(Bin) - byte_size(After),
@@ -1702,14 +1689,10 @@ take_l(Bin, Seps, Acc) when is_binary(Bin) ->
     end.
 
 take_lc([CP1|[CP2|_]=Cont]=Str0, {GCs,_,_}=Seps, Acc)
-  when is_integer(CP1), is_integer(CP2) ->
-    if ?SINGLE_CP_GC(CP1, CP2) ->
-            case lists:member(CP1, GCs) of
-                false -> take_lc(Cont, Seps, append(CP1,Acc));
-                true  -> {rev(Acc), Str0}
-            end;
-       true ->
-            take_lc_gc(Str0, Seps, Acc)
+  when ?SINGLE_CP(CP1, CP2) ->
+    case lists:member(CP1, GCs) of
+        false -> take_lc(Cont, Seps, append(CP1,Acc));
+        true  -> {rev(Acc), Str0}
     end;
 take_lc([Bin|Cont0], Seps0, Acc) when is_binary(Bin) ->
     Seps = search_compile(Seps0),
@@ -1746,17 +1729,12 @@ take_lc_gc(Str, {GCs,_,_}=Seps, Acc) ->
     end.
 
 
-
-take_t([CP1|[CP2|_]=Cont]=Str, _, {GCs,_,_}=Seps)
-  when is_integer(CP1), is_integer(CP2) ->
-    if ?SINGLE_CP_GC(CP1, CP2) ->
-            {Head, Tail} = take_t(Cont, 0, Seps),
-            case lists:member(CP1, GCs) andalso is_empty(Head) of
-                true -> {Head, append(CP1,Tail)};
-                false -> {append(CP1,Head), Tail}
-            end;
-       true ->
-            take_t_gc(Str, Seps)
+take_t([CP1|[CP2|_]=Cont], _, {GCs,_,_}=Seps)
+  when ?SINGLE_CP(CP1, CP2) ->
+    {Head, Tail} = take_t(Cont, 0, Seps),
+    case lists:member(CP1, GCs) andalso is_empty(Head) of
+        true -> {Head, append(CP1,Tail)};
+        false -> {append(CP1,Head), Tail}
     end;
 take_t([Bin|Cont0], N, {GCs,_,_}=Seps0) when is_binary(Bin) ->
     <<_:N/binary, Rest/binary>> = Bin,
@@ -1767,9 +1745,8 @@ take_t([Bin|Cont0], N, {GCs,_,_}=Seps0) when is_binary(Bin) ->
             {stack(cs_to_utf8([Bin|Used]), Head), Tail};
         [SepStart|Cont1] ->
             case bin_search_inv(SepStart, Cont1, GCs) of
-                {nomatch, Cont} ->
+                {nomatch, Used, Cont} ->
                     {Head, Tail} = take_t(Cont, 0, Seps),
-                    Used = cp_prefix(Cont0, Cont),
                     case is_empty(Head) of
                         true ->
                             KeepSz = byte_size(Bin) - byte_size(SepStart),
@@ -1792,7 +1769,7 @@ take_t(Bin, N, {GCs,_,_}=Seps0) when is_binary(Bin) ->
         {nomatch,_,_} -> {Bin, <<>>};
         [SepStart] ->
             case bin_search_inv(SepStart, [], GCs) of
-                {nomatch,_} ->
+                {nomatch,_,_} ->
                     KeepSz = byte_size(Bin) - byte_size(SepStart),
                     <<Before:KeepSz/binary, End/binary>> = Bin,
                     {Before, End};
@@ -1814,7 +1791,7 @@ take_t_gc(Str, {GCs,_,_}=Seps) ->
         {error, Err} -> error({badarg, Err})
     end.
 
-take_tc([CP1|[CP2|_]=Cont], _, {GCs,_,_}=Seps) when ?ASCII_LIST(CP1,CP2) ->
+take_tc([CP1|[CP2|_]=Cont], _, {GCs,_,_}=Seps) when ?SINGLE_CP(CP1,CP2) ->
     case lists:member(CP1, GCs) of
         false ->
             {Head, Tail} = take_tc(Cont, 0, Seps),
@@ -1829,8 +1806,7 @@ take_tc([CP1|[CP2|_]=Cont], _, {GCs,_,_}=Seps) when ?ASCII_LIST(CP1,CP2) ->
 take_tc([Bin|Cont0], N, {GCs,_,_}=Seps0) when is_binary(Bin) ->
     <<_:N/binary, Rest/binary>> = Bin,
     case bin_search_inv(Rest, Cont0, GCs) of
-        {nomatch,Cont} ->
-            Used = cp_prefix(Cont0, Cont),
+        {nomatch, Used, Cont} ->
             {Head, Tail} = take_tc(Cont, 0, Seps0),
             {stack(cs_to_utf8([Bin|Used]), Head), Tail};
         [SepStart|Cont1] ->
@@ -1870,7 +1846,7 @@ take_tc(Str, 0, {GCs,_,_}=Seps) when is_list(Str) ->
 take_tc(Bin, N, {GCs,_,_}=Seps0) when is_binary(Bin) ->
     <<_:N/binary, Rest/binary>> = Bin,
     case bin_search_inv(Rest, [], GCs) of
-        {nomatch,_} -> {Bin, <<>>};
+        {nomatch,_,_} -> {Bin, <<>>};
         [SepStart] ->
             Seps = search_compile(Seps0),
             case bin_search(SepStart, [], Seps) of
@@ -1888,7 +1864,7 @@ prefix_gc(Str, []) ->
     Str;
 prefix_gc(Bin, Prefix) when is_binary(Bin) ->
     prefix_bin(Bin, Prefix);
-prefix_gc([CP1|[CP2|_]=Cont], [CP1|Prefix]) when ?ASCII_LIST(CP1,CP2) ->
+prefix_gc([CP1|[CP2|_]=Cont], [CP1|Prefix]) when ?SINGLE_CP(CP1,CP2) ->
     prefix_gc(Cont, Prefix);
 prefix_gc([CP1|_], [CP|_]) when is_integer(CP1), CP1 =/= CP ->
     nomatch;
@@ -1941,7 +1917,7 @@ split_1(Bin, Needle, Where, Curr, Acc, St) when is_binary(Bin) ->
 split_1([Bin|Cont], Needle, Where, Curr, Acc, St) when is_binary(Bin) ->
     split_bin(Bin, 0, 0, Cont, Needle, Where, Curr, Acc, split_bp(St, Needle, Where));
 split_1([A|[B|_]=Rest], Needle, Where, Curr, Acc, {C,_,_}=St)
-  when ?ASCII_LIST(A, B), A =/= C ->
+  when ?SINGLE_CP(A, B), A =/= C ->
     split_1(Rest, Needle, Where, [A|Curr], Acc, St);
 split_1([A|_]=Str, Needle, Where, Curr, Acc, {C,_,_}=St)
   when is_integer(A), A =/= C ->
@@ -2009,11 +1985,9 @@ split_next(Bin, Tail, Cont, Needle, Curr, Acc, St) ->
             split_bin(Bin, Next, Next, Cont, Needle, trailing, Curr, Acc, St);
         [GC|Rest] ->
             %% The cluster ends at or after the end of Bin.
-            case gc_bytes(GC) - byte_size(Tail) of
-                0 -> split_1(Cont, Needle, trailing, split_push(Bin, Curr), Acc, St);
-                Over -> split_1(Rest, Needle, trailing,
-                                split_used(cp_tail(GC, Over), split_push(Bin, Curr)), Acc, St)
-            end;
+            {nomatch, Used, Cont1} = gc_cross(GC, byte_size(Tail), Rest, Cont),
+            NewCurr = split_used(Used, split_push(Bin, Curr)),
+            split_1(Cont1, Needle, trailing, NewCurr, Acc, St);
         {error, Err} ->
             error({badarg, Err})
     end.
@@ -2025,7 +1999,7 @@ split_push(Bin, Curr) -> add_non_empty(Bin, Curr).
 split_used([], Curr) -> Curr;
 split_used(Used, Curr) -> [Used|Curr].
 
-lexemes_m([GC|[CP2|_]=Cs0], {GCs,_,_}=Seps0, Ts) when ?ASCII_LIST(GC,CP2) ->
+lexemes_m([GC|[CP2|_]=Cs0], {GCs,_,_}=Seps0, Ts) when ?SINGLE_CP(GC,CP2) ->
     case lists:member(GC, GCs) of
         true ->
             lexemes_m(Cs0, Seps0, Ts);
@@ -2036,7 +2010,7 @@ lexemes_m([GC|[CP2|_]=Cs0], {GCs,_,_}=Seps0, Ts) when ?ASCII_LIST(GC,CP2) ->
     end;
 lexemes_m([Bin|Cont0], {GCs,_,_}=Seps0, Ts) when is_binary(Bin) ->
     case bin_search_inv(Bin, Cont0, GCs) of
-        {nomatch,Cont} ->
+        {nomatch,_,Cont} ->
             lexemes_m(Cont, Seps0, Ts);
         Cs ->
             Seps = search_compile(Seps0),
@@ -2059,7 +2033,7 @@ lexemes_m(Cs0, {GCs, _, _}=Seps0, Ts) when is_list(Cs0) ->
     end;
 lexemes_m(Bin, {GCs,_,_}=Seps0, Ts) when is_binary(Bin) ->
     case bin_search_inv(Bin, [], GCs) of
-        {nomatch,_} ->
+        {nomatch,_,_} ->
             lists:reverse(Ts);
         [Cs] ->
             Seps = search_compile(Seps0),
@@ -2067,7 +2041,7 @@ lexemes_m(Bin, {GCs,_,_}=Seps0, Ts) when is_binary(Bin) ->
             lexemes_m(Rest, Seps, add_non_empty(Lexeme,Ts))
     end.
 
-lexeme_pick([GC|[CP2|_]=Cs1], {GCs,_,_}=Seps, Tkn) when ?ASCII_LIST(GC,CP2) ->
+lexeme_pick([GC|[CP2|_]=Cs1], {GCs,_,_}=Seps, Tkn) when ?SINGLE_CP(GC,CP2) ->
     case lists:member(GC, GCs) of
         true -> {rev(Tkn), Cs1};
         false -> lexeme_pick(Cs1, Seps, [GC|Tkn])
@@ -2103,7 +2077,7 @@ lexeme_pick(Bin, Seps, Tkn) when is_binary(Bin) ->
 
 nth_lexeme_m([Bin|Cont0], {GCs,_,_}=Seps0, N) when is_binary(Bin) ->
     case bin_search_inv(Bin, Cont0, GCs) of
-        {nomatch,Cont} ->
+        {nomatch,_,Cont} ->
             nth_lexeme_m(Cont, Seps0, N);
         Cs when N > 1 ->
             Rest = lexeme_skip(Cs, Seps0),
@@ -2139,11 +2113,11 @@ nth_lexeme_m(Bin, {GCs,_,_}=Seps0, N) when is_binary(Bin) ->
         [Cs] ->
             {Lexeme,_} = lexeme_pick(Cs, Seps, []),
             Lexeme;
-        {nomatch,_} ->
+        {nomatch,_,_} ->
             <<>>
     end.
 
-lexeme_skip([GC|[CP2|_]=Cs], {GCs,_,_}=Seps) when ?ASCII_LIST(GC,CP2) ->
+lexeme_skip([GC|[CP2|_]=Cs], {GCs,_,_}=Seps) when ?SINGLE_CP(GC,CP2) ->
     case lists:member(GC, GCs) of
         true  -> Cs;
         false -> lexeme_skip(Cs, Seps)
@@ -2198,7 +2172,7 @@ find_s(Bin, Needle, St) when is_binary(Bin) ->
     find_s_bin(Bin, [], Needle, St);
 find_s([Bin|Cont], Needle, St) when is_binary(Bin) ->
     find_s_bin(Bin, Cont, Needle, St);
-find_s([A|[B|_]=Rest], Needle, {C,_,_}=St) when ?ASCII_LIST(A, B), A =/= C ->
+find_s([A|[B|_]=Rest], Needle, {C,_,_}=St) when ?SINGLE_CP(A, B), A =/= C ->
     find_s(Rest, Needle, St);
 find_s([A|_]=Str, Needle, {C,_,_}=St) when is_integer(A), A =/= C ->
     find_step(Str, Needle, St);
@@ -2206,7 +2180,7 @@ find_s([A|Rest0]=Str, Needle, St) ->
     case prefix_gc(Str, Needle) of
         nomatch ->
             case Rest0 of
-                [B|_] when ?ASCII_LIST(A, B) -> find_s(Rest0, Needle, St);
+                [B|_] when ?SINGLE_CP(A, B) -> find_s(Rest0, Needle, St);
                 _ -> find_step(Str, Needle, St)
             end;
         _ ->
@@ -2474,36 +2448,17 @@ stack(Bin, St) -> [Bin|St].
 add_non_empty(<<>>, L) -> L;
 add_non_empty(Token, L) -> [Token|L].
 
-%% The code points of Orig before its suffix Cont.
-cp_prefix(Cont, Cont) ->
-    [];
-cp_prefix(Orig, Cont) ->
-    case unicode_util:cp(Cont) of
-        [] -> Orig;
-        [Cp|Rest] -> cp_prefix_1(Orig, Cp, Rest);
-        {error, _} -> error({badarg, Cont})
-    end.
-
-cp_prefix_1(Orig, Until, Cont) ->
-    case unicode_util:cp(Orig) of
-        [Until|Rest] ->
-            case equal(Rest, Cont) of
-                true -> [];
-                false-> [Until|cp_prefix_1(Rest, Until, Cont)]
-            end;
-        [CP|Rest] -> [CP|cp_prefix_1(Rest, Until, Cont)];
-        {error, _} -> error({badarg, Orig})
-    end.
-
 
 %% Binary special
 bin_search(Bin, Cont, {Seps,_,BP}) ->
     bin_search_loop(Bin, 0, 0, BP, Cont, Seps).
 
+%% The cluster class of a separator start, only needed for a hit that
+%% is not after ASCII.
 sep_class(CP, _) when CP < 128 ->
     plain;
-sep_class(CP, {_, Classes}) ->
-    map_get(CP, Classes).
+sep_class(CP, _) ->
+    gc_class(CP).
 
 %% Need to work with [<<$a>>, <<778/utf8>>],
 %% i.e. å in nfd form  $a "COMBINING RING ABOVE", and with PREPEND
@@ -2515,9 +2470,7 @@ search_pattern(Seps) ->
     {Seps, CPs, undefined}.
 
 search_compile({Sep, CPs, undefined}) ->
-    %% The cluster class of each separator start, for bin_search/3.
-    Classes = #{CP => gc_class(CP) || CP <- CPs},
-    {Sep, CPs, {binary:compile_pattern(bin_pattern(CPs)), Classes}};
+    {Sep, CPs, binary:compile_pattern(bin_pattern(CPs))};
 search_compile({_,_,_}=Compiled) -> Compiled.
 
 search_cp([CP|Seps]) when is_integer(CP) ->
@@ -2535,14 +2488,14 @@ bin_pattern([]) -> [].
 %% Safe is a known boundary =< Start. Returns the chardata starting at
 %% the separator, or {nomatch, Cont1} where Cont1 is the rest of Cont
 %% from the first boundary in it.
-bin_search_loop(Bin, Start, Safe, {CBP, _}=BP, Cont, Seps) when Start < byte_size(Bin) ->
-    case binary:match(Bin, CBP, [{scope, {Start, byte_size(Bin) - Start}}]) of
+bin_search_loop(Bin, Start, Safe, BP, Cont, Seps) when Start < byte_size(Bin) ->
+    case binary:match(Bin, BP, [{scope, {Start, byte_size(Bin) - Start}}]) of
         nomatch ->
             cont_at_gc(Bin, Safe, Cont);
         {W, _} ->
             case Bin of
                 <<_:(W-1)/binary, P, CP1/utf8, CP2/utf8, _/binary>>
-                  when ?ASCII_LIST(CP1, CP2) ->
+                  when ?SINGLE_CP(CP1, CP2) ->
                     if P < 128, P =/= $\r ->
                             %% After ASCII (not CR) W is a boundary, and CP1 is a
                             %% cluster of its own.
@@ -2556,7 +2509,7 @@ bin_search_loop(Bin, Start, Safe, {CBP, _}=BP, Cont, Seps) when Start < byte_siz
                             end
                     end;
                 <<_:W/binary, CP1/utf8, CP2/utf8, _/binary>>
-                  when W =:= Safe, ?ASCII_LIST(CP1, CP2) -> %% Separator first
+                  when W =:= Safe, ?SINGLE_CP(CP1, CP2) -> %% Separator first
                     bin_search_cp(Bin, W, CP1, BP, Cont, Seps);
                 <<_:W/binary, CP/utf8, _/binary>> ->
                     case is_gc_start(Bin, W, Safe, {CP, sep_class(CP, BP), undefined}) of
@@ -2610,10 +2563,7 @@ bin_search_gc(Bin, W, BP, Cont, Seps) ->
                             bin_search_loop(Bin, Next, Next, BP, Cont, Seps);
                         _ ->
                             %% The cluster ends at or after the end of Bin.
-                            case gc_bytes(GC) - byte_size(Rest) of
-                                0 -> {nomatch, [], Cont};
-                                Over -> {nomatch, cp_tail(GC, Over), Rest1}
-                            end
+                            gc_cross(GC, byte_size(Rest), Rest1, Cont)
                     end
             end;
         {error, Err} ->
@@ -2655,23 +2605,32 @@ cont_cross(Str, Left, Cont) ->
     case unicode_util:gc(Str) of
         [GC|Rest] ->
             case Left - gc_bytes(GC) of
-                0 -> {nomatch, [], Cont};
                 L when L > 0 -> cont_cross(Rest, L, Cont);
-                L -> {nomatch, cp_tail(GC, -L), Rest}
+                _ -> gc_cross(GC, Left, Rest, Cont)
             end;
         {error, Err} ->
             error({badarg, Err})
     end.
 
-%% The last code points of the cluster GC, Bytes long in UTF-8.
-cp_tail(GC, Bytes) ->
-    lists:reverse(cp_tail_1(lists:reverse(GC), Bytes)).
+%% The cluster GC starts InBin bytes before the end of a binary and
+%% ends at or after it; Rest is what follows GC. Returns
+%% {nomatch, Used, Cont1} as in cont_at_gc/3: Used are the code points
+%% of GC after the binary. Cont is returned as is when nothing crosses.
+gc_cross(GC, InBin, Rest, Cont) ->
+    case cp_drop(GC, InBin) of
+        [] -> {nomatch, [], Cont};
+        Used -> {nomatch, Used, Rest}
+    end.
 
-cp_tail_1(_, 0) -> [];
-cp_tail_1([CP|CPs], Bytes) -> [CP|cp_tail_1(CPs, Bytes - cp_bytes(CP))].
+%% The code points of GC after its first InBin bytes. 
+cp_drop(GC, 0) -> GC;
+cp_drop([CP|CPs], InBin) when InBin > 0 -> cp_drop(CPs, InBin - cp_bytes(CP));
+cp_drop(CP, InBin) when is_integer(CP) -> 0 = InBin - cp_bytes(CP), [].
 
+%% Skip separator clusters. Returns the chardata from the first
+%% non-separator, or {nomatch, Used, Cont1} as in cont_at_gc/3.
 bin_search_inv(<<>>, Cont, _) ->
-    {nomatch, Cont};
+    {nomatch, [], Cont};
 bin_search_inv(Bin, Cont, [Sep]) ->
     bin_search_inv_1(Bin, Cont, Sep);
 bin_search_inv(Bin, Cont, Seps) ->
@@ -2679,7 +2638,7 @@ bin_search_inv(Bin, Cont, Seps) ->
 
 bin_search_inv_1(<<CP1/utf8, BinRest/binary>>=Bin0, Cont, Sep) ->
     case BinRest of
-        <<CP2/utf8, _/binary>> when ?ASCII_LIST(CP1, CP2) ->
+        <<CP2/utf8, _/binary>> when ?SINGLE_CP(CP1, CP2) ->
             case CP1 of
                 Sep -> bin_search_inv_1(BinRest, Cont, Sep);
                 _ -> [Bin0|Cont]
@@ -2694,21 +2653,21 @@ bin_search_inv_1(<<CP1/utf8, BinRest/binary>>=Bin0, Cont, Sep) ->
                 [Sep|[Bin|Cont]] when is_binary(Bin) ->
                     bin_search_inv_1(Bin, Cont, Sep);
                 [Sep|Cs] ->
-                    {nomatch, Cs};
+                    gc_cross(Sep, byte_size(Bin0), Cs, Cont);
                 _ -> [Bin0|Cont]
             end
     end;
 bin_search_inv_1(<<>>, Cont, _Sep) ->
-    {nomatch, Cont};
+    {nomatch, [], Cont};
 bin_search_inv_1([], Cont, _Sep) ->
-    {nomatch, Cont};
+    {nomatch, [], Cont};
 bin_search_inv_1(Bin, _, _) ->
     error({badarg, Bin}).
 
 
 bin_search_inv_n(<<CP1/utf8, BinRest/binary>>=Bin0, Cont, Seps) ->
     case BinRest of
-        <<CP2/utf8, _/binary>> when ?ASCII_LIST(CP1, CP2) ->
+        <<CP2/utf8, _/binary>> when ?SINGLE_CP(CP1, CP2) ->
             case lists:member(CP1,Seps) of
                 true -> bin_search_inv_n(BinRest, Cont, Seps);
                 false -> [Bin0|Cont]
@@ -2734,7 +2693,7 @@ bin_search_inv_n(<<CP1/utf8, BinRest/binary>>=Bin0, Cont, Seps) ->
                                 [Bin|Cont] when is_binary(Bin) ->
                                     bin_search_inv_n(Bin, Cont, Seps);
                                 _ ->
-                                    {nomatch, Cs0}
+                                    gc_cross(GC, byte_size(Bin0), Cs0, Cont)
                             end
                     end;
                 _ ->
@@ -2742,9 +2701,9 @@ bin_search_inv_n(<<CP1/utf8, BinRest/binary>>=Bin0, Cont, Seps) ->
             end
     end;
 bin_search_inv_n(<<>>, Cont, _Sep) ->
-    {nomatch, Cont};
+    {nomatch, [], Cont};
 bin_search_inv_n([], Cont, _Sep) ->
-    {nomatch, Cont};
+    {nomatch, [], Cont};
 bin_search_inv_n(Bin, _, _) ->
     error({badarg, Bin}).
 
