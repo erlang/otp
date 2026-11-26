@@ -69,6 +69,7 @@
 -export([certify/9,
          certificate_verify/6,
          certificate_verify_signature_algorithm/3,
+         server_key_signature_algorithm/3,
          verify_signature/5,
 	 master_secret/4,
          server_key_exchange_hash/2,
@@ -440,24 +441,44 @@ certificate_verify(Signature, PublicKeyInfo, Version,
 %% default signature_algs). Mirrors the TLS-1.3 check in
 %% tls_handshake_1_3:verify_signature_algorithm/2.
 %%--------------------------------------------------------------------
-certificate_verify_signature_algorithm(_HashSign, undefined, _Version) ->
+certificate_verify_signature_algorithm(HashSign, SupportedHashSigns, Version) ->
+    offered_signature_algorithm(HashSign, SupportedHashSigns, Version,
+                                certificate_verify_bad_signature_algorithm).
+
+%%--------------------------------------------------------------------
+-spec server_key_signature_algorithm({atom(), atom()},
+                                     [ssl:sign_scheme() | {atom(), atom()}] | undefined,
+                                     ssl_record:ssl_version()) ->
+          valid | #alert{}.
+%%
+%% Description: RFC 5246 sec 7.4.1.4.1 and RFC 9155 sec 5 - the client
+%% receiving a ServerKeyExchange in (D)TLS 1.2 must abort with
+%% illegal_parameter if the signature uses a hash/signature algorithm that
+%% was not offered in its signature_algs (in particular MD5 or SHA-1, which
+%% are excluded from the default signature_algs). The check is made
+%% before the signature is verified.
+%%--------------------------------------------------------------------
+server_key_signature_algorithm(HashSign, SupportedHashSigns, Version) ->
+    offered_signature_algorithm(HashSign, SupportedHashSigns, Version,
+                                server_key_exchange_bad_signature_algorithm).
+
+offered_signature_algorithm(_HashSign, undefined, _Version, _Reason) ->
     %% No signature_algs configured/advertised (e.g. only pre-TLS-1.2
     %% negotiated) - the peer had no list to violate.
     valid;
-certificate_verify_signature_algorithm(HashSign, SupportedHashSigns, Version)
+offered_signature_algorithm(HashSign, SupportedHashSigns, Version, Reason)
   when ?TLS_GTE(Version, ?TLS_1_2) ->
-    %% Compare against the algorithms advertised in the CertificateRequest,
-    %% i.e. the TLS-1.2 tuple form ({Hash, Sign}, e.g. {sha512, rsa_pss_rsae})
-    %% produced by signature_schemes_1_2/1 - which matches the negotiated
-    %% CertHashSign representation.
+    %% Compare against the algorithms advertised, in the TLS-1.2 tuple
+    %% form ({Hash, Sign}, e.g. {sha512, rsa_pss_rsae}) produced by
+    %% signature_schemes_1_2/1 - which matches the negotiated
+    %% HashSign representation.
     case lists:member(HashSign, ssl_cipher:signature_schemes_1_2(SupportedHashSigns)) of
         true ->
             valid;
         false ->
-            ?ALERT_REC(?FATAL, ?ILLEGAL_PARAMETER,
-                       {certificate_verify_bad_signature_algorithm, HashSign})
+            ?ALERT_REC(?FATAL, ?ILLEGAL_PARAMETER, {Reason, HashSign})
     end;
-certificate_verify_signature_algorithm(_HashSign, _SupportedHashSigns, _Version) ->
+offered_signature_algorithm(_HashSign, _SupportedHashSigns, _Version, _Reason) ->
     %% Pre-TLS-1.2 uses the fixed md5sha construct, not negotiated schemes.
     valid.
 %%--------------------------------------------------------------------
