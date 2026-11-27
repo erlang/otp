@@ -272,9 +272,10 @@ check_responder_authorization(CombinedResponderCert, ResponderCert,
 do_verify_signature(ResponseDataDer, Signature, AlgorithmID,
                     #cert{otp = ResponderCert}) ->
     {DigestType, _SignatureType} = public_key:pkix_sign_types(AlgorithmID),
-    case public_key:verify(
-           ResponseDataDer, DigestType, Signature,
-           get_public_key_rec(ResponderCert)) of
+    Key = get_public_key_rec(ResponderCert),
+    %% The algorithm identifier is not signed, so it must fit the key
+    case pubkey_cert:sig_alg_matches_key(AlgorithmID, Key, undefined) andalso
+        public_key:verify(ResponseDataDer, DigestType, Signature, Key) of
         true ->
             ok;
         false ->

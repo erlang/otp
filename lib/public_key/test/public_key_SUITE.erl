@@ -106,6 +106,8 @@
          mldsa_verify/1,
          mldsa_sign/0,
          mldsa_sign/1,
+         sig_alg_label_binding/0,
+         sig_alg_label_binding/1,
          slh_dsa_verify/0,
          slh_dsa_verify/1,
          slh_dsa_sign/0,
@@ -273,7 +275,7 @@ groups() ->
                               mldsa_priv_pkcs8, ml_kem_pub_pem, ml_kem_priv_pkcs8,
                               slh_dsa_pub_pem, slh_dsa_priv_pkcs8]},
      {sign_verify, [], [rsa_sign_verify, rsa_pss_sign_verify, mldsa_verify,
-                        mldsa_sign, slh_dsa_verify, slh_dsa_sign, dsa_sign_verify,
+                        mldsa_sign, sig_alg_label_binding, slh_dsa_verify, slh_dsa_sign, dsa_sign_verify,
                         eddsa_sign_verify_24_compat, custom_sign_fun_verify]},
      {explicit_ec_params,
       [ec_pem2,
@@ -354,6 +356,7 @@ init_per_testcase(TestCase, Config) when TestCase == eddsa_sign_verify_24_compat
             {skip, eddsa_not_supported_by_crypto}
     end;
 init_per_testcase(TestCase, Config) when TestCase == mldsa_sign;
+                                         TestCase == sig_alg_label_binding;
                                          TestCase == mldsa_verify ->
     PkAlgs = crypto:supports(public_keys),
     case lists:member(mldsa44, PkAlgs) andalso
@@ -1086,6 +1089,102 @@ mldsa_sign(Config) when is_list(Config) ->
     [ml_dsa_generated_sign(Alg, Msg) || Alg <- [mldsa44, mldsa65, mldsa87]],
     ok.
 
+sig_alg_label_binding() ->
+    [{doc, "The unsigned outer signatureAlgorithm must equal the signed "
+      "inner field and must fit the issuer key."}].
+sig_alg_label_binding(Config) when is_list(Config) ->
+    Chain = #{root => [mldsa_key_opt()], peer => [mldsa_key_opt()]},
+    #{server_config := SConf, client_config := CConf} =
+        public_key:pkix_test_data(#{server_chain => Chain,
+                                    client_chain => Chain}),
+    Leaf = proplists:get_value(cert, SConf),
+    [Root | _] = proplists:get_value(cacerts, CConf),
+    #'OTPCertificate'{tbsCertificate = RootTBS} =
+        public_key:pkix_decode_cert(Root, otp),
+    RootKey = (RootTBS#'OTPTBSCertificate'.subjectPublicKeyInfo)
+        #'OTPSubjectPublicKeyInfo'.subjectPublicKey,
+    {ok, _} = public_key:pkix_path_validation(Root, [Leaf], []),
+    true = public_key:pkix_verify(Leaf, RootKey),
+    %% Relabelled certificates must be rejected, whatever the label
+    Labels = [?'id-ml-dsa-65', ?'id-ml-dsa-87', ?sha256WithRSAEncryption,
+              ?sha1WithRSAEncryption, ?md5WithRSAEncryption],
+    lists:foreach(
+      fun(Label) ->
+              Relabelled = relabel_cert(Leaf, Label),
+              false = public_key:pkix_verify(Relabelled, RootKey),
+              {error, {bad_cert, invalid_signature}} =
+                  public_key:pkix_path_validation(Root, [Relabelled], [])
+      end, Labels),
+    %% The label must fit the key
+    Mldsa44 = ?'id-ml-dsa-44',
+    true = pubkey_cert:sig_alg_matches_key(Mldsa44, RootKey, undefined),
+    lists:foreach(
+      fun(Label) ->
+              false = pubkey_cert:sig_alg_matches_key(Label, RootKey, undefined)
+      end, Labels),
+    EdKey = {#'ECPoint'{point = <<>>}, {namedCurve, ?'id-Ed25519'}},
+    true = pubkey_cert:sig_alg_matches_key(?'id-Ed25519', EdKey, undefined),
+    false = pubkey_cert:sig_alg_matches_key(?'id-Ed448', EdKey, undefined),
+    false = pubkey_cert:sig_alg_matches_key(?sha256WithRSAEncryption, EdKey,
+                                           undefined),
+    %% pkix_sign/2 refuses a label that does not fit the key
+    #'OTPCertificate'{tbsCertificate = LeafTBS} =
+        public_key:pkix_decode_cert(Leaf, otp),
+    BadTBS = LeafTBS#'OTPTBSCertificate'{
+               signature = #'SignatureAlgorithm'{
+                              algorithm = ?md5WithRSAEncryption,
+                              parameters = 'NULL'}},
+    {'EXIT', {{badarg, _}, _}} =
+        (catch public_key:pkix_sign(BadTBS, element(2, public_key:generate_key(mldsa44)))),
+    %% CRLs: same rules
+    crl_sig_alg_binding(),
+    ok.
+
+mldsa_key_opt() ->
+    {Pub, Priv} = public_key:generate_key(mldsa44),
+    {key, {both, Pub, Priv}}.
+
+relabel_cert(Der, Label) ->
+    Cert = public_key:pkix_decode_cert(Der, otp),
+    public_key:pkix_encode(
+      'OTPCertificate',
+      Cert#'OTPCertificate'{
+        signatureAlgorithm = #'SignatureAlgorithm'{algorithm = Label,
+                                                   parameters = asn1_NOVALUE}},
+      otp).
+
+crl_sig_alg_binding() ->
+    #{cert := Root, key := RootPriv} =
+        public_key:pkix_test_root_cert("CRL root", [mldsa_key_opt()]),
+    #'OTPCertificate'{tbsCertificate = RootTBS} =
+        public_key:pkix_decode_cert(Root, otp),
+    Mldsa44 = ?'id-ml-dsa-44',
+    TBSCRL = #'TBSCertList'{
+                version = v2,
+                signature = #'TBSCertList_signature'{algorithm = Mldsa44,
+                                                     parameters = asn1_NOVALUE},
+                issuer = RootTBS#'OTPTBSCertificate'.subject,
+                thisUpdate = {utcTime, "261127000000Z"}},
+    DerTBS = public_key:der_encode('TBSCertList', TBSCRL),
+    Signature = public_key:sign(DerTBS, none, RootPriv),
+    Crl = fun(Label) ->
+                  public_key:der_encode(
+                    'CertificateList',
+                    #'CertificateList'{
+                       tbsCertList = TBSCRL,
+                       signatureAlgorithm =
+                           #'CertificateList_algorithmIdentifier'{
+                              algorithm = Label,
+                              parameters = asn1_NOVALUE},
+                       signature = Signature})
+          end,
+    true = public_key:pkix_crl_verify(Crl(Mldsa44), Root),
+    lists:foreach(
+      fun(Label) ->
+              false = public_key:pkix_crl_verify(Crl(Label), Root)
+      end, [?'id-ml-dsa-65', ?'id-ml-dsa-87', ?sha256WithRSAEncryption,
+            ?sha1WithRSAEncryption, ?md5WithRSAEncryption]).
+
 ml_dsa_generated_sign(Alg, Msg) ->
     {PublicKey, PrivateKey = #'ML-DSAPrivateKey'{seed = <<>>,
                                                  expandedkey = ExpandedKey}} =
@@ -1520,7 +1619,7 @@ pkix_path_validation_forged_chain(Config) when is_list(Config) ->
                           {fail, {bad_cert, hostname_check_failed}}
                   end
           end,
-    {error, Err} = public_key:pkix_path_validation(Root, [ICA, ServerCert, ForgedCert],
+    {error, _Err} = public_key:pkix_path_validation(Root, [ICA, ServerCert, ForgedCert],
                                                    [{verify_fun, {Fun, []}}]).
 
 pkix_path_validation_v1_intermediate() ->
