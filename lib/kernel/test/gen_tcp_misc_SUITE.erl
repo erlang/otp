@@ -109,7 +109,8 @@
          otp_18883/1,
 	 otp_18707/1,
          otp_19560_inet/1, otp_19560_inet6/1,
-         send_block_unblock/1
+         send_block_unblock/1,
+         cve_2026_133565/1
 	]).
 
 %% Internal exports.
@@ -239,7 +240,8 @@ all_std_cases() ->
      {group, socket_monitor},
      otp_17492,
      otp_18707,
-     send_block_unblock
+     send_block_unblock,
+     cve_2026_133565
     ].
 
 ticket_cases() ->
@@ -9827,6 +9829,31 @@ payload(N, Bin) ->
 
 %%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%
 
+cve_2026_133565(Config) when is_list(Config) ->
+    %%
+    %% Test in a peer node since when it fails the node crashes
+    %%
+    test_in_peer(?FUNCTION_NAME, fun cve_2026_133565_test/0).
+
+cve_2026_133565_test() ->
+    %%
+    %% Used by gen_tcp_socket, so kind of relevant in this suite
+    case
+        erlang:decode_packet(
+          4,
+          <<16#ffff_ffff:32, $a,$b,$c>>,
+          [{packet_size, 16#ffff_ffff}])
+        %% Packet header size 16#ffff_ffff + header size 4
+        %% wraps an unsigned in to 3, without handling the wrap
+    of
+        {ok, Bin, _Rest} ->
+            error({decode_packet_succeeded, byte_size(Bin)});
+        {error, invalid} ->
+            ok
+    end.
+
+%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%
+
 is_windows() ->
     case os:type() of
         {win32, nt} ->
@@ -9924,8 +9951,38 @@ pi(Item) ->
 
 pi(Pid, Item) ->
     {Item, Val} = process_info(Pid, Item),
-    Val.    
+    Val.
 
+%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%
+
+test_in_peer(Name, Fun) ->
+    {ok, Peer, Node} =
+        test_server:start_peer([], ?MODULE, Name),
+
+    try
+        _ = process_flag(trap_exit, true),
+
+        Ref    = make_ref(),
+        Pid = spawn_link(Node, fun () -> exit({Ref,Fun()}) end),
+        receive
+            {'EXIT', Pid, {Ref, ok}} ->
+                ok;
+            {'EXIT', Pid, Other} ->
+                error({'EXIT', Other})
+        end,
+
+        case flush([]) of
+            [] ->
+                ok;
+            Garbage ->
+                error({garbage, Garbage})
+        end
+
+    after
+        try peer:stop(Peer)
+        catch _ : _ -> ok
+        end
+    end.
 
 %%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%
 
