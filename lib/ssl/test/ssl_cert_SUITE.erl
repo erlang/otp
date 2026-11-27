@@ -163,6 +163,8 @@
          cert_auth_in_first_ca/1,
          mldsa_expanded_keyfile/0,
          mldsa_expanded_keyfile/1,
+         mldsa_relabelled_cert/0,
+         mldsa_relabelled_cert/1,
          eddsa_curve_binding_client_auth/0,
          eddsa_curve_binding_client_auth/1
         ]).
@@ -207,7 +209,7 @@ groups() ->
            signature_algorithms_bad_curve_secp521r1]},
      {eddsa, [parallel], all_version_tests() ++ tls_1_3_tests() ++ tls_1_3_eddsa_tests()},
      {mldsa, [parallel], all_version_tests() ++ tls_1_3_tests() ++
-          [mldsa_expanded_keyfile]},
+          [mldsa_expanded_keyfile, mldsa_relabelled_cert]},
      {slhdsa_sha2, [parallel], all_version_tests() ++ tls_1_3_tests()},
      {slhdsa_shake, [parallel], all_version_tests() ++ tls_1_3_tests()}
     ].
@@ -467,6 +469,56 @@ mldsa_expanded_keyfile(Config) when is_list(Config) ->
                              extra_server, [{verify, verify_none} | ServerConf], Config),
               ssl_test_lib:basic_test(ClientOpts, ServerOpts, Config)
       end, [mldsa44, mldsa65, mldsa87]).
+
+mldsa_relabelled_cert() ->
+    [{doc, "The outer signatureAlgorithm of a peer certificate is not signed. "
+      "A certificate relabelled to another ML-DSA parameter set must not "
+      "satisfy a signature_algs_cert restriction it does not meet."}].
+
+mldsa_relabelled_cert(Config) when is_list(Config) ->
+    {Public, Private} = public_key:generate_key(mldsa44),
+    Chain = #{root => [{key, {both, Public, Private}}],
+              peer => [{key, {both, Public, Private}}]},
+    #{server_config := ServerConf, client_config := ClientConf} =
+        public_key:pkix_test_data(#{server_chain => Chain,
+                                    client_chain => Chain}),
+    Leaf = proplists:get_value(cert, ServerConf),
+    [Root | _] = proplists:get_value(cacerts, ClientConf),
+    Relabelled = relabel_cert(Leaf, ?'id-ml-dsa-87'),
+    ServerOpts = fun(Cert) ->
+                         [{versions, ['tlsv1.3']},
+                          {verify, verify_none},
+                          {cert, Cert},
+                          {key, proplists:get_value(key, ServerConf)},
+                          {signature_algs, [mldsa44]}]
+                 end,
+    ClientOpts = fun(Policy) ->
+                         [{versions, ['tlsv1.3']},
+                          {verify, verify_peer},
+                          {cacerts, [Root]},
+                          {server_name_indication, disable},
+                          {signature_algs, [mldsa44, mldsa87]},
+                          {signature_algs_cert, Policy}]
+                 end,
+    %% The honest ML-DSA-44 certificate meets a policy allowing ML-DSA-44 ...
+    ssl_test_lib:basic_test(ClientOpts([mldsa44]), ServerOpts(Leaf), Config),
+    %% ... and does not meet a policy allowing only ML-DSA-87
+    ssl_test_lib:basic_alert(ClientOpts([mldsa87]), ServerOpts(Leaf), Config,
+                             unsupported_certificate),
+    %% Relabelling the certificate does not make it meet that policy.
+    %% The signature is verified with the ML-DSA-44 issuer key, so the
+    %% claimed ML-DSA-87 label must be refused.
+    ssl_test_lib:basic_alert(ClientOpts([mldsa87]), ServerOpts(Relabelled),
+                             Config, unknown_ca).
+
+relabel_cert(Der, Label) ->
+    Cert = public_key:pkix_decode_cert(Der, otp),
+    public_key:pkix_encode(
+      'OTPCertificate',
+      Cert#'OTPCertificate'{
+        signatureAlgorithm = #'SignatureAlgorithm'{algorithm = Label,
+                                                   parameters = asn1_NOVALUE}},
+      otp).
 
 %%--------------------------------------------------------------------
 client_auth_custom_key() ->
