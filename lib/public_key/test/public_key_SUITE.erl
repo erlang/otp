@@ -64,6 +64,8 @@
          eddsa_pub/0,
          eddsa_pub/1,
          eddsa_sign_verify_24_compat/1,
+         sig_alg_label_binding/0,
+         sig_alg_label_binding/1,
          init_ec_pem_encode_generated/1,
          ec_pem_encode_generated/0,
          ec_pem_encode_generated/1,
@@ -216,7 +218,8 @@ groups() ->
 			      ec_pem_encode_generated, gen_ec_param_prime_field,
 			      gen_ec_param_char_2_field]},
      {sign_verify, [], [rsa_sign_verify, rsa_pss_sign_verify, dsa_sign_verify,
-                        eddsa_sign_verify_24_compat, custom_sign_fun_verify]}
+                        eddsa_sign_verify_24_compat, sig_alg_label_binding,
+                        custom_sign_fun_verify]}
     ].
 %%-------------------------------------------------------------------
 init_per_suite(Config) ->
@@ -268,7 +271,8 @@ init_per_testcase(rsa_pss_sign_verify, Config) ->
             {skip, not_supported_by_crypto}
     end;
 
-init_per_testcase(eddsa_sign_verify_24_compat, Config) ->
+init_per_testcase(TestCase, Config) when TestCase == eddsa_sign_verify_24_compat;
+                                         TestCase == sig_alg_label_binding ->
     case lists:member(eddsa, crypto:supports(public_keys)) of
         true ->
             Config;
@@ -519,6 +523,82 @@ eddsa_pub(Config) when is_list(Config) ->
     EncPemEntry = public_key:pem_entry_encode('SubjectPublicKeyInfo', EDDSAPubKey),
     ECPemNoEndNewLines = strip_superfluous_newlines(EDDSAPubPem),
     ECPemNoEndNewLines = strip_superfluous_newlines(public_key:pem_encode([EncPemEntry])).
+
+sig_alg_label_binding() ->
+    [{doc, "The unsigned outer signatureAlgorithm must equal the signed "
+      "inner field and must fit the issuer key."}].
+sig_alg_label_binding(Config) when is_list(Config) ->
+    Priv = public_key:generate_key({namedCurve, ed25519}),
+    Chain = #{root => [{key, Priv}], peer => [{key, Priv}]},
+    #{server_config := SConf, client_config := CConf} =
+        public_key:pkix_test_data(#{server_chain => Chain,
+                                    client_chain => Chain}),
+    Leaf = proplists:get_value(cert, SConf),
+    [Root | _] = proplists:get_value(cacerts, CConf),
+    #'OTPCertificate'{tbsCertificate = RootTBS} =
+        public_key:pkix_decode_cert(Root, otp),
+    RootPub = (RootTBS#'OTPTBSCertificate'.subjectPublicKeyInfo)
+        #'OTPSubjectPublicKeyInfo'.subjectPublicKey,
+    RootKey = {RootPub, {namedCurve, ?'id-Ed25519'}},
+    {ok, _} = public_key:pkix_path_validation(Root, [Leaf], []),
+    true = public_key:pkix_verify(Leaf, RootKey),
+    %% Relabelled certificates must be rejected, whatever the label
+    Labels = [?'id-Ed448', ?sha256WithRSAEncryption, ?'ecdsa-with-SHA256'],
+    lists:foreach(
+      fun(Label) ->
+              Relabelled = relabel_cert(Leaf, Label),
+              false = public_key:pkix_verify(Relabelled, RootKey),
+              {error, {bad_cert, invalid_signature}} =
+                  public_key:pkix_path_validation(Root, [Relabelled], [])
+      end, Labels),
+    %% The label must fit the key
+    true = pubkey_cert:sig_alg_matches_key(?'id-Ed25519', RootKey, undefined),
+    lists:foreach(
+      fun(Label) ->
+              false = pubkey_cert:sig_alg_matches_key(Label, RootKey, undefined)
+      end, Labels),
+    %% pkix_sign/2 refuses a label that does not fit the key
+    #'OTPCertificate'{tbsCertificate = LeafTBS} =
+        public_key:pkix_decode_cert(Leaf, otp),
+    BadTBS = LeafTBS#'OTPTBSCertificate'{
+               signature = #'SignatureAlgorithm'{
+                              algorithm = ?sha256WithRSAEncryption,
+                              parameters = 'NULL'}},
+    {'EXIT', {{badarg, _}, _}} = (catch public_key:pkix_sign(BadTBS, Priv)),
+    %% CRLs: same rules
+    crl_sig_alg_binding(Root, RootPub, Priv, Labels).
+
+relabel_cert(Der, Label) ->
+    Cert = public_key:pkix_decode_cert(Der, otp),
+    public_key:pkix_encode(
+      'OTPCertificate',
+      Cert#'OTPCertificate'{
+        signatureAlgorithm = #'SignatureAlgorithm'{algorithm = Label,
+                                                   parameters = asn1_NOVALUE}},
+      otp).
+
+crl_sig_alg_binding(Root, RootPub, Priv, Labels) ->
+    #'Certificate'{tbsCertificate = #'TBSCertificate'{subject = Issuer}} =
+        public_key:pkix_decode_cert(Root, plain),
+    Alg = #'AlgorithmIdentifier'{algorithm = ?'id-Ed25519'},
+    TBSCRL = #'TBSCertList'{version = v2,
+                            signature = Alg,
+                            issuer = Issuer,
+                            thisUpdate = {utcTime, "261127000000Z"}},
+    Signature = public_key:sign(public_key:der_encode('TBSCertList', TBSCRL),
+                                none, Priv),
+    Verify = fun(Label) ->
+                     CRL = #'CertificateList'{
+                              tbsCertList = TBSCRL,
+                              signatureAlgorithm =
+                                  Alg#'AlgorithmIdentifier'{algorithm = Label},
+                              signature = Signature},
+                     pubkey_crl:verify_crl_signature(
+                       CRL, public_key:der_encode('CertificateList', CRL),
+                       RootPub, {namedCurve, ?'id-Ed25519'})
+             end,
+    true = Verify(?'id-Ed25519'),
+    lists:foreach(fun(Label) -> false = Verify(Label) end, Labels).
 
 eddsa_sign_verify_24_compat(_Config) ->
     Key =
@@ -1094,7 +1174,7 @@ pkix_path_validation_forged_chain(Config) when is_list(Config) ->
                           {fail, {bad_cert, hostname_check_failed}}
                   end
           end,
-    {error, Err} = public_key:pkix_path_validation(Root, [ICA, ServerCert, ForgedCert],
+    {error, _Err} = public_key:pkix_path_validation(Root, [ICA, ServerCert, ForgedCert],
                                                    [{verify_fun, {Fun, []}}]).
 
 pkix_path_validation_v1_intermediate() ->

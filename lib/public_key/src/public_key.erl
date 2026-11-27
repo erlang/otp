@@ -1362,6 +1362,9 @@ pkix_match_dist_point(#'CertificateList'{
 pkix_sign(#'OTPTBSCertificate'{signature = 
 				   #'SignatureAlgorithm'{} 
 			       = SigAlg} = TBSCert, Key) ->
+    #'SignatureAlgorithm'{algorithm = SigAlgOid} = SigAlg,
+    pubkey_cert:sig_alg_matches_key(SigAlgOid, Key, undefined) orelse
+        error({badarg, SigAlg}),
     Msg = pkix_encode('OTPTBSCertificate', TBSCert, otp),
     {DigestType, _, Opts} = pubkey_cert:x509_pkix_sign_types(SigAlg),
     Signature = sign(Msg, DigestType, format_pkix_sign_key(Key), Opts),
@@ -1379,22 +1382,26 @@ pkix_sign(#'OTPTBSCertificate'{signature =
                                                Key :: public_key() .
 
 %%--------------------------------------------------------------------
-pkix_verify(DerCert, {Key, #'Dss-Parms'{}} = DSAKey) 
+pkix_verify(DerCert, Key) when is_binary(DerCert) ->
+    pubkey_cert:sig_algs_match(DerCert, Key) andalso
+        do_pkix_verify(DerCert, Key).
+
+do_pkix_verify(DerCert, {Key, #'Dss-Parms'{}} = DSAKey)
   when is_binary(DerCert), is_integer(Key) ->
     {DigestType, PlainText, Signature} = pubkey_cert:verify_data(DerCert),
     verify(PlainText, DigestType, Signature, DSAKey);
 
-pkix_verify(DerCert,  #'RSAPublicKey'{} = RSAKey) 
+do_pkix_verify(DerCert,  #'RSAPublicKey'{} = RSAKey)
   when is_binary(DerCert) ->
     {DigestType, PlainText, Signature} = pubkey_cert:verify_data(DerCert),
     verify(PlainText, DigestType, Signature, RSAKey);
 
-pkix_verify(DerCert,  {#'RSAPublicKey'{} = RSAKey, #'RSASSA-PSS-params'{} = Params}) 
+do_pkix_verify(DerCert,  {#'RSAPublicKey'{} = RSAKey, #'RSASSA-PSS-params'{} = Params})
   when is_binary(DerCert) ->
     {DigestType, PlainText, Signature} = pubkey_cert:verify_data(DerCert),
     verify(PlainText, DigestType, Signature, RSAKey, rsa_opts(Params));
 
-pkix_verify(DerCert, Key = {#'ECPoint'{}, {namedCurve, Curve}}) when (Curve == ?'id-Ed25519'orelse
+do_pkix_verify(DerCert, Key = {#'ECPoint'{}, {namedCurve, Curve}}) when (Curve == ?'id-Ed25519'orelse
                                                                       Curve == ?'id-Ed448') andalso is_binary(DerCert) ->
     case pubkey_cert:verify_data(DerCert) of
         {none = DigestType, PlainText, Signature} ->
@@ -1402,7 +1409,7 @@ pkix_verify(DerCert, Key = {#'ECPoint'{}, {namedCurve, Curve}}) when (Curve == ?
         _ ->
             false
     end;
-pkix_verify(DerCert, Key = {#'ECPoint'{}, _}) when is_binary(DerCert) ->
+do_pkix_verify(DerCert, Key = {#'ECPoint'{}, _}) when is_binary(DerCert) ->
     case pubkey_cert:verify_data(DerCert) of
         {none, _, _} ->
             false;
