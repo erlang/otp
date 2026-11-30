@@ -25,6 +25,9 @@ Releases are listed in reverse chronological order, most recent first.
 
 ### Fixed Bugs and Malfunctions
 
+- Serialize transport listener startup with transport removal to avoid a crash
+  when a listener starts after its transport reference has been removed.
+
 - Function specs for the main API module has been updated.
 
   Own Id: OTP-19126 Aux Id: [#8399]

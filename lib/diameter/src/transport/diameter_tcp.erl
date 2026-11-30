@@ -238,10 +238,10 @@ interface.
 """.
 -doc(#{since => <<"OTP R14B03">>}).
 -spec start({accept, Ref}, #diameter_service{}, [listen_option()])
-   -> {ok, pid(), [inet:ip_address()]}
+   -> {ok, pid(), [inet:ip_address()]} | {error, term()}
  when Ref :: diameter:transport_ref();
            ({connect, Ref}, #diameter_service{}, [connect_option()])
-   -> {ok, pid()}
+   -> {ok, pid()} | {error, term()}
  when Ref :: diameter:transport_ref().
 
 start({T, Ref}, Svc, Opts) ->
@@ -358,14 +358,19 @@ i(#monitor{parent = Pid, transport = TPid} = S) ->
 %% gen_tcp seems to do. Links should be left to supervisors.
 
 i({listen, Ref, {Mod, Opts, Addrs}}) ->
-    [_] = diameter_config:subscribe(Ref, transport), %% assert existence
-    {[LP], Rest} = proplists:split(Opts, [port]),
-    {ok, LSock} = Mod:listen(get_port(LP), gen_opts(Addrs, Rest)),
-    {ok, {LAddr, _}} = sockname(Mod, LSock),
-    true = diameter_reg:add_new({?MODULE, listener, {Ref, {LAddr, LSock}}}),
-    proc_lib:init_ack({ok, self(), {LAddr, LSock}}),
-    #listener{socket = LSock,
-              module = Mod}.
+    case diameter_config:subscribe(Ref, transport) of
+        [_] ->
+            {[LP], Rest} = proplists:split(Opts, [port]),
+            {ok, LSock} = Mod:listen(get_port(LP), gen_opts(Addrs, Rest)),
+            {ok, {LAddr, _}} = sockname(Mod, LSock),
+            true = diameter_reg:add_new({?MODULE, listener, {Ref, {LAddr, LSock}}}),
+            proc_lib:init_ack({ok, self(), {LAddr, LSock}}),
+            #listener{socket = LSock,
+                      module = Mod};
+        [] ->
+            proc_lib:init_fail({error, {transport_removed, Ref}},
+                               {exit, normal})
+    end.
 
 ssl_opts([]) ->
     false;
@@ -391,14 +396,18 @@ init(Type, Ref, Mod, Pid, _, Opts, Addrs, SvcPid) ->
 
 init(accept = T, Ref, Mod, Pid, Opts, Addrs, SvcPid) ->
     {[Matches], Rest} = proplists:split(Opts, [accept]),
-    {ok, LPid, {LAddr, LSock}} = listener(Ref, {Mod, Rest, Addrs}),
-    ok = gen_server:call(LPid, {accept, SvcPid}, infinity),
-    proc_lib:init_ack({ok, self(), [LAddr]}),
-    Sock = ok(accept(Mod, LSock)),
-    ok = accept_peer(Mod, Sock, accept(Matches)),
-    publish(Mod, T, Ref, Sock),
-    diameter_peer:up(Pid),
-    Sock;
+    case listener(Ref, {Mod, Rest, Addrs}) of
+        {ok, LPid, {LAddr, LSock}} ->
+            ok = gen_server:call(LPid, {accept, SvcPid}, infinity),
+            proc_lib:init_ack({ok, self(), [LAddr]}),
+            Sock = ok(accept(Mod, LSock)),
+            ok = accept_peer(Mod, Sock, accept(Matches)),
+            publish(Mod, T, Ref, Sock),
+            diameter_peer:up(Pid),
+            Sock;
+        {error, Reason} ->
+            proc_lib:init_fail({error, Reason}, {exit, normal})
+    end;
 
 init(connect = T, Ref, Mod, Pid, Opts, Addrs, _SvcPid) ->
     {[RA, RP], Rest} = proplists:split(Opts, [raddr, rport]),
