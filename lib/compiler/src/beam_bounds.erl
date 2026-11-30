@@ -144,7 +144,7 @@ bounds('*', R1, R2) ->
 bounds('div', R1, R2) ->
     div_bounds(R1, R2);
 bounds('rem', R1, R2) ->
-    rem_bounds(R1, R2);
+    rem_bounds(expand(R1), expand(R2));
 bounds('band', R1, R2) ->
     case {R1,R2} of
         {{A,B}, {C,D}} when A bsr ?NUM_BITS =:= 0, A >= 0,
@@ -316,30 +316,24 @@ div_bounds({A,B}, _) when is_integer(A), is_integer(B) ->
 div_bounds(_, _) ->
     any.
 
-rem_bounds({A,_}, {C,D}) when is_integer(C), is_integer(D), C > 0 ->
-    Max = inf_add(D, -1),
-    Min = if
-              A =:= '-inf' -> -Max;
-              A >= 0 -> 0;
-              true -> -Max
-          end,
-    normalize({Min,Max});
-rem_bounds(_, {C,D}) when is_integer(C), is_integer(D),
-                     C =/= 0 orelse D =/= 0 ->
-    Max = max(abs(C), abs(D)) - 1,
-    Min = -Max,
-    normalize({Min,Max});
-rem_bounds({A,B}, _) ->
+rem_bounds({A,B}, {C,D}) ->
+    MaxC = inf_max(inf_add(inf_abs(C), -1), 0),
+    MaxD = inf_max(inf_add(inf_abs(D), -1), 0),
+    MaxCD = inf_max(MaxC, MaxD),
+    Min = inf_max(A, inf_neg(MaxCD)),
+    Max = inf_min(B, MaxCD),
+
     %% The sign of the remainder is the same as the sign of the
     %% left-hand side operand; it does not depend on the sign of the
-    %% right-hand side operand. Therefore, the range of the remainder
-    %% is the range of the left-hand side operand extended to always
-    %% include zero.
-    Min = inf_min(0, A),
-    Max = inf_max(0, B),
-    normalize({Min,Max});
-rem_bounds(_, _) ->
-    any.
+    %% right-hand side operand.
+    case {inf_sign(A),inf_sign(B)} of
+        {'-','-'} ->
+            normalize({Min,0});
+        {'-','+'} ->
+            normalize({Min,Max});
+        {'+','+'} ->
+            normalize({0,Max})
+    end.
 
 min_band(A, B, C, D) ->
     M = 1 bsl (upper_bit(A bor C) + 1),
@@ -551,6 +545,10 @@ inf_neg(N) -> -N.
 inf_add(Int, N) when is_integer(Int) -> Int + N;
 inf_add(Inf, _N) -> Inf.
 
+inf_abs('-inf') -> '+inf';
+inf_abs('+inf') -> '+inf';
+inf_abs(N) when is_integer(N) -> abs(N).
+
 inf_bsr('-inf', _S) ->
     '-inf';
 inf_bsr('+inf', _S) ->
@@ -584,3 +582,8 @@ inf_ge(A, B) -> A >= B.
 inf_le(A, B) -> inf_ge(B, A).
 
 inf_gt(A, B) -> inf_lt(B, A).
+
+inf_sign('-inf') -> '-';
+inf_sign('+inf') -> '+';
+inf_sign(N) when N < 0 -> '-';
+inf_sign(_) -> '+'.

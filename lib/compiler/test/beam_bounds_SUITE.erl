@@ -173,11 +173,14 @@ rem_bounds(_Config) ->
 
     {-7,7} = beam_bounds:bounds('rem', {'-inf',10}, {1,8}),
     {0,7} = beam_bounds:bounds('rem', {10,'+inf'}, {1,8}),
+    {0,9} = beam_bounds:bounds('rem', {10,'+inf'}, {-10,7}),
     {0,'+inf'} = beam_bounds:bounds('rem', {17,'+inf'}, any),
+    {-5,9} = beam_bounds:bounds('rem', {-5,'+inf'}, {-10,7}),
 
     {0,10} = beam_bounds:bounds('rem', {1,10}, {'-inf',10}),
     {0,'+inf'} = beam_bounds:bounds('rem', {20,'+inf'}, {10,'+inf'}),
     {'-inf',10} = beam_bounds:bounds('rem', {'-inf',10}, any),
+    {-16,10} = beam_bounds:bounds('rem', {'-inf',10}, {-17,5}),
 
     {-11,10} = beam_bounds:bounds('rem', {-11,10}, {'-inf',89}),
     {-11,10} = beam_bounds:bounds('rem', {-11,10}, {7,'+inf'}),
@@ -193,6 +196,13 @@ rem_bounds(_Config) ->
     {-1,0} = beam_bounds:bounds('rem', {-1,-1}, any),
     {-7,0} = beam_bounds:bounds('rem', {-7,-7}, any),
     {-6,0} = beam_bounds:bounds('rem', {-6,-4}, any),
+
+    {0,1} = beam_bounds:bounds('rem', {1,1}, {-10,7}),
+    {-1,1} = beam_bounds:bounds('rem', {-1,1}, any),
+    {-1,1} = beam_bounds:bounds('rem', {-1,1}, {-7,10}),
+    {-2,0} = beam_bounds:bounds('rem', {-2,-1}, any),
+    {-2,0} = beam_bounds:bounds('rem', {-2,-1}, {-7,10}),
+    {0,1} = beam_bounds:bounds('rem', {1,1}, {1,256}),
 
     ok.
 

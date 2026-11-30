@@ -36,7 +36,8 @@
          cover_maps_functions/1,min_max_mixed_types/1,
          not_equal/1,infer_relops/1,binary_unit/1,premature_concretization/1,
          funs/1,will_succeed/1,float_confusion/1,
-         cover_convert_ext/1, catch_setelement/1,gh_11368/1,gh_11413/1]).
+         cover_convert_ext/1, catch_setelement/1,gh_11368/1,gh_11413/1,
+         gh_12205/1]).
 
 %% Force id/1 to return 'any'.
 -export([id/1]).
@@ -87,7 +88,8 @@ groups() ->
        cover_convert_ext,
        catch_setelement,
        gh_11368,
-       gh_11413
+       gh_11413,
+       gh_12205
       ]}].
 
 init_per_suite(Config) ->
@@ -1701,6 +1703,27 @@ gh_11413(_Config) ->
 
 gh_11413_1() ->
     {_, _} = lists:keyfind(0, 16777216, lists:zip([], []) ).
+
+gh_12205(_Config) ->
+    [] = gh_12205_1(id(<<>>), []),
+    [] = gh_12205_1(id(<<2>>), []),
+    0 = gh_12205_1(id(<<0>>), []),
+    1 = gh_12205_1(id(<<1,2>>), []),
+    -1 = gh_12205_2([10,-1], 0),
+    ok.
+
+gh_12205_1(<<X:8, R/binary>>, Acc) ->
+    case X =:= 1 rem (X + 1) of
+        true -> gh_12205_1(R, X);
+        false -> Acc
+    end;
+gh_12205_1(_, Acc) ->
+    Acc.
+
+gh_12205_2([], Acc) ->
+    Acc;
+gh_12205_2([X|Xs], _) ->
+    gh_12205_2(Xs, X rem (X - 3)).
 
 %%%
 %%% Common utilities.
