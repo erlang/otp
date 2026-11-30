@@ -60,7 +60,8 @@
          bs_test_tail/1,
          otp_19019/1,
          gh_10878/1,
-         repeated_native_match/1]).
+         repeated_native_match/1,
+         gh_12310/1]).
 
 -export([coverage_id/1,coverage_external_ignore/2]).
 
@@ -108,7 +109,8 @@ groups() ->
        bs_test_tail,
        otp_19019,
        gh_10878,
-       repeated_native_match]}].
+       repeated_native_match,
+       gh_12310]}].
 
 init_per_suite(Config) ->
     test_lib:recompile(?MODULE),
@@ -3404,6 +3406,20 @@ count_newlines(<<_:1/unit:8,B/binary>>, Count) ->
     count_newlines(B, Count);
 count_newlines(<<>>, Count) ->
     Count.
+
+gh_12310(_Config) ->
+    <<"yz">> = gh_12310_tail(id(<<"Vyz">>)),
+    <<"yz">> = gh_12310_tail(id(<<"xyz">>)),
+    <<>> = gh_12310_tail(id(<<"V">>)),
+    ?assertError(function_clause, gh_12310_tail(id(<<>>))),
+    ?assertError(function_clause, gh_12310_tail(id(<<86,1:4>>))),
+
+    ok.
+
+gh_12310_tail(<<A:8, C:8, R/binary>>) when A > 300 -> {C, R};
+gh_12310_tail(<<A:8, R/binary>>) when A =:= 86 -> R;
+gh_12310_tail(<<A:8, C:8, R/binary>>) when A > 300 -> {C, R};
+gh_12310_tail(<<_:8, R/binary>>) -> R.
 
 %%% Utilities.
 
