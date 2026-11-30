@@ -111,7 +111,9 @@
          otp_19560_inet/1, otp_19560_inet6/1,
          send_block_unblock/1,
          otp_20257/1,
-         cve_2026_75538/1
+         cve_2026_75538/1,
+         cve_2026_128875/1,
+         cve_2026_128875_b/1
 	]).
 
 %% Internal exports.
@@ -243,7 +245,9 @@ all_std_cases() ->
      otp_18707,
      send_block_unblock,
      otp_20257,
-     cve_2026_75538
+     cve_2026_75538,
+     cve_2026_128875,
+     cve_2026_128875_b
     ].
 
 ticket_cases() ->
@@ -9976,33 +9980,7 @@ cve_2026_75538(Config) when is_list(Config) ->
     %%
     %% Test in a peer node since when it fails the node crashes
     %%
-    {ok, Peer, Node} =
-        test_server:start_peer([], ?MODULE, ?FUNCTION_NAME),
-
-    try
-        _ = process_flag(trap_exit, true),
-
-        Ref    = make_ref(),
-        Pid = spawn_link(Node, fun () -> exit({Ref,cve_2026_75538_test()}) end),
-        receive
-            {'EXIT', Pid, {Ref, ok}} ->
-                ok;
-            {'EXIT', Pid, Other} ->
-                error({'EXIT', Other})
-        end,
-
-        case flush([]) of
-            [] ->
-                ok;
-            Garbage ->
-                error({garbage, Garbage})
-        end
-
-    after
-        try peer:stop(Peer)
-        catch _ : _ -> ok
-        end
-    end.
+    test_in_peer(?FUNCTION_NAME, fun cve_2026_75538_test/0).
 
 cve_2026_75538_test() ->
     %% Buffer overflow in inet_drv for {packet,4}
@@ -10048,6 +10026,89 @@ cve_2026_75538_test() ->
     receive {tcp_error, A, emsgsize} -> ok end,
     receive {tcp_closed, A} -> ok end,
     gen_tcp:close(A),
+    case flush([]) of
+        [] -> ok;
+        Garbage ->
+            exit({peer_garbage, Garbage})
+    end.
+
+%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%
+
+cve_2026_128875(Config) when is_list(Config) ->
+    %%
+    %% Test in a peer node since when it fails the node gets corrupted
+    %%
+    test_in_peer(?FUNCTION_NAME, fun cve_2026_128875_test/0).
+
+cve_2026_128875_test() ->
+    %% Buffer overflow in inet_drv for example for {packet,asn1}
+    %% with {read_ahead,false}
+
+    ListenOpts =
+        [binary, {packet,asn1}, {buffer,1024}, {read_ahead,false}],
+    ConnectOpts =
+        [binary, {packet,asn1}],
+
+    %% A 1 KB binary
+    BinK = binary:copy(<<16#80>>, 1024),
+    %% A 32 KB binary
+    Bulk = binary:copy(BinK, 32),
+    %% Make an ASN.1 packet of it,
+    Data = <<16#1f, Bulk/binary, 1, 0>>,
+    %% This is an ASN.1 packet with 32 KB of long format length tag
+
+    %% With {read_ahead,false}, the ASN.1 header has to be read
+    %% read one byte at the time, wich lacked a buffer size check,
+    %% so it overwrites past the end of the binary
+    %% and trashes allocator metadata, which would crashes the VM
+    %% when we so something with the binary such as sending it back
+    %%
+
+    gen_tcp_ping_pong(ListenOpts, ConnectOpts, Data).
+
+%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%
+
+cve_2026_128875_b(Config) when is_list(Config) ->
+    %%
+    %% Test in a peer node since when it fails the node gets corrupted
+    %%
+    test_in_peer(?FUNCTION_NAME, fun cve_2026_128875_b_test/0).
+
+cve_2026_128875_b_test() ->
+    ListenOpts  = [binary, {packet,cdr}, {read_ahead,false}, {buffer,1}],
+    ConnectOpts = [binary, {packet,cdr}],
+    Data        = <<"GIOP",1,2,0,0,0:32>>,
+    gen_tcp_ping_pong(ListenOpts, ConnectOpts, Data).
+
+%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%
+
+gen_tcp_ping_pong(ListenOpts, ConnectOpts, Data) ->
+    Parent = self(),
+    _ = spawn_link( % Watchdog
+          fun () ->
+                  receive
+                  after 20_000 ->
+                          exit(Parent, timeout)
+                  end
+          end),
+
+    {ok, L} = gen_tcp:listen(0, [{active,false} | ListenOpts]),
+    {ok, Port} = inet:port(L),
+    {ok, C} =
+        gen_tcp:connect({127,0,0,1}, Port, [{active,false} | ConnectOpts]),
+    {ok, A} = gen_tcp:accept(L),
+    ok = gen_tcp:close(L),
+
+    ok = gen_tcp:send(C, Data),
+    {ok, Data2} = gen_tcp:recv(A, 0, 1_000),
+    Data2 =:= Data orelse exit({data_mismatch, ?LINE}),
+    ok = gen_tcp:send(A, Data2),
+    {ok, Data3} = gen_tcp:recv(C, 0, 1_000),
+    Data3 =:= Data orelse exit({data_mismatch, ?LINE}),
+
+    gen_tcp:close(C),
+    {error, closed} = gen_tcp:recv(A, 0, 1_000),
+    ok = gen_tcp:close(A),
     case flush([]) of
         [] -> ok;
         Garbage ->
@@ -10153,8 +10214,39 @@ pi(Item) ->
 
 pi(Pid, Item) ->
     {Item, Val} = process_info(Pid, Item),
-    Val.    
+    Val.
 
+
+%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%
+
+test_in_peer(Name, Fun) ->
+    {ok, Peer, Node} =
+        test_server:start_peer([], ?MODULE, Name),
+
+    try
+        _ = process_flag(trap_exit, true),
+
+        Ref    = make_ref(),
+        Pid = spawn_link(Node, fun () -> exit({Ref,Fun()}) end),
+        receive
+            {'EXIT', Pid, {Ref, ok}} ->
+                ok;
+            {'EXIT', Pid, Other} ->
+                error({'EXIT', Other})
+        end,
+
+        case flush([]) of
+            [] ->
+                ok;
+            Garbage ->
+                error({garbage, Garbage})
+        end
+
+    after
+        try peer:stop(Peer)
+        catch _ : _ -> ok
+        end
+    end.
 
 %%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%
 
