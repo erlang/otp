@@ -110,7 +110,8 @@
 	 otp_18707/1,
          otp_19560_inet/1, otp_19560_inet6/1,
          send_block_unblock/1,
-         cve_2026_128875/1
+         cve_2026_128875/1,
+         cve_2026_128875_b/1
 	]).
 
 %% Internal exports.
@@ -241,7 +242,8 @@ all_std_cases() ->
      otp_17492,
      otp_18707,
      send_block_unblock,
-     cve_2026_128875
+     cve_2026_128875,
+     cve_2026_128875_b
     ].
 
 ticket_cases() ->
@@ -9831,13 +9833,18 @@ payload(N, Bin) ->
 
 cve_2026_128875(Config) when is_list(Config) ->
     %%
-    %% Test in a peer node since when it fails the node crashes
+    %% Test in a peer node since when it fails the node gets corrupted
     %%
     test_in_peer(?FUNCTION_NAME, fun cve_2026_128875_test/0).
 
 cve_2026_128875_test() ->
     %% Buffer overflow in inet_drv for example for {packet,asn1}
     %% with {read_ahead,false}
+
+    ListenOpts =
+        [binary, {packet,asn1}, {buffer,1024}, {read_ahead,false}],
+    ConnectOpts =
+        [binary, {packet,asn1}],
 
     %% A 1 KB binary
     BinK = binary:copy(<<16#80>>, 1024),
@@ -9853,6 +9860,26 @@ cve_2026_128875_test() ->
     %% and trashes allocator metadata, which would crashes the VM
     %% when we so something with the binary such as sending it back
     %%
+
+    gen_tcp_ping_pong(ListenOpts, ConnectOpts, Data).
+
+%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%
+
+cve_2026_128875_b(Config) when is_list(Config) ->
+    %%
+    %% Test in a peer node since when it fails the node gets corrupted
+    %%
+    test_in_peer(?FUNCTION_NAME, fun cve_2026_128875_b_test/0).
+
+cve_2026_128875_b_test() ->
+    ListenOpts  = [binary, {packet,cdr}, {read_ahead,false}, {buffer,1}],
+    ConnectOpts = [binary, {packet,cdr}],
+    Data        = <<"GIOP",1,2,0,0,0:32>>,
+    gen_tcp_ping_pong(ListenOpts, ConnectOpts, Data).
+
+%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%
+
+gen_tcp_ping_pong(ListenOpts, ConnectOpts, Data) ->
     Parent = self(),
     _ = spawn_link( % Watchdog
           fun () ->
@@ -9861,19 +9888,21 @@ cve_2026_128875_test() ->
                           exit(Parent, timeout)
                   end
           end),
-    ListenOpts =
-        [binary, {active,false}, {buffer,1024},
-         {packet,asn1}, {read_ahead,false}],
-    {ok, L} = gen_tcp:listen(0, ListenOpts),
+
+    {ok, L} = gen_tcp:listen(0, [{active,false} | ListenOpts]),
     {ok, Port} = inet:port(L),
-    ConnectOpts = [binary, {packet,asn1}, {active,false}],
-    {ok, C} = gen_tcp:connect({127,0,0,1}, Port, ConnectOpts),
+    {ok, C} =
+        gen_tcp:connect({127,0,0,1}, Port, [{active,false} | ConnectOpts]),
     {ok, A} = gen_tcp:accept(L),
     ok = gen_tcp:close(L),
+
     ok = gen_tcp:send(C, Data),
-    {ok, Data} = gen_tcp:recv(A, 0, 1_000),
-    ok = gen_tcp:send(A, Data),
-    {ok, Data} = gen_tcp:recv(C, 0, 1_000),
+    {ok, Data2} = gen_tcp:recv(A, 0, 1_000),
+    Data2 =:= Data orelse exit({data_mismatch, ?LINE}),
+    ok = gen_tcp:send(A, Data2),
+    {ok, Data3} = gen_tcp:recv(C, 0, 1_000),
+    Data3 =:= Data orelse exit({data_mismatch, ?LINE}),
+
     gen_tcp:close(C),
     {error, closed} = gen_tcp:recv(A, 0, 1_000),
     ok = gen_tcp:close(A),
