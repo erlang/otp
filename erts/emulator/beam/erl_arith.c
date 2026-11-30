@@ -1410,11 +1410,15 @@ BIF_RETTYPE integer_signed_width_1(BIF_ALIST_1)
 static inline unsigned count_trailing_zeros_digit(ErtsDigit d)
 {
 #if ERTS_AT_LEAST_GCC_VSN__(3, 4, 0) || __has_builtin(__builtin_ctzll)
-#if (SIZEOF_VOID_P == 8)
-    return __builtin_ctzll((unsigned long long)d);
-#else
+# if ERTS_SIZEOF_ETERM == SIZEOF_INT
     return __builtin_ctz((unsigned int)d);
-#endif
+# elif ERTS_SIZEOF_ETERM == SIZEOF_LONG
+    return __builtin_ctzl((unsigned long)d);
+# elif ERTS_SIZEOF_ETERM == SIZEOF_LONG_LONG
+    return __builtin_ctzll((unsigned long long)d);
+# else
+#   error "No builtin_ctz variant found"
+# endif
 #else
     unsigned res = 0;
     while ((d & 1) == 0) { res++; d >>= 1; }
@@ -1471,11 +1475,15 @@ erts_ctz(Eterm arg)
 static inline unsigned popcount_digit_local(ErtsDigit d)
 {
 #if ERTS_AT_LEAST_GCC_VSN__(3, 4, 0) || __has_builtin(__builtin_popcountll)
-#if (SIZEOF_VOID_P == 8)
-    return __builtin_popcountll((unsigned long long)d);
-#else
+# if (ERTS_SIZEOF_ETERM == SIZEOF_INT)
     return __builtin_popcount((unsigned int)d);
-#endif
+# elif (ERTS_SIZEOF_ETERM == SIZEOF_LONG)
+    return __builtin_popcountl((unsigned long)d);
+# elif (ERTS_SIZEOF_ETERM == SIZEOF_LONG_LONG)
+    return __builtin_popcountll((unsigned long long)d);
+# else
+#   error "No builtin_popcount variant found"
+# endif
 #else
     unsigned cnt = 0;
     while (d) {
@@ -1527,19 +1535,23 @@ erts_popcount(Eterm arg)
 
 /* Helper: count setleading zeros in a big digit (limb) */
 static inline unsigned clz_digit_local(ErtsDigit d)
-  {
-  #if ERTS_AT_LEAST_GCC_VSN__(3, 4, 0) || __has_builtin(__builtin_clzll)
-  #if (SIZEOF_VOID_P == 8)
-      return __builtin_clzll((unsigned long long)d);
-  #else
-      return __builtin_clz((unsigned int)d);
-  #endif
-  #else
-      unsigned res = 0;
-      while ((d & ((ErtsDigit)1 << (D_EXP-1))) == 0) { res++; d <<= 1; }
-      return res;
-  #endif
-  }
+{
+#if ERTS_AT_LEAST_GCC_VSN__(3, 4, 0) || __has_builtin(__builtin_clzll)
+# if (ERTS_SIZEOF_ETERM == SIZEOF_INT)
+    return __builtin_clz((unsigned int)d);
+# elif (ERTS_SIZEOF_ETERM == SIZEOF_LONG)
+    return __builtin_clzl((unsigned long)d);
+# elif (ERTS_SIZEOF_ETERM == SIZEOF_LONG_LONG)
+    return __builtin_clzll((unsigned long long)d);
+# else
+#   error "No builtin_clz variant found"
+# endif
+#else
+    unsigned res = 0;
+    while ((d & ((ErtsDigit)1 << (D_EXP-1))) == 0) { res++; d <<= 1; }
+    return res;
+#endif
+}
 
 Eterm
 erts_unsigned_width(Eterm arg)
