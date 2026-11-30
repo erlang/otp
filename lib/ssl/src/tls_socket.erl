@@ -128,16 +128,10 @@ accept(ListenSocket, #config{transport_info = {Transport,_,_,_,_} = CbInfo,
                              ssl = SslOpts,
                              trackers = Trackers0}, Timeout) ->
     Tracker = proplists:get_value(option_tracker, Trackers0),
-    case erlang:is_process_alive(Tracker) of
-        true ->
-            ok;
+    case erlang:is_process_alive(Tracker) andalso Transport:accept(ListenSocket, Timeout) of
         false ->
-            %% We still call Transport:accept/2 afterwards so we
-            %% return what the Transport returns when the socket is
-            %% closed.
-            close(Transport, ListenSocket)
-    end,
-    case Transport:accept(ListenSocket, Timeout) of
+            close(Transport, ListenSocket),
+            {error, closed};
 	{ok, Socket} ->
             try accept_options(Tracker) of
                 {ok, EmOpts, Trackers} ->
