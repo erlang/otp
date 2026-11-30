@@ -773,7 +773,17 @@ cluster_boundaries(_) ->
          {take, "a\r\n", ["\n", false, trailing], {"a\r\n", ""}},
          {take, [$a,M], [[M], false, trailing], {[$a,M], ""}},
          {take, "ab\r\n", [[[$\r,$\n]], false, trailing], {"ab", "\r\n"}},
-         {take, [$x,$a,M], ["a", true, trailing], {"", [$x,$a,M]}}],
+         {take, [$x,$a,M], ["a", true, trailing], {"", [$x,$a,M]}},
+         %% A cluster of one code point given as a list, e.g. "\n"
+         {lexemes, "a\nb\r\nc", [["\n"]], ["a", "b\r\nc"]},
+         {lexemes, "a\nb\r\nc", [["\n", "\r\n"]], ["a", "b", "c"]},
+         {nth_lexeme, "a\nb\r\nc", [3, ["\n", "\r\n"]], "c"},
+         {trim, "\na\n", [both, ["\n"]], "a"},
+         {trim, [$a,M,$a], [trailing, ["a"]], [$a,M]},
+         {take, "aab", [["a"]], {"aa", "b"}},
+         {take, "ba\n", [["\n"], true], {"ba", "\n"}},
+         {take, "baa", [["a"], false, trailing], {"b", "aa"}},
+         {take, "a\nb", [["\n"], true, trailing], {"a\n", "b"}}],
     [cluster_boundaries_1(C) || C <- Cases],
 
     %% Invalid UTF-8
