@@ -2076,7 +2076,9 @@ ssa_opt_bsm({#opt_st{ssa=Linear0}=St, FuncDb}) ->
     Extracted0 = bsm_extracted(Linear0),
     Extracted = sets:from_list(Extracted0),
     Linear1 = bsm_skip(Linear0, Extracted),
-    Linear = bsm_coalesce_skips(Linear1, #{}),
+    Blocks1 = maps:from_list(Linear1),
+    Uses = bs_match_uses(maps:keys(Blocks1), Blocks1),
+    Linear = bsm_coalesce_skips(Linear1, Uses),
     {St#opt_st{ssa=Linear}, FuncDb}.
 
 bsm_skip([{L,#b_blk{is=Is0}=Blk}|Bs0], Extracted) ->
@@ -2115,31 +2117,31 @@ bsm_extracted([{_,#b_blk{is=Is}}|Bs]) ->
     end;
 bsm_extracted([]) -> [].
 
-bsm_coalesce_skips([{L,Blk0}|Bs0], Renames0) ->
-    case coalesce_skips({L,Blk0}, Bs0, Renames0) of
+bsm_coalesce_skips([{L,Blk0}|Bs0], Uses) ->
+    case coalesce_skips({L,Blk0}, Bs0, Uses) of
         not_possible ->
-            [{L,Blk0}|bsm_coalesce_skips(Bs0, Renames0)];
-        {Bs,Renames} ->
-            bsm_coalesce_skips(Bs, Renames)
+            [{L,Blk0}|bsm_coalesce_skips(Bs0, Uses)];
+        Bs ->
+            bsm_coalesce_skips(Bs, Uses)
     end;
-bsm_coalesce_skips([], _Renames) -> [].
+bsm_coalesce_skips([], _Uses) -> [].
 
 coalesce_skips({L,#b_blk{is=[#b_set{op=bs_extract}=Extract|Is0],
-                         last=Last0}=Blk0}, Bs0, Renames0) ->
-    case coalesce_skips_is(Is0, Last0, Bs0, Renames0) of
+                         last=Last0}=Blk0}, Bs0, Uses) ->
+    case coalesce_skips_is(Is0, Last0, Bs0, Uses) of
         not_possible ->
             not_possible;
-        {Is,Last,Bs,Renames} ->
+        {Is,Last,Bs} ->
             Blk = Blk0#b_blk{is=[Extract|Is],last=Last},
-            {[{L,Blk}|Bs],Renames}
+            [{L,Blk}|Bs]
     end;
-coalesce_skips({L,#b_blk{is=Is0,last=Last0}=Blk0}, Bs0, Renames0) ->
-    case coalesce_skips_is(Is0, Last0, Bs0, Renames0) of
+coalesce_skips({L,#b_blk{is=Is0,last=Last0}=Blk0}, Bs0, Uses) ->
+    case coalesce_skips_is(Is0, Last0, Bs0, Uses) of
         not_possible ->
             not_possible;
-        {Is,Last,Bs,Renames} ->
+        {Is,Last,Bs} ->
             Blk = Blk0#b_blk{is=Is,last=Last},
-            {[{L,Blk}|Bs],Renames}
+            [{L,Blk}|Bs]
     end.
 
 coalesce_skips_is([#b_set{op=bs_match,
@@ -2151,7 +2153,8 @@ coalesce_skips_is([#b_set{op=bs_match,
                    #b_set{op={succeeded,guard}}],
                   #b_br{succ=L2,fail=Fail}=Br0,
                   Bs0,
-                  Renames0) when is_integer(Size0) ->
+                  Uses) when is_integer(Size0),
+                             length(map_get(PrevCtx, Uses)) =:= 2 ->
     case Bs0 of
         [{L2,#b_blk{is=[#b_set{op=bs_match,
                                dst=SkipDst,
@@ -2160,27 +2163,23 @@ coalesce_skips_is([#b_set{op=bs_match,
                                      #b_literal{val=Unit1}]},
                         #b_set{op={succeeded,guard}}=Succeeded],
                     last=#b_br{fail=Fail}=Br}}|Bs] when is_integer(Size1) ->
-            OldCtx = maps:get(Ctx0, Renames0, Ctx0),
             SkipBits = Size0 * Unit0 + Size1 * Unit1,
             Skip = Skip0#b_set{dst=SkipDst,
-                               args=[#b_literal{val=skip},OldCtx,
+                               args=[#b_literal{val=skip},Ctx0,
                                      Type,Flags,
                                      #b_literal{val=SkipBits},
                                      #b_literal{val=1}]},
             Is = [Skip,Succeeded],
-            Renames = Renames0#{PrevCtx => Ctx0},
-            {Is,Br,Bs,Renames};
+            {Is,Br,Bs};
         [{L2,#b_blk{is=[#b_set{op=bs_test_tail,
                                args=[PrevCtx,#b_literal{val=TailSkip}]}],
                     last=#b_br{succ=NextSucc,fail=Fail}}}|Bs] ->
-            OldCtx = maps:get(Ctx0, Renames0, Ctx0),
             SkipBits = Size0 * Unit0,
             TestTail = Skip0#b_set{op=bs_test_tail,
-                                   args=[OldCtx,#b_literal{val=SkipBits+TailSkip}]},
+                                   args=[Ctx0,#b_literal{val=SkipBits+TailSkip}]},
             Br = Br0#b_br{bool=TestTail#b_set.dst,succ=NextSucc},
             Is = [TestTail],
-            Renames = Renames0#{PrevCtx => Ctx0},
-            {Is,Br,Bs,Renames};
+            {Is,Br,Bs};
         _ ->
             not_possible
     end;
