@@ -26,6 +26,15 @@
 #ifndef ETHR_X86_MEMBAR_H__
 #define ETHR_X86_MEMBAR_H__
 
+/*
+ * The store of an atomic read-modify-write operation is ordered after
+ * its load (x86 locked instructions, TSO memory model). That is, a
+ * memory barrier ordering preceding memory accesses before the load
+ * also orders them before the store...
+ */
+#undef ETHR_RMW_STORE_ORDERED_AFTER_LOAD__
+#define ETHR_RMW_STORE_ORDERED_AFTER_LOAD__ 1
+
 #define ETHR_LoadLoad	(1 << 0)
 #define ETHR_LoadStore	(1 << 1)
 #define ETHR_StoreLoad	(1 << 2)

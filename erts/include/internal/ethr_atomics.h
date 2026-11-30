@@ -132,6 +132,13 @@
  * - All other operations begins with a load, and ends with
  *   either a load, or a store.
  *
+ * When ordering preceding loads and stores before an operation
+ * beginning with a load (other than read), we only issue a
+ * LoadLoad|StoreLoad barrier before the operation on platforms
+ * where it is known that the store of the operation is ordered
+ * after its load (ETHR_RMW_STORE_ORDERED_AFTER_LOAD__). On other
+ * platforms a full memory barrier is issued.
+ *
  * This is the minimum functionality that a native
  * implementation needs to provide:
  *
@@ -536,6 +543,32 @@ char **ethr_native_su_dw_atomic_ops(void);
 
 #ifndef ETHR_MEMBAR
 #  error "No ETHR_MEMBAR defined"
+#endif
+
+/*
+ * ETHR_RMW_STORE_ORDERED_AFTER_LOAD__ should be defined as 1 by the
+ * memory barrier implementation for platforms where it is known that
+ * the store of an atomic read-modify-write operation is ordered after
+ * its load, so that a memory barrier ordering preceding loads and
+ * stores before the load of the operation also orders them before the
+ * store of the operation. On other platforms we cannot rely on this,
+ * and a full memory barrier is needed in order to order preceding
+ * loads and stores before the whole operation.
+ *
+ * ETHR_MEMBAR_RMW_PRE_FULL_BARRIER__ is the memory barrier to issue
+ * before a read-modify-write operation in order to order all preceding
+ * loads and stores before the operation.
+ */
+#ifndef ETHR_RMW_STORE_ORDERED_AFTER_LOAD__
+#  define ETHR_RMW_STORE_ORDERED_AFTER_LOAD__ 0
+#endif
+
+#if ETHR_RMW_STORE_ORDERED_AFTER_LOAD__
+#  define ETHR_MEMBAR_RMW_PRE_FULL_BARRIER__ \
+    ETHR_MEMBAR(ETHR_LoadLoad|ETHR_StoreLoad)
+#else
+#  define ETHR_MEMBAR_RMW_PRE_FULL_BARRIER__ \
+    ETHR_MEMBAR(ETHR_LoadLoad|ETHR_LoadStore|ETHR_StoreLoad|ETHR_StoreStore)
 #endif
 
 #define ETHR_MEMORY_BARRIER ETHR_MEMBAR(ETHR_LoadLoad|ETHR_LoadStore|ETHR_StoreLoad|ETHR_StoreStore)
@@ -1388,13 +1421,13 @@ static ETHR_INLINE int ETHR_DW_ATMC_FUNC__(cmpxchg_relb)(ethr_dw_atomic_t *var, 
     old_val->dw_sint = act;
 #elif defined(ETHR_HAVE_SU_DW_NATMC_CMPXCHG_WB)
     ETHR_SU_DW_NAINT_T__ act;
-    ETHR_MEMBAR(ETHR_LoadLoad|ETHR_StoreLoad);
+    ETHR_MEMBAR_RMW_PRE_FULL_BARRIER__;
     act = ETHR_SU_DW_NATMC_FUNC__(cmpxchg_wb)(&var->native, val->dw_sint, old_val->dw_sint);
     res = (act == old_val->dw_sint);
     old_val->dw_sint = act;
 #elif defined(ETHR_HAVE_SU_DW_NATMC_CMPXCHG)
     ETHR_SU_DW_NAINT_T__ act;
-    ETHR_MEMBAR(ETHR_LoadLoad|ETHR_StoreLoad);
+    ETHR_MEMBAR_RMW_PRE_FULL_BARRIER__;
     act = ETHR_SU_DW_NATMC_FUNC__(cmpxchg)(&var->native, val->dw_sint, old_val->dw_sint);
     res = (act == old_val->dw_sint);
     old_val->dw_sint = act;
@@ -1405,31 +1438,31 @@ static ETHR_INLINE int ETHR_DW_ATMC_FUNC__(cmpxchg_relb)(ethr_dw_atomic_t *var, 
     old_val->dw_sint = act;
 #elif defined(ETHR_HAVE_SU_DW_NATMC_CMPXCHG_RB)
     ETHR_SU_DW_NAINT_T__ act;
-    ETHR_MEMBAR(ETHR_LoadLoad|ETHR_StoreLoad);
+    ETHR_MEMBAR_RMW_PRE_FULL_BARRIER__;
     act = ETHR_SU_DW_NATMC_FUNC__(cmpxchg_rb)(&var->native, val->dw_sint, old_val->dw_sint);
     res = (act == old_val->dw_sint);
     old_val->dw_sint = act;
 #elif defined(ETHR_HAVE_SU_DW_NATMC_CMPXCHG_ACQB)
     ETHR_SU_DW_NAINT_T__ act;
-    ETHR_MEMBAR(ETHR_LoadLoad|ETHR_StoreLoad);
+    ETHR_MEMBAR_RMW_PRE_FULL_BARRIER__;
     act = ETHR_SU_DW_NATMC_FUNC__(cmpxchg_acqb)(&var->native, val->dw_sint, old_val->dw_sint);
     res = (act == old_val->dw_sint);
     old_val->dw_sint = act;
 #elif defined(ETHR_HAVE_DW_NATMC_CMPXCHG_RELB)
     res = ETHR_DW_NATMC_FUNC__(cmpxchg_relb)(&var->native, val->sint, old_val->sint);
 #elif defined(ETHR_HAVE_DW_NATMC_CMPXCHG_WB)
-    ETHR_MEMBAR(ETHR_LoadLoad|ETHR_StoreLoad);
+    ETHR_MEMBAR_RMW_PRE_FULL_BARRIER__;
     res = ETHR_DW_NATMC_FUNC__(cmpxchg_wb)(&var->native, val->sint, old_val->sint);
 #elif defined(ETHR_HAVE_DW_NATMC_CMPXCHG)
-    ETHR_MEMBAR(ETHR_LoadLoad|ETHR_StoreLoad);
+    ETHR_MEMBAR_RMW_PRE_FULL_BARRIER__;
     res = ETHR_DW_NATMC_FUNC__(cmpxchg)(&var->native, val->sint, old_val->sint);
 #elif defined(ETHR_HAVE_DW_NATMC_CMPXCHG_MB)
     res = ETHR_DW_NATMC_FUNC__(cmpxchg_mb)(&var->native, val->sint, old_val->sint);
 #elif defined(ETHR_HAVE_DW_NATMC_CMPXCHG_RB)
-    ETHR_MEMBAR(ETHR_LoadLoad|ETHR_StoreLoad);
+    ETHR_MEMBAR_RMW_PRE_FULL_BARRIER__;
     res = ETHR_DW_NATMC_FUNC__(cmpxchg_rb)(&var->native, val->sint, old_val->sint);
 #elif defined(ETHR_HAVE_DW_NATMC_CMPXCHG_ACQB)
-    ETHR_MEMBAR(ETHR_LoadLoad|ETHR_StoreLoad);
+    ETHR_MEMBAR_RMW_PRE_FULL_BARRIER__;
     res = ETHR_DW_NATMC_FUNC__(cmpxchg_acqb)(&var->native, val->sint, old_val->sint);
 #else
 #error "Missing implementation of ethr_dw_atomic_cmpxchg_relb()!"
@@ -1457,35 +1490,35 @@ static ETHR_INLINE int ETHR_DW_ATMC_FUNC__(cmpxchg_mb)(ethr_dw_atomic_t *var, et
     old_val->dw_sint = act;
 #elif defined(ETHR_HAVE_SU_DW_NATMC_CMPXCHG_WB)
     ETHR_SU_DW_NAINT_T__ act;
-    ETHR_MEMBAR(ETHR_LoadLoad|ETHR_StoreLoad);
+    ETHR_MEMBAR_RMW_PRE_FULL_BARRIER__;
     act = ETHR_SU_DW_NATMC_FUNC__(cmpxchg_wb)(&var->native, val->dw_sint, old_val->dw_sint);
     ETHR_MEMBAR(ETHR_LoadLoad|ETHR_LoadStore|ETHR_StoreLoad|ETHR_StoreStore);
     res = (act == old_val->dw_sint);
     old_val->dw_sint = act;
 #elif defined(ETHR_HAVE_SU_DW_NATMC_CMPXCHG_RB)
     ETHR_SU_DW_NAINT_T__ act;
-    ETHR_MEMBAR(ETHR_LoadLoad|ETHR_StoreLoad);
+    ETHR_MEMBAR_RMW_PRE_FULL_BARRIER__;
     act = ETHR_SU_DW_NATMC_FUNC__(cmpxchg_rb)(&var->native, val->dw_sint, old_val->dw_sint);
     ETHR_MEMBAR(ETHR_LoadStore|ETHR_StoreLoad|ETHR_StoreStore);
     res = (act == old_val->dw_sint);
     old_val->dw_sint = act;
 #elif defined(ETHR_HAVE_SU_DW_NATMC_CMPXCHG)
     ETHR_SU_DW_NAINT_T__ act;
-    ETHR_MEMBAR(ETHR_LoadLoad|ETHR_StoreLoad);
+    ETHR_MEMBAR_RMW_PRE_FULL_BARRIER__;
     act = ETHR_SU_DW_NATMC_FUNC__(cmpxchg)(&var->native, val->dw_sint, old_val->dw_sint);
     ETHR_MEMBAR(ETHR_LoadLoad|ETHR_LoadStore|ETHR_StoreLoad|ETHR_StoreStore);
     res = (act == old_val->dw_sint);
     old_val->dw_sint = act;
 #elif defined(ETHR_HAVE_SU_DW_NATMC_CMPXCHG_RELB)
     ETHR_SU_DW_NAINT_T__ act;
-    ETHR_MEMBAR(ETHR_LoadLoad|ETHR_StoreLoad);
+    ETHR_MEMBAR_RMW_PRE_FULL_BARRIER__;
     act = ETHR_SU_DW_NATMC_FUNC__(cmpxchg_relb)(&var->native, val->dw_sint, old_val->dw_sint);
     ETHR_MEMBAR(ETHR_LoadLoad|ETHR_LoadStore|ETHR_StoreLoad|ETHR_StoreStore);
     res = (act == old_val->dw_sint);
     old_val->dw_sint = act;
 #elif defined(ETHR_HAVE_SU_DW_NATMC_CMPXCHG_ACQB)
     ETHR_SU_DW_NAINT_T__ act;
-    ETHR_MEMBAR(ETHR_LoadLoad|ETHR_StoreLoad);
+    ETHR_MEMBAR_RMW_PRE_FULL_BARRIER__;
     act = ETHR_SU_DW_NATMC_FUNC__(cmpxchg_acqb)(&var->native, val->dw_sint, old_val->dw_sint);
     ETHR_MEMBAR(ETHR_LoadLoad|ETHR_LoadStore|ETHR_StoreLoad|ETHR_StoreStore);
     res = (act == old_val->dw_sint);
@@ -1493,23 +1526,23 @@ static ETHR_INLINE int ETHR_DW_ATMC_FUNC__(cmpxchg_mb)(ethr_dw_atomic_t *var, et
 #elif defined(ETHR_HAVE_DW_NATMC_CMPXCHG_MB)
     res = ETHR_DW_NATMC_FUNC__(cmpxchg_mb)(&var->native, val->sint, old_val->sint);
 #elif defined(ETHR_HAVE_DW_NATMC_CMPXCHG_WB)
-    ETHR_MEMBAR(ETHR_LoadLoad|ETHR_StoreLoad);
+    ETHR_MEMBAR_RMW_PRE_FULL_BARRIER__;
     res = ETHR_DW_NATMC_FUNC__(cmpxchg_wb)(&var->native, val->sint, old_val->sint);
     ETHR_MEMBAR(ETHR_LoadLoad|ETHR_LoadStore|ETHR_StoreLoad|ETHR_StoreStore);
 #elif defined(ETHR_HAVE_DW_NATMC_CMPXCHG_RB)
-    ETHR_MEMBAR(ETHR_LoadLoad|ETHR_StoreLoad);
+    ETHR_MEMBAR_RMW_PRE_FULL_BARRIER__;
     res = ETHR_DW_NATMC_FUNC__(cmpxchg_rb)(&var->native, val->sint, old_val->sint);
     ETHR_MEMBAR(ETHR_LoadStore|ETHR_StoreLoad|ETHR_StoreStore);
 #elif defined(ETHR_HAVE_DW_NATMC_CMPXCHG)
-    ETHR_MEMBAR(ETHR_LoadLoad|ETHR_StoreLoad);
+    ETHR_MEMBAR_RMW_PRE_FULL_BARRIER__;
     res = ETHR_DW_NATMC_FUNC__(cmpxchg)(&var->native, val->sint, old_val->sint);
     ETHR_MEMBAR(ETHR_LoadLoad|ETHR_LoadStore|ETHR_StoreLoad|ETHR_StoreStore);
 #elif defined(ETHR_HAVE_DW_NATMC_CMPXCHG_RELB)
-    ETHR_MEMBAR(ETHR_LoadLoad|ETHR_StoreLoad);
+    ETHR_MEMBAR_RMW_PRE_FULL_BARRIER__;
     res = ETHR_DW_NATMC_FUNC__(cmpxchg_relb)(&var->native, val->sint, old_val->sint);
     ETHR_MEMBAR(ETHR_LoadLoad|ETHR_LoadStore|ETHR_StoreLoad|ETHR_StoreStore);
 #elif defined(ETHR_HAVE_DW_NATMC_CMPXCHG_ACQB)
-    ETHR_MEMBAR(ETHR_LoadLoad|ETHR_StoreLoad);
+    ETHR_MEMBAR_RMW_PRE_FULL_BARRIER__;
     res = ETHR_DW_NATMC_FUNC__(cmpxchg_acqb)(&var->native, val->sint, old_val->sint);
     ETHR_MEMBAR(ETHR_LoadLoad|ETHR_LoadStore|ETHR_StoreLoad|ETHR_StoreStore);
 #else
@@ -1886,34 +1919,34 @@ static ETHR_INLINE void ETHR_DW_ATMC_FUNC__(set_relb)(ethr_dw_atomic_t *var, eth
 #elif defined(ETHR_HAVE_SU_DW_NATMC_CMPXCHG_RELB)
     ETHR_SU_DW_NATMC_CMPXCHG_FALLBACK__(ETHR_SU_DW_NATMC_FUNC__(cmpxchg_relb), &var->native, aval, aval = val->dw_sint);
 #elif defined(ETHR_HAVE_SU_DW_NATMC_CMPXCHG_WB)
-    ETHR_MEMBAR(ETHR_LoadLoad|ETHR_StoreLoad);
+    ETHR_MEMBAR_RMW_PRE_FULL_BARRIER__;
     ETHR_SU_DW_NATMC_CMPXCHG_FALLBACK__(ETHR_SU_DW_NATMC_FUNC__(cmpxchg_wb), &var->native, aval, aval = val->dw_sint);
 #elif defined(ETHR_HAVE_SU_DW_NATMC_CMPXCHG)
-    ETHR_MEMBAR(ETHR_LoadLoad|ETHR_StoreLoad);
+    ETHR_MEMBAR_RMW_PRE_FULL_BARRIER__;
     ETHR_SU_DW_NATMC_CMPXCHG_FALLBACK__(ETHR_SU_DW_NATMC_FUNC__(cmpxchg), &var->native, aval, aval = val->dw_sint);
 #elif defined(ETHR_HAVE_SU_DW_NATMC_CMPXCHG_MB)
     ETHR_SU_DW_NATMC_CMPXCHG_FALLBACK__(ETHR_SU_DW_NATMC_FUNC__(cmpxchg_mb), &var->native, aval, aval = val->dw_sint);
 #elif defined(ETHR_HAVE_SU_DW_NATMC_CMPXCHG_RB)
-    ETHR_MEMBAR(ETHR_LoadLoad|ETHR_StoreLoad);
+    ETHR_MEMBAR_RMW_PRE_FULL_BARRIER__;
     ETHR_SU_DW_NATMC_CMPXCHG_FALLBACK__(ETHR_SU_DW_NATMC_FUNC__(cmpxchg_rb), &var->native, aval, aval = val->dw_sint);
 #elif defined(ETHR_HAVE_SU_DW_NATMC_CMPXCHG_ACQB)
-    ETHR_MEMBAR(ETHR_LoadLoad|ETHR_StoreLoad);
+    ETHR_MEMBAR_RMW_PRE_FULL_BARRIER__;
     ETHR_SU_DW_NATMC_CMPXCHG_FALLBACK__(ETHR_SU_DW_NATMC_FUNC__(cmpxchg_acqb), &var->native, aval, aval = val->dw_sint);
 #elif defined(ETHR_HAVE_DW_NATMC_CMPXCHG_RELB)
     ETHR_DW_NATMC_CMPXCHG_FALLBACK__(ETHR_DW_NATMC_FUNC__(cmpxchg_relb), &var->native, aval, aval.sint[0] = val->sint[0]; aval.sint[1] = val->sint[1]);
 #elif defined(ETHR_HAVE_DW_NATMC_CMPXCHG_WB)
-    ETHR_MEMBAR(ETHR_LoadLoad|ETHR_StoreLoad);
+    ETHR_MEMBAR_RMW_PRE_FULL_BARRIER__;
     ETHR_DW_NATMC_CMPXCHG_FALLBACK__(ETHR_DW_NATMC_FUNC__(cmpxchg_wb), &var->native, aval, aval.sint[0] = val->sint[0]; aval.sint[1] = val->sint[1]);
 #elif defined(ETHR_HAVE_DW_NATMC_CMPXCHG)
-    ETHR_MEMBAR(ETHR_LoadLoad|ETHR_StoreLoad);
+    ETHR_MEMBAR_RMW_PRE_FULL_BARRIER__;
     ETHR_DW_NATMC_CMPXCHG_FALLBACK__(ETHR_DW_NATMC_FUNC__(cmpxchg), &var->native, aval, aval.sint[0] = val->sint[0]; aval.sint[1] = val->sint[1]);
 #elif defined(ETHR_HAVE_DW_NATMC_CMPXCHG_MB)
     ETHR_DW_NATMC_CMPXCHG_FALLBACK__(ETHR_DW_NATMC_FUNC__(cmpxchg_mb), &var->native, aval, aval.sint[0] = val->sint[0]; aval.sint[1] = val->sint[1]);
 #elif defined(ETHR_HAVE_DW_NATMC_CMPXCHG_RB)
-    ETHR_MEMBAR(ETHR_LoadLoad|ETHR_StoreLoad);
+    ETHR_MEMBAR_RMW_PRE_FULL_BARRIER__;
     ETHR_DW_NATMC_CMPXCHG_FALLBACK__(ETHR_DW_NATMC_FUNC__(cmpxchg_rb), &var->native, aval, aval.sint[0] = val->sint[0]; aval.sint[1] = val->sint[1]);
 #elif defined(ETHR_HAVE_DW_NATMC_CMPXCHG_ACQB)
-    ETHR_MEMBAR(ETHR_LoadLoad|ETHR_StoreLoad);
+    ETHR_MEMBAR_RMW_PRE_FULL_BARRIER__;
     ETHR_DW_NATMC_CMPXCHG_FALLBACK__(ETHR_DW_NATMC_FUNC__(cmpxchg_acqb), &var->native, aval, aval.sint[0] = val->sint[0]; aval.sint[1] = val->sint[1]);
 #else
 #error "Missing implementation of ethr_dw_atomic_set_relb()!"
@@ -1979,45 +2012,45 @@ static ETHR_INLINE void ETHR_DW_ATMC_FUNC__(set_mb)(ethr_dw_atomic_t *var, ethr_
 #elif defined(ETHR_HAVE_SU_DW_NATMC_CMPXCHG_MB)
     ETHR_SU_DW_NATMC_CMPXCHG_FALLBACK__(ETHR_SU_DW_NATMC_FUNC__(cmpxchg_mb), &var->native, aval, aval = val->dw_sint);
 #elif defined(ETHR_HAVE_SU_DW_NATMC_CMPXCHG_WB)
-    ETHR_MEMBAR(ETHR_LoadLoad|ETHR_StoreLoad);
+    ETHR_MEMBAR_RMW_PRE_FULL_BARRIER__;
     ETHR_SU_DW_NATMC_CMPXCHG_FALLBACK__(ETHR_SU_DW_NATMC_FUNC__(cmpxchg_wb), &var->native, aval, aval = val->dw_sint);
     ETHR_MEMBAR(ETHR_LoadLoad|ETHR_LoadStore|ETHR_StoreLoad|ETHR_StoreStore);
 #elif defined(ETHR_HAVE_SU_DW_NATMC_CMPXCHG_RB)
-    ETHR_MEMBAR(ETHR_LoadLoad|ETHR_StoreLoad);
+    ETHR_MEMBAR_RMW_PRE_FULL_BARRIER__;
     ETHR_SU_DW_NATMC_CMPXCHG_FALLBACK__(ETHR_SU_DW_NATMC_FUNC__(cmpxchg_rb), &var->native, aval, aval = val->dw_sint);
     ETHR_MEMBAR(ETHR_LoadStore|ETHR_StoreLoad|ETHR_StoreStore);
 #elif defined(ETHR_HAVE_SU_DW_NATMC_CMPXCHG)
-    ETHR_MEMBAR(ETHR_LoadLoad|ETHR_StoreLoad);
+    ETHR_MEMBAR_RMW_PRE_FULL_BARRIER__;
     ETHR_SU_DW_NATMC_CMPXCHG_FALLBACK__(ETHR_SU_DW_NATMC_FUNC__(cmpxchg), &var->native, aval, aval = val->dw_sint);
     ETHR_MEMBAR(ETHR_LoadLoad|ETHR_LoadStore|ETHR_StoreLoad|ETHR_StoreStore);
 #elif defined(ETHR_HAVE_SU_DW_NATMC_CMPXCHG_RELB)
-    ETHR_MEMBAR(ETHR_LoadLoad|ETHR_StoreLoad);
+    ETHR_MEMBAR_RMW_PRE_FULL_BARRIER__;
     ETHR_SU_DW_NATMC_CMPXCHG_FALLBACK__(ETHR_SU_DW_NATMC_FUNC__(cmpxchg_relb), &var->native, aval, aval = val->dw_sint);
     ETHR_MEMBAR(ETHR_LoadLoad|ETHR_LoadStore|ETHR_StoreLoad|ETHR_StoreStore);
 #elif defined(ETHR_HAVE_SU_DW_NATMC_CMPXCHG_ACQB)
-    ETHR_MEMBAR(ETHR_LoadLoad|ETHR_StoreLoad);
+    ETHR_MEMBAR_RMW_PRE_FULL_BARRIER__;
     ETHR_SU_DW_NATMC_CMPXCHG_FALLBACK__(ETHR_SU_DW_NATMC_FUNC__(cmpxchg_acqb), &var->native, aval, aval = val->dw_sint);
     ETHR_MEMBAR(ETHR_LoadLoad|ETHR_LoadStore|ETHR_StoreLoad|ETHR_StoreStore);
 #elif defined(ETHR_HAVE_DW_NATMC_CMPXCHG_MB)
     ETHR_DW_NATMC_CMPXCHG_FALLBACK__(ETHR_DW_NATMC_FUNC__(cmpxchg_mb), &var->native, aval, aval.sint[0] = val->sint[0]; aval.sint[1] = val->sint[1]);
 #elif defined(ETHR_HAVE_DW_NATMC_CMPXCHG_WB)
-    ETHR_MEMBAR(ETHR_LoadLoad|ETHR_StoreLoad);
+    ETHR_MEMBAR_RMW_PRE_FULL_BARRIER__;
     ETHR_DW_NATMC_CMPXCHG_FALLBACK__(ETHR_DW_NATMC_FUNC__(cmpxchg_wb), &var->native, aval, aval.sint[0] = val->sint[0]; aval.sint[1] = val->sint[1]);
     ETHR_MEMBAR(ETHR_LoadLoad|ETHR_LoadStore|ETHR_StoreLoad|ETHR_StoreStore);
 #elif defined(ETHR_HAVE_DW_NATMC_CMPXCHG_RB)
-    ETHR_MEMBAR(ETHR_LoadLoad|ETHR_StoreLoad);
+    ETHR_MEMBAR_RMW_PRE_FULL_BARRIER__;
     ETHR_DW_NATMC_CMPXCHG_FALLBACK__(ETHR_DW_NATMC_FUNC__(cmpxchg_rb), &var->native, aval, aval.sint[0] = val->sint[0]; aval.sint[1] = val->sint[1]);
     ETHR_MEMBAR(ETHR_LoadStore|ETHR_StoreLoad|ETHR_StoreStore);
 #elif defined(ETHR_HAVE_DW_NATMC_CMPXCHG)
-    ETHR_MEMBAR(ETHR_LoadLoad|ETHR_StoreLoad);
+    ETHR_MEMBAR_RMW_PRE_FULL_BARRIER__;
     ETHR_DW_NATMC_CMPXCHG_FALLBACK__(ETHR_DW_NATMC_FUNC__(cmpxchg), &var->native, aval, aval.sint[0] = val->sint[0]; aval.sint[1] = val->sint[1]);
     ETHR_MEMBAR(ETHR_LoadLoad|ETHR_LoadStore|ETHR_StoreLoad|ETHR_StoreStore);
 #elif defined(ETHR_HAVE_DW_NATMC_CMPXCHG_RELB)
-    ETHR_MEMBAR(ETHR_LoadLoad|ETHR_StoreLoad);
+    ETHR_MEMBAR_RMW_PRE_FULL_BARRIER__;
     ETHR_DW_NATMC_CMPXCHG_FALLBACK__(ETHR_DW_NATMC_FUNC__(cmpxchg_relb), &var->native, aval, aval.sint[0] = val->sint[0]; aval.sint[1] = val->sint[1]);
     ETHR_MEMBAR(ETHR_LoadLoad|ETHR_LoadStore|ETHR_StoreLoad|ETHR_StoreStore);
 #elif defined(ETHR_HAVE_DW_NATMC_CMPXCHG_ACQB)
-    ETHR_MEMBAR(ETHR_LoadLoad|ETHR_StoreLoad);
+    ETHR_MEMBAR_RMW_PRE_FULL_BARRIER__;
     ETHR_DW_NATMC_CMPXCHG_FALLBACK__(ETHR_DW_NATMC_FUNC__(cmpxchg_acqb), &var->native, aval, aval.sint[0] = val->sint[0]; aval.sint[1] = val->sint[1]);
     ETHR_MEMBAR(ETHR_LoadLoad|ETHR_LoadStore|ETHR_StoreLoad|ETHR_StoreStore);
 #else
@@ -3600,18 +3633,18 @@ static ETHR_INLINE ethr_sint_t ETHR_ATMC_FUNC__(cmpxchg_relb)(ethr_atomic_t *var
 #if defined(ETHR_HAVE_NATMC_CMPXCHG_RELB)
     res = (ethr_sint_t) ETHR_NATMC_FUNC__(cmpxchg_relb)(var, (ETHR_NAINT_T__) val, (ETHR_NAINT_T__) old_val);
 #elif defined(ETHR_HAVE_NATMC_CMPXCHG_WB)
-    ETHR_MEMBAR(ETHR_LoadLoad|ETHR_StoreLoad);
+    ETHR_MEMBAR_RMW_PRE_FULL_BARRIER__;
     res = (ethr_sint_t) ETHR_NATMC_FUNC__(cmpxchg_wb)(var, (ETHR_NAINT_T__) val, (ETHR_NAINT_T__) old_val);
 #elif defined(ETHR_HAVE_NATMC_CMPXCHG)
-    ETHR_MEMBAR(ETHR_LoadLoad|ETHR_StoreLoad);
+    ETHR_MEMBAR_RMW_PRE_FULL_BARRIER__;
     res = (ethr_sint_t) ETHR_NATMC_FUNC__(cmpxchg)(var, (ETHR_NAINT_T__) val, (ETHR_NAINT_T__) old_val);
 #elif defined(ETHR_HAVE_NATMC_CMPXCHG_MB)
     res = (ethr_sint_t) ETHR_NATMC_FUNC__(cmpxchg_mb)(var, (ETHR_NAINT_T__) val, (ETHR_NAINT_T__) old_val);
 #elif defined(ETHR_HAVE_NATMC_CMPXCHG_RB)
-    ETHR_MEMBAR(ETHR_LoadLoad|ETHR_StoreLoad);
+    ETHR_MEMBAR_RMW_PRE_FULL_BARRIER__;
     res = (ethr_sint_t) ETHR_NATMC_FUNC__(cmpxchg_rb)(var, (ETHR_NAINT_T__) val, (ETHR_NAINT_T__) old_val);
 #elif defined(ETHR_HAVE_NATMC_CMPXCHG_ACQB)
-    ETHR_MEMBAR(ETHR_LoadLoad|ETHR_StoreLoad);
+    ETHR_MEMBAR_RMW_PRE_FULL_BARRIER__;
     res = (ethr_sint_t) ETHR_NATMC_FUNC__(cmpxchg_acqb)(var, (ETHR_NAINT_T__) val, (ETHR_NAINT_T__) old_val);
 #else
 #error "Missing implementation of ethr_atomic_cmpxchg_relb()!"
@@ -3625,23 +3658,23 @@ static ETHR_INLINE ethr_sint_t ETHR_ATMC_FUNC__(cmpxchg_mb)(ethr_atomic_t *var, 
 #if defined(ETHR_HAVE_NATMC_CMPXCHG_MB)
     res = (ethr_sint_t) ETHR_NATMC_FUNC__(cmpxchg_mb)(var, (ETHR_NAINT_T__) val, (ETHR_NAINT_T__) old_val);
 #elif defined(ETHR_HAVE_NATMC_CMPXCHG_WB)
-    ETHR_MEMBAR(ETHR_LoadLoad|ETHR_StoreLoad);
+    ETHR_MEMBAR_RMW_PRE_FULL_BARRIER__;
     res = (ethr_sint_t) ETHR_NATMC_FUNC__(cmpxchg_wb)(var, (ETHR_NAINT_T__) val, (ETHR_NAINT_T__) old_val);
     ETHR_MEMBAR(ETHR_LoadLoad|ETHR_LoadStore|ETHR_StoreLoad|ETHR_StoreStore);
 #elif defined(ETHR_HAVE_NATMC_CMPXCHG_RB)
-    ETHR_MEMBAR(ETHR_LoadLoad|ETHR_StoreLoad);
+    ETHR_MEMBAR_RMW_PRE_FULL_BARRIER__;
     res = (ethr_sint_t) ETHR_NATMC_FUNC__(cmpxchg_rb)(var, (ETHR_NAINT_T__) val, (ETHR_NAINT_T__) old_val);
     ETHR_MEMBAR(ETHR_LoadStore|ETHR_StoreLoad|ETHR_StoreStore);
 #elif defined(ETHR_HAVE_NATMC_CMPXCHG)
-    ETHR_MEMBAR(ETHR_LoadLoad|ETHR_StoreLoad);
+    ETHR_MEMBAR_RMW_PRE_FULL_BARRIER__;
     res = (ethr_sint_t) ETHR_NATMC_FUNC__(cmpxchg)(var, (ETHR_NAINT_T__) val, (ETHR_NAINT_T__) old_val);
     ETHR_MEMBAR(ETHR_LoadLoad|ETHR_LoadStore|ETHR_StoreLoad|ETHR_StoreStore);
 #elif defined(ETHR_HAVE_NATMC_CMPXCHG_RELB)
-    ETHR_MEMBAR(ETHR_LoadLoad|ETHR_StoreLoad);
+    ETHR_MEMBAR_RMW_PRE_FULL_BARRIER__;
     res = (ethr_sint_t) ETHR_NATMC_FUNC__(cmpxchg_relb)(var, (ETHR_NAINT_T__) val, (ETHR_NAINT_T__) old_val);
     ETHR_MEMBAR(ETHR_LoadLoad|ETHR_LoadStore|ETHR_StoreLoad|ETHR_StoreStore);
 #elif defined(ETHR_HAVE_NATMC_CMPXCHG_ACQB)
-    ETHR_MEMBAR(ETHR_LoadLoad|ETHR_StoreLoad);
+    ETHR_MEMBAR_RMW_PRE_FULL_BARRIER__;
     res = (ethr_sint_t) ETHR_NATMC_FUNC__(cmpxchg_acqb)(var, (ETHR_NAINT_T__) val, (ETHR_NAINT_T__) old_val);
     ETHR_MEMBAR(ETHR_LoadLoad|ETHR_LoadStore|ETHR_StoreLoad|ETHR_StoreStore);
 #else
@@ -3825,34 +3858,34 @@ static ETHR_INLINE ethr_sint_t ETHR_ATMC_FUNC__(xchg_relb)(ethr_atomic_t *var, e
 #if defined(ETHR_HAVE_NATMC_XCHG_RELB)
     res = (ethr_sint_t) ETHR_NATMC_FUNC__(xchg_relb)(var, (ETHR_NAINT_T__) val);
 #elif defined(ETHR_HAVE_NATMC_XCHG_WB)
-    ETHR_MEMBAR(ETHR_LoadLoad|ETHR_StoreLoad);
+    ETHR_MEMBAR_RMW_PRE_FULL_BARRIER__;
     res = (ethr_sint_t) ETHR_NATMC_FUNC__(xchg_wb)(var, (ETHR_NAINT_T__) val);
 #elif defined(ETHR_HAVE_NATMC_XCHG)
-    ETHR_MEMBAR(ETHR_LoadLoad|ETHR_StoreLoad);
+    ETHR_MEMBAR_RMW_PRE_FULL_BARRIER__;
     res = (ethr_sint_t) ETHR_NATMC_FUNC__(xchg)(var, (ETHR_NAINT_T__) val);
 #elif defined(ETHR_HAVE_NATMC_XCHG_MB)
     res = (ethr_sint_t) ETHR_NATMC_FUNC__(xchg_mb)(var, (ETHR_NAINT_T__) val);
 #elif defined(ETHR_HAVE_NATMC_XCHG_RB)
-    ETHR_MEMBAR(ETHR_LoadLoad|ETHR_StoreLoad);
+    ETHR_MEMBAR_RMW_PRE_FULL_BARRIER__;
     res = (ethr_sint_t) ETHR_NATMC_FUNC__(xchg_rb)(var, (ETHR_NAINT_T__) val);
 #elif defined(ETHR_HAVE_NATMC_XCHG_ACQB)
-    ETHR_MEMBAR(ETHR_LoadLoad|ETHR_StoreLoad);
+    ETHR_MEMBAR_RMW_PRE_FULL_BARRIER__;
     res = (ethr_sint_t) ETHR_NATMC_FUNC__(xchg_acqb)(var, (ETHR_NAINT_T__) val);
 #elif defined(ETHR_HAVE_NATMC_CMPXCHG_RELB)
     ETHR_NATMC_CMPXCHG_FALLBACK__(ETHR_NATMC_FUNC__(cmpxchg_relb), var, aval, res = aval; aval = val);
 #elif defined(ETHR_HAVE_NATMC_CMPXCHG_WB)
-    ETHR_MEMBAR(ETHR_LoadLoad|ETHR_StoreLoad);
+    ETHR_MEMBAR_RMW_PRE_FULL_BARRIER__;
     ETHR_NATMC_CMPXCHG_FALLBACK__(ETHR_NATMC_FUNC__(cmpxchg_wb), var, aval, res = aval; aval = val);
 #elif defined(ETHR_HAVE_NATMC_CMPXCHG)
-    ETHR_MEMBAR(ETHR_LoadLoad|ETHR_StoreLoad);
+    ETHR_MEMBAR_RMW_PRE_FULL_BARRIER__;
     ETHR_NATMC_CMPXCHG_FALLBACK__(ETHR_NATMC_FUNC__(cmpxchg), var, aval, res = aval; aval = val);
 #elif defined(ETHR_HAVE_NATMC_CMPXCHG_MB)
     ETHR_NATMC_CMPXCHG_FALLBACK__(ETHR_NATMC_FUNC__(cmpxchg_mb), var, aval, res = aval; aval = val);
 #elif defined(ETHR_HAVE_NATMC_CMPXCHG_RB)
-    ETHR_MEMBAR(ETHR_LoadLoad|ETHR_StoreLoad);
+    ETHR_MEMBAR_RMW_PRE_FULL_BARRIER__;
     ETHR_NATMC_CMPXCHG_FALLBACK__(ETHR_NATMC_FUNC__(cmpxchg_rb), var, aval, res = aval; aval = val);
 #elif defined(ETHR_HAVE_NATMC_CMPXCHG_ACQB)
-    ETHR_MEMBAR(ETHR_LoadLoad|ETHR_StoreLoad);
+    ETHR_MEMBAR_RMW_PRE_FULL_BARRIER__;
     ETHR_NATMC_CMPXCHG_FALLBACK__(ETHR_NATMC_FUNC__(cmpxchg_acqb), var, aval, res = aval; aval = val);
 #else
 #error "Missing implementation of ethr_atomic_xchg_relb()!"
@@ -3866,45 +3899,45 @@ static ETHR_INLINE ethr_sint_t ETHR_ATMC_FUNC__(xchg_mb)(ethr_atomic_t *var, eth
 #if defined(ETHR_HAVE_NATMC_XCHG_MB)
     res = (ethr_sint_t) ETHR_NATMC_FUNC__(xchg_mb)(var, (ETHR_NAINT_T__) val);
 #elif defined(ETHR_HAVE_NATMC_XCHG_WB)
-    ETHR_MEMBAR(ETHR_LoadLoad|ETHR_StoreLoad);
+    ETHR_MEMBAR_RMW_PRE_FULL_BARRIER__;
     res = (ethr_sint_t) ETHR_NATMC_FUNC__(xchg_wb)(var, (ETHR_NAINT_T__) val);
     ETHR_MEMBAR(ETHR_LoadLoad|ETHR_LoadStore|ETHR_StoreLoad|ETHR_StoreStore);
 #elif defined(ETHR_HAVE_NATMC_XCHG_RB)
-    ETHR_MEMBAR(ETHR_LoadLoad|ETHR_StoreLoad);
+    ETHR_MEMBAR_RMW_PRE_FULL_BARRIER__;
     res = (ethr_sint_t) ETHR_NATMC_FUNC__(xchg_rb)(var, (ETHR_NAINT_T__) val);
     ETHR_MEMBAR(ETHR_LoadStore|ETHR_StoreLoad|ETHR_StoreStore);
 #elif defined(ETHR_HAVE_NATMC_XCHG)
-    ETHR_MEMBAR(ETHR_LoadLoad|ETHR_StoreLoad);
+    ETHR_MEMBAR_RMW_PRE_FULL_BARRIER__;
     res = (ethr_sint_t) ETHR_NATMC_FUNC__(xchg)(var, (ETHR_NAINT_T__) val);
     ETHR_MEMBAR(ETHR_LoadLoad|ETHR_LoadStore|ETHR_StoreLoad|ETHR_StoreStore);
 #elif defined(ETHR_HAVE_NATMC_XCHG_RELB)
-    ETHR_MEMBAR(ETHR_LoadLoad|ETHR_StoreLoad);
+    ETHR_MEMBAR_RMW_PRE_FULL_BARRIER__;
     res = (ethr_sint_t) ETHR_NATMC_FUNC__(xchg_relb)(var, (ETHR_NAINT_T__) val);
     ETHR_MEMBAR(ETHR_LoadLoad|ETHR_LoadStore|ETHR_StoreLoad|ETHR_StoreStore);
 #elif defined(ETHR_HAVE_NATMC_XCHG_ACQB)
-    ETHR_MEMBAR(ETHR_LoadLoad|ETHR_StoreLoad);
+    ETHR_MEMBAR_RMW_PRE_FULL_BARRIER__;
     res = (ethr_sint_t) ETHR_NATMC_FUNC__(xchg_acqb)(var, (ETHR_NAINT_T__) val);
     ETHR_MEMBAR(ETHR_LoadLoad|ETHR_LoadStore|ETHR_StoreLoad|ETHR_StoreStore);
 #elif defined(ETHR_HAVE_NATMC_CMPXCHG_MB)
     ETHR_NATMC_CMPXCHG_FALLBACK__(ETHR_NATMC_FUNC__(cmpxchg_mb), var, aval, res = aval; aval = val);
 #elif defined(ETHR_HAVE_NATMC_CMPXCHG_WB)
-    ETHR_MEMBAR(ETHR_LoadLoad|ETHR_StoreLoad);
+    ETHR_MEMBAR_RMW_PRE_FULL_BARRIER__;
     ETHR_NATMC_CMPXCHG_FALLBACK__(ETHR_NATMC_FUNC__(cmpxchg_wb), var, aval, res = aval; aval = val);
     ETHR_MEMBAR(ETHR_LoadLoad|ETHR_LoadStore|ETHR_StoreLoad|ETHR_StoreStore);
 #elif defined(ETHR_HAVE_NATMC_CMPXCHG_RB)
-    ETHR_MEMBAR(ETHR_LoadLoad|ETHR_StoreLoad);
+    ETHR_MEMBAR_RMW_PRE_FULL_BARRIER__;
     ETHR_NATMC_CMPXCHG_FALLBACK__(ETHR_NATMC_FUNC__(cmpxchg_rb), var, aval, res = aval; aval = val);
     ETHR_MEMBAR(ETHR_LoadStore|ETHR_StoreLoad|ETHR_StoreStore);
 #elif defined(ETHR_HAVE_NATMC_CMPXCHG)
-    ETHR_MEMBAR(ETHR_LoadLoad|ETHR_StoreLoad);
+    ETHR_MEMBAR_RMW_PRE_FULL_BARRIER__;
     ETHR_NATMC_CMPXCHG_FALLBACK__(ETHR_NATMC_FUNC__(cmpxchg), var, aval, res = aval; aval = val);
     ETHR_MEMBAR(ETHR_LoadLoad|ETHR_LoadStore|ETHR_StoreLoad|ETHR_StoreStore);
 #elif defined(ETHR_HAVE_NATMC_CMPXCHG_RELB)
-    ETHR_MEMBAR(ETHR_LoadLoad|ETHR_StoreLoad);
+    ETHR_MEMBAR_RMW_PRE_FULL_BARRIER__;
     ETHR_NATMC_CMPXCHG_FALLBACK__(ETHR_NATMC_FUNC__(cmpxchg_relb), var, aval, res = aval; aval = val);
     ETHR_MEMBAR(ETHR_LoadLoad|ETHR_LoadStore|ETHR_StoreLoad|ETHR_StoreStore);
 #elif defined(ETHR_HAVE_NATMC_CMPXCHG_ACQB)
-    ETHR_MEMBAR(ETHR_LoadLoad|ETHR_StoreLoad);
+    ETHR_MEMBAR_RMW_PRE_FULL_BARRIER__;
     ETHR_NATMC_CMPXCHG_FALLBACK__(ETHR_NATMC_FUNC__(cmpxchg_acqb), var, aval, res = aval; aval = val);
     ETHR_MEMBAR(ETHR_LoadLoad|ETHR_LoadStore|ETHR_StoreLoad|ETHR_StoreStore);
 #else
@@ -4394,34 +4427,34 @@ static ETHR_INLINE ethr_sint_t ETHR_ATMC_FUNC__(add_read_relb)(ethr_atomic_t *va
 #if defined(ETHR_HAVE_NATMC_ADD_RETURN_RELB)
     res = (ethr_sint_t) ETHR_NATMC_FUNC__(add_return_relb)(var, (ETHR_NAINT_T__) val);
 #elif defined(ETHR_HAVE_NATMC_ADD_RETURN_WB)
-    ETHR_MEMBAR(ETHR_LoadLoad|ETHR_StoreLoad);
+    ETHR_MEMBAR_RMW_PRE_FULL_BARRIER__;
     res = (ethr_sint_t) ETHR_NATMC_FUNC__(add_return_wb)(var, (ETHR_NAINT_T__) val);
 #elif defined(ETHR_HAVE_NATMC_ADD_RETURN)
-    ETHR_MEMBAR(ETHR_LoadLoad|ETHR_StoreLoad);
+    ETHR_MEMBAR_RMW_PRE_FULL_BARRIER__;
     res = (ethr_sint_t) ETHR_NATMC_FUNC__(add_return)(var, (ETHR_NAINT_T__) val);
 #elif defined(ETHR_HAVE_NATMC_ADD_RETURN_MB)
     res = (ethr_sint_t) ETHR_NATMC_FUNC__(add_return_mb)(var, (ETHR_NAINT_T__) val);
 #elif defined(ETHR_HAVE_NATMC_ADD_RETURN_RB)
-    ETHR_MEMBAR(ETHR_LoadLoad|ETHR_StoreLoad);
+    ETHR_MEMBAR_RMW_PRE_FULL_BARRIER__;
     res = (ethr_sint_t) ETHR_NATMC_FUNC__(add_return_rb)(var, (ETHR_NAINT_T__) val);
 #elif defined(ETHR_HAVE_NATMC_ADD_RETURN_ACQB)
-    ETHR_MEMBAR(ETHR_LoadLoad|ETHR_StoreLoad);
+    ETHR_MEMBAR_RMW_PRE_FULL_BARRIER__;
     res = (ethr_sint_t) ETHR_NATMC_FUNC__(add_return_acqb)(var, (ETHR_NAINT_T__) val);
 #elif defined(ETHR_HAVE_NATMC_CMPXCHG_RELB)
     ETHR_NATMC_CMPXCHG_FALLBACK__(ETHR_NATMC_FUNC__(cmpxchg_relb), var, aval, aval += val; res = aval);
 #elif defined(ETHR_HAVE_NATMC_CMPXCHG_WB)
-    ETHR_MEMBAR(ETHR_LoadLoad|ETHR_StoreLoad);
+    ETHR_MEMBAR_RMW_PRE_FULL_BARRIER__;
     ETHR_NATMC_CMPXCHG_FALLBACK__(ETHR_NATMC_FUNC__(cmpxchg_wb), var, aval, aval += val; res = aval);
 #elif defined(ETHR_HAVE_NATMC_CMPXCHG)
-    ETHR_MEMBAR(ETHR_LoadLoad|ETHR_StoreLoad);
+    ETHR_MEMBAR_RMW_PRE_FULL_BARRIER__;
     ETHR_NATMC_CMPXCHG_FALLBACK__(ETHR_NATMC_FUNC__(cmpxchg), var, aval, aval += val; res = aval);
 #elif defined(ETHR_HAVE_NATMC_CMPXCHG_MB)
     ETHR_NATMC_CMPXCHG_FALLBACK__(ETHR_NATMC_FUNC__(cmpxchg_mb), var, aval, aval += val; res = aval);
 #elif defined(ETHR_HAVE_NATMC_CMPXCHG_RB)
-    ETHR_MEMBAR(ETHR_LoadLoad|ETHR_StoreLoad);
+    ETHR_MEMBAR_RMW_PRE_FULL_BARRIER__;
     ETHR_NATMC_CMPXCHG_FALLBACK__(ETHR_NATMC_FUNC__(cmpxchg_rb), var, aval, aval += val; res = aval);
 #elif defined(ETHR_HAVE_NATMC_CMPXCHG_ACQB)
-    ETHR_MEMBAR(ETHR_LoadLoad|ETHR_StoreLoad);
+    ETHR_MEMBAR_RMW_PRE_FULL_BARRIER__;
     ETHR_NATMC_CMPXCHG_FALLBACK__(ETHR_NATMC_FUNC__(cmpxchg_acqb), var, aval, aval += val; res = aval);
 #else
 #error "Missing implementation of ethr_atomic_add_read_relb()!"
@@ -4435,45 +4468,45 @@ static ETHR_INLINE ethr_sint_t ETHR_ATMC_FUNC__(add_read_mb)(ethr_atomic_t *var,
 #if defined(ETHR_HAVE_NATMC_ADD_RETURN_MB)
     res = (ethr_sint_t) ETHR_NATMC_FUNC__(add_return_mb)(var, (ETHR_NAINT_T__) val);
 #elif defined(ETHR_HAVE_NATMC_ADD_RETURN_WB)
-    ETHR_MEMBAR(ETHR_LoadLoad|ETHR_StoreLoad);
+    ETHR_MEMBAR_RMW_PRE_FULL_BARRIER__;
     res = (ethr_sint_t) ETHR_NATMC_FUNC__(add_return_wb)(var, (ETHR_NAINT_T__) val);
     ETHR_MEMBAR(ETHR_LoadLoad|ETHR_LoadStore|ETHR_StoreLoad|ETHR_StoreStore);
 #elif defined(ETHR_HAVE_NATMC_ADD_RETURN_RB)
-    ETHR_MEMBAR(ETHR_LoadLoad|ETHR_StoreLoad);
+    ETHR_MEMBAR_RMW_PRE_FULL_BARRIER__;
     res = (ethr_sint_t) ETHR_NATMC_FUNC__(add_return_rb)(var, (ETHR_NAINT_T__) val);
     ETHR_MEMBAR(ETHR_LoadStore|ETHR_StoreLoad|ETHR_StoreStore);
 #elif defined(ETHR_HAVE_NATMC_ADD_RETURN)
-    ETHR_MEMBAR(ETHR_LoadLoad|ETHR_StoreLoad);
+    ETHR_MEMBAR_RMW_PRE_FULL_BARRIER__;
     res = (ethr_sint_t) ETHR_NATMC_FUNC__(add_return)(var, (ETHR_NAINT_T__) val);
     ETHR_MEMBAR(ETHR_LoadLoad|ETHR_LoadStore|ETHR_StoreLoad|ETHR_StoreStore);
 #elif defined(ETHR_HAVE_NATMC_ADD_RETURN_RELB)
-    ETHR_MEMBAR(ETHR_LoadLoad|ETHR_StoreLoad);
+    ETHR_MEMBAR_RMW_PRE_FULL_BARRIER__;
     res = (ethr_sint_t) ETHR_NATMC_FUNC__(add_return_relb)(var, (ETHR_NAINT_T__) val);
     ETHR_MEMBAR(ETHR_LoadLoad|ETHR_LoadStore|ETHR_StoreLoad|ETHR_StoreStore);
 #elif defined(ETHR_HAVE_NATMC_ADD_RETURN_ACQB)
-    ETHR_MEMBAR(ETHR_LoadLoad|ETHR_StoreLoad);
+    ETHR_MEMBAR_RMW_PRE_FULL_BARRIER__;
     res = (ethr_sint_t) ETHR_NATMC_FUNC__(add_return_acqb)(var, (ETHR_NAINT_T__) val);
     ETHR_MEMBAR(ETHR_LoadLoad|ETHR_LoadStore|ETHR_StoreLoad|ETHR_StoreStore);
 #elif defined(ETHR_HAVE_NATMC_CMPXCHG_MB)
     ETHR_NATMC_CMPXCHG_FALLBACK__(ETHR_NATMC_FUNC__(cmpxchg_mb), var, aval, aval += val; res = aval);
 #elif defined(ETHR_HAVE_NATMC_CMPXCHG_WB)
-    ETHR_MEMBAR(ETHR_LoadLoad|ETHR_StoreLoad);
+    ETHR_MEMBAR_RMW_PRE_FULL_BARRIER__;
     ETHR_NATMC_CMPXCHG_FALLBACK__(ETHR_NATMC_FUNC__(cmpxchg_wb), var, aval, aval += val; res = aval);
     ETHR_MEMBAR(ETHR_LoadLoad|ETHR_LoadStore|ETHR_StoreLoad|ETHR_StoreStore);
 #elif defined(ETHR_HAVE_NATMC_CMPXCHG_RB)
-    ETHR_MEMBAR(ETHR_LoadLoad|ETHR_StoreLoad);
+    ETHR_MEMBAR_RMW_PRE_FULL_BARRIER__;
     ETHR_NATMC_CMPXCHG_FALLBACK__(ETHR_NATMC_FUNC__(cmpxchg_rb), var, aval, aval += val; res = aval);
     ETHR_MEMBAR(ETHR_LoadStore|ETHR_StoreLoad|ETHR_StoreStore);
 #elif defined(ETHR_HAVE_NATMC_CMPXCHG)
-    ETHR_MEMBAR(ETHR_LoadLoad|ETHR_StoreLoad);
+    ETHR_MEMBAR_RMW_PRE_FULL_BARRIER__;
     ETHR_NATMC_CMPXCHG_FALLBACK__(ETHR_NATMC_FUNC__(cmpxchg), var, aval, aval += val; res = aval);
     ETHR_MEMBAR(ETHR_LoadLoad|ETHR_LoadStore|ETHR_StoreLoad|ETHR_StoreStore);
 #elif defined(ETHR_HAVE_NATMC_CMPXCHG_RELB)
-    ETHR_MEMBAR(ETHR_LoadLoad|ETHR_StoreLoad);
+    ETHR_MEMBAR_RMW_PRE_FULL_BARRIER__;
     ETHR_NATMC_CMPXCHG_FALLBACK__(ETHR_NATMC_FUNC__(cmpxchg_relb), var, aval, aval += val; res = aval);
     ETHR_MEMBAR(ETHR_LoadLoad|ETHR_LoadStore|ETHR_StoreLoad|ETHR_StoreStore);
 #elif defined(ETHR_HAVE_NATMC_CMPXCHG_ACQB)
-    ETHR_MEMBAR(ETHR_LoadLoad|ETHR_StoreLoad);
+    ETHR_MEMBAR_RMW_PRE_FULL_BARRIER__;
     ETHR_NATMC_CMPXCHG_FALLBACK__(ETHR_NATMC_FUNC__(cmpxchg_acqb), var, aval, aval += val; res = aval);
     ETHR_MEMBAR(ETHR_LoadLoad|ETHR_LoadStore|ETHR_StoreLoad|ETHR_StoreStore);
 #else
@@ -4762,18 +4795,18 @@ static ETHR_INLINE ethr_sint_t ETHR_ATMC_FUNC__(inc_read_relb)(ethr_atomic_t *va
 #if defined(ETHR_HAVE_NATMC_INC_RETURN_RELB)
     res = (ethr_sint_t) ETHR_NATMC_FUNC__(inc_return_relb)(var);
 #elif defined(ETHR_HAVE_NATMC_INC_RETURN_WB)
-    ETHR_MEMBAR(ETHR_LoadLoad|ETHR_StoreLoad);
+    ETHR_MEMBAR_RMW_PRE_FULL_BARRIER__;
     res = (ethr_sint_t) ETHR_NATMC_FUNC__(inc_return_wb)(var);
 #elif defined(ETHR_HAVE_NATMC_INC_RETURN)
-    ETHR_MEMBAR(ETHR_LoadLoad|ETHR_StoreLoad);
+    ETHR_MEMBAR_RMW_PRE_FULL_BARRIER__;
     res = (ethr_sint_t) ETHR_NATMC_FUNC__(inc_return)(var);
 #elif defined(ETHR_HAVE_NATMC_INC_RETURN_MB)
     res = (ethr_sint_t) ETHR_NATMC_FUNC__(inc_return_mb)(var);
 #elif defined(ETHR_HAVE_NATMC_INC_RETURN_RB)
-    ETHR_MEMBAR(ETHR_LoadLoad|ETHR_StoreLoad);
+    ETHR_MEMBAR_RMW_PRE_FULL_BARRIER__;
     res = (ethr_sint_t) ETHR_NATMC_FUNC__(inc_return_rb)(var);
 #elif defined(ETHR_HAVE_NATMC_INC_RETURN_ACQB)
-    ETHR_MEMBAR(ETHR_LoadLoad|ETHR_StoreLoad);
+    ETHR_MEMBAR_RMW_PRE_FULL_BARRIER__;
     res = (ethr_sint_t) ETHR_NATMC_FUNC__(inc_return_acqb)(var);
 #else
     res = ETHR_ATMC_FUNC__(add_read_relb)(var, (ethr_sint_t) 1);
@@ -4787,23 +4820,23 @@ static ETHR_INLINE ethr_sint_t ETHR_ATMC_FUNC__(inc_read_mb)(ethr_atomic_t *var)
 #if defined(ETHR_HAVE_NATMC_INC_RETURN_MB)
     res = (ethr_sint_t) ETHR_NATMC_FUNC__(inc_return_mb)(var);
 #elif defined(ETHR_HAVE_NATMC_INC_RETURN_WB)
-    ETHR_MEMBAR(ETHR_LoadLoad|ETHR_StoreLoad);
+    ETHR_MEMBAR_RMW_PRE_FULL_BARRIER__;
     res = (ethr_sint_t) ETHR_NATMC_FUNC__(inc_return_wb)(var);
     ETHR_MEMBAR(ETHR_LoadLoad|ETHR_LoadStore|ETHR_StoreLoad|ETHR_StoreStore);
 #elif defined(ETHR_HAVE_NATMC_INC_RETURN_RB)
-    ETHR_MEMBAR(ETHR_LoadLoad|ETHR_StoreLoad);
+    ETHR_MEMBAR_RMW_PRE_FULL_BARRIER__;
     res = (ethr_sint_t) ETHR_NATMC_FUNC__(inc_return_rb)(var);
     ETHR_MEMBAR(ETHR_LoadStore|ETHR_StoreLoad|ETHR_StoreStore);
 #elif defined(ETHR_HAVE_NATMC_INC_RETURN)
-    ETHR_MEMBAR(ETHR_LoadLoad|ETHR_StoreLoad);
+    ETHR_MEMBAR_RMW_PRE_FULL_BARRIER__;
     res = (ethr_sint_t) ETHR_NATMC_FUNC__(inc_return)(var);
     ETHR_MEMBAR(ETHR_LoadLoad|ETHR_LoadStore|ETHR_StoreLoad|ETHR_StoreStore);
 #elif defined(ETHR_HAVE_NATMC_INC_RETURN_RELB)
-    ETHR_MEMBAR(ETHR_LoadLoad|ETHR_StoreLoad);
+    ETHR_MEMBAR_RMW_PRE_FULL_BARRIER__;
     res = (ethr_sint_t) ETHR_NATMC_FUNC__(inc_return_relb)(var);
     ETHR_MEMBAR(ETHR_LoadLoad|ETHR_LoadStore|ETHR_StoreLoad|ETHR_StoreStore);
 #elif defined(ETHR_HAVE_NATMC_INC_RETURN_ACQB)
-    ETHR_MEMBAR(ETHR_LoadLoad|ETHR_StoreLoad);
+    ETHR_MEMBAR_RMW_PRE_FULL_BARRIER__;
     res = (ethr_sint_t) ETHR_NATMC_FUNC__(inc_return_acqb)(var);
     ETHR_MEMBAR(ETHR_LoadLoad|ETHR_LoadStore|ETHR_StoreLoad|ETHR_StoreStore);
 #else
@@ -4927,18 +4960,18 @@ static ETHR_INLINE ethr_sint_t ETHR_ATMC_FUNC__(dec_read_relb)(ethr_atomic_t *va
 #if defined(ETHR_HAVE_NATMC_DEC_RETURN_RELB)
     res = (ethr_sint_t) ETHR_NATMC_FUNC__(dec_return_relb)(var);
 #elif defined(ETHR_HAVE_NATMC_DEC_RETURN_WB)
-    ETHR_MEMBAR(ETHR_LoadLoad|ETHR_StoreLoad);
+    ETHR_MEMBAR_RMW_PRE_FULL_BARRIER__;
     res = (ethr_sint_t) ETHR_NATMC_FUNC__(dec_return_wb)(var);
 #elif defined(ETHR_HAVE_NATMC_DEC_RETURN)
-    ETHR_MEMBAR(ETHR_LoadLoad|ETHR_StoreLoad);
+    ETHR_MEMBAR_RMW_PRE_FULL_BARRIER__;
     res = (ethr_sint_t) ETHR_NATMC_FUNC__(dec_return)(var);
 #elif defined(ETHR_HAVE_NATMC_DEC_RETURN_MB)
     res = (ethr_sint_t) ETHR_NATMC_FUNC__(dec_return_mb)(var);
 #elif defined(ETHR_HAVE_NATMC_DEC_RETURN_RB)
-    ETHR_MEMBAR(ETHR_LoadLoad|ETHR_StoreLoad);
+    ETHR_MEMBAR_RMW_PRE_FULL_BARRIER__;
     res = (ethr_sint_t) ETHR_NATMC_FUNC__(dec_return_rb)(var);
 #elif defined(ETHR_HAVE_NATMC_DEC_RETURN_ACQB)
-    ETHR_MEMBAR(ETHR_LoadLoad|ETHR_StoreLoad);
+    ETHR_MEMBAR_RMW_PRE_FULL_BARRIER__;
     res = (ethr_sint_t) ETHR_NATMC_FUNC__(dec_return_acqb)(var);
 #else
     res = ETHR_ATMC_FUNC__(add_read_relb)(var, (ethr_sint_t) -1);
@@ -4952,23 +4985,23 @@ static ETHR_INLINE ethr_sint_t ETHR_ATMC_FUNC__(dec_read_mb)(ethr_atomic_t *var)
 #if defined(ETHR_HAVE_NATMC_DEC_RETURN_MB)
     res = (ethr_sint_t) ETHR_NATMC_FUNC__(dec_return_mb)(var);
 #elif defined(ETHR_HAVE_NATMC_DEC_RETURN_WB)
-    ETHR_MEMBAR(ETHR_LoadLoad|ETHR_StoreLoad);
+    ETHR_MEMBAR_RMW_PRE_FULL_BARRIER__;
     res = (ethr_sint_t) ETHR_NATMC_FUNC__(dec_return_wb)(var);
     ETHR_MEMBAR(ETHR_LoadLoad|ETHR_LoadStore|ETHR_StoreLoad|ETHR_StoreStore);
 #elif defined(ETHR_HAVE_NATMC_DEC_RETURN_RB)
-    ETHR_MEMBAR(ETHR_LoadLoad|ETHR_StoreLoad);
+    ETHR_MEMBAR_RMW_PRE_FULL_BARRIER__;
     res = (ethr_sint_t) ETHR_NATMC_FUNC__(dec_return_rb)(var);
     ETHR_MEMBAR(ETHR_LoadStore|ETHR_StoreLoad|ETHR_StoreStore);
 #elif defined(ETHR_HAVE_NATMC_DEC_RETURN)
-    ETHR_MEMBAR(ETHR_LoadLoad|ETHR_StoreLoad);
+    ETHR_MEMBAR_RMW_PRE_FULL_BARRIER__;
     res = (ethr_sint_t) ETHR_NATMC_FUNC__(dec_return)(var);
     ETHR_MEMBAR(ETHR_LoadLoad|ETHR_LoadStore|ETHR_StoreLoad|ETHR_StoreStore);
 #elif defined(ETHR_HAVE_NATMC_DEC_RETURN_RELB)
-    ETHR_MEMBAR(ETHR_LoadLoad|ETHR_StoreLoad);
+    ETHR_MEMBAR_RMW_PRE_FULL_BARRIER__;
     res = (ethr_sint_t) ETHR_NATMC_FUNC__(dec_return_relb)(var);
     ETHR_MEMBAR(ETHR_LoadLoad|ETHR_LoadStore|ETHR_StoreLoad|ETHR_StoreStore);
 #elif defined(ETHR_HAVE_NATMC_DEC_RETURN_ACQB)
-    ETHR_MEMBAR(ETHR_LoadLoad|ETHR_StoreLoad);
+    ETHR_MEMBAR_RMW_PRE_FULL_BARRIER__;
     res = (ethr_sint_t) ETHR_NATMC_FUNC__(dec_return_acqb)(var);
     ETHR_MEMBAR(ETHR_LoadLoad|ETHR_LoadStore|ETHR_StoreLoad|ETHR_StoreStore);
 #else
@@ -5083,18 +5116,18 @@ static ETHR_INLINE void ETHR_ATMC_FUNC__(add_relb)(ethr_atomic_t *var, ethr_sint
 #if defined(ETHR_HAVE_NATMC_ADD_RELB)
     ETHR_NATMC_FUNC__(add_relb)(var, (ETHR_NAINT_T__) val);
 #elif defined(ETHR_HAVE_NATMC_ADD_WB)
-    ETHR_MEMBAR(ETHR_LoadLoad|ETHR_StoreLoad);
+    ETHR_MEMBAR_RMW_PRE_FULL_BARRIER__;
     ETHR_NATMC_FUNC__(add_wb)(var, (ETHR_NAINT_T__) val);
 #elif defined(ETHR_HAVE_NATMC_ADD)
-    ETHR_MEMBAR(ETHR_LoadLoad|ETHR_StoreLoad);
+    ETHR_MEMBAR_RMW_PRE_FULL_BARRIER__;
     ETHR_NATMC_FUNC__(add)(var, (ETHR_NAINT_T__) val);
 #elif defined(ETHR_HAVE_NATMC_ADD_MB)
     ETHR_NATMC_FUNC__(add_mb)(var, (ETHR_NAINT_T__) val);
 #elif defined(ETHR_HAVE_NATMC_ADD_RB)
-    ETHR_MEMBAR(ETHR_LoadLoad|ETHR_StoreLoad);
+    ETHR_MEMBAR_RMW_PRE_FULL_BARRIER__;
     ETHR_NATMC_FUNC__(add_rb)(var, (ETHR_NAINT_T__) val);
 #elif defined(ETHR_HAVE_NATMC_ADD_ACQB)
-    ETHR_MEMBAR(ETHR_LoadLoad|ETHR_StoreLoad);
+    ETHR_MEMBAR_RMW_PRE_FULL_BARRIER__;
     ETHR_NATMC_FUNC__(add_acqb)(var, (ETHR_NAINT_T__) val);
 #else
     (void) ETHR_ATMC_FUNC__(add_read_relb)(var, val);
@@ -5106,23 +5139,23 @@ static ETHR_INLINE void ETHR_ATMC_FUNC__(add_mb)(ethr_atomic_t *var, ethr_sint_t
 #if defined(ETHR_HAVE_NATMC_ADD_MB)
     ETHR_NATMC_FUNC__(add_mb)(var, (ETHR_NAINT_T__) val);
 #elif defined(ETHR_HAVE_NATMC_ADD_WB)
-    ETHR_MEMBAR(ETHR_LoadLoad|ETHR_StoreLoad);
+    ETHR_MEMBAR_RMW_PRE_FULL_BARRIER__;
     ETHR_NATMC_FUNC__(add_wb)(var, (ETHR_NAINT_T__) val);
     ETHR_MEMBAR(ETHR_LoadLoad|ETHR_LoadStore|ETHR_StoreLoad|ETHR_StoreStore);
 #elif defined(ETHR_HAVE_NATMC_ADD_RB)
-    ETHR_MEMBAR(ETHR_LoadLoad|ETHR_StoreLoad);
+    ETHR_MEMBAR_RMW_PRE_FULL_BARRIER__;
     ETHR_NATMC_FUNC__(add_rb)(var, (ETHR_NAINT_T__) val);
     ETHR_MEMBAR(ETHR_LoadStore|ETHR_StoreLoad|ETHR_StoreStore);
 #elif defined(ETHR_HAVE_NATMC_ADD)
-    ETHR_MEMBAR(ETHR_LoadLoad|ETHR_StoreLoad);
+    ETHR_MEMBAR_RMW_PRE_FULL_BARRIER__;
     ETHR_NATMC_FUNC__(add)(var, (ETHR_NAINT_T__) val);
     ETHR_MEMBAR(ETHR_LoadLoad|ETHR_LoadStore|ETHR_StoreLoad|ETHR_StoreStore);
 #elif defined(ETHR_HAVE_NATMC_ADD_RELB)
-    ETHR_MEMBAR(ETHR_LoadLoad|ETHR_StoreLoad);
+    ETHR_MEMBAR_RMW_PRE_FULL_BARRIER__;
     ETHR_NATMC_FUNC__(add_relb)(var, (ETHR_NAINT_T__) val);
     ETHR_MEMBAR(ETHR_LoadLoad|ETHR_LoadStore|ETHR_StoreLoad|ETHR_StoreStore);
 #elif defined(ETHR_HAVE_NATMC_ADD_ACQB)
-    ETHR_MEMBAR(ETHR_LoadLoad|ETHR_StoreLoad);
+    ETHR_MEMBAR_RMW_PRE_FULL_BARRIER__;
     ETHR_NATMC_FUNC__(add_acqb)(var, (ETHR_NAINT_T__) val);
     ETHR_MEMBAR(ETHR_LoadLoad|ETHR_LoadStore|ETHR_StoreLoad|ETHR_StoreStore);
 #else
@@ -5236,18 +5269,18 @@ static ETHR_INLINE void ETHR_ATMC_FUNC__(inc_relb)(ethr_atomic_t *var)
 #if defined(ETHR_HAVE_NATMC_INC_RELB)
     ETHR_NATMC_FUNC__(inc_relb)(var);
 #elif defined(ETHR_HAVE_NATMC_INC_WB)
-    ETHR_MEMBAR(ETHR_LoadLoad|ETHR_StoreLoad);
+    ETHR_MEMBAR_RMW_PRE_FULL_BARRIER__;
     ETHR_NATMC_FUNC__(inc_wb)(var);
 #elif defined(ETHR_HAVE_NATMC_INC)
-    ETHR_MEMBAR(ETHR_LoadLoad|ETHR_StoreLoad);
+    ETHR_MEMBAR_RMW_PRE_FULL_BARRIER__;
     ETHR_NATMC_FUNC__(inc)(var);
 #elif defined(ETHR_HAVE_NATMC_INC_MB)
     ETHR_NATMC_FUNC__(inc_mb)(var);
 #elif defined(ETHR_HAVE_NATMC_INC_RB)
-    ETHR_MEMBAR(ETHR_LoadLoad|ETHR_StoreLoad);
+    ETHR_MEMBAR_RMW_PRE_FULL_BARRIER__;
     ETHR_NATMC_FUNC__(inc_rb)(var);
 #elif defined(ETHR_HAVE_NATMC_INC_ACQB)
-    ETHR_MEMBAR(ETHR_LoadLoad|ETHR_StoreLoad);
+    ETHR_MEMBAR_RMW_PRE_FULL_BARRIER__;
     ETHR_NATMC_FUNC__(inc_acqb)(var);
 #else
     (void) ETHR_ATMC_FUNC__(inc_read_relb)(var);
@@ -5259,23 +5292,23 @@ static ETHR_INLINE void ETHR_ATMC_FUNC__(inc_mb)(ethr_atomic_t *var)
 #if defined(ETHR_HAVE_NATMC_INC_MB)
     ETHR_NATMC_FUNC__(inc_mb)(var);
 #elif defined(ETHR_HAVE_NATMC_INC_WB)
-    ETHR_MEMBAR(ETHR_LoadLoad|ETHR_StoreLoad);
+    ETHR_MEMBAR_RMW_PRE_FULL_BARRIER__;
     ETHR_NATMC_FUNC__(inc_wb)(var);
     ETHR_MEMBAR(ETHR_LoadLoad|ETHR_LoadStore|ETHR_StoreLoad|ETHR_StoreStore);
 #elif defined(ETHR_HAVE_NATMC_INC_RB)
-    ETHR_MEMBAR(ETHR_LoadLoad|ETHR_StoreLoad);
+    ETHR_MEMBAR_RMW_PRE_FULL_BARRIER__;
     ETHR_NATMC_FUNC__(inc_rb)(var);
     ETHR_MEMBAR(ETHR_LoadStore|ETHR_StoreLoad|ETHR_StoreStore);
 #elif defined(ETHR_HAVE_NATMC_INC)
-    ETHR_MEMBAR(ETHR_LoadLoad|ETHR_StoreLoad);
+    ETHR_MEMBAR_RMW_PRE_FULL_BARRIER__;
     ETHR_NATMC_FUNC__(inc)(var);
     ETHR_MEMBAR(ETHR_LoadLoad|ETHR_LoadStore|ETHR_StoreLoad|ETHR_StoreStore);
 #elif defined(ETHR_HAVE_NATMC_INC_RELB)
-    ETHR_MEMBAR(ETHR_LoadLoad|ETHR_StoreLoad);
+    ETHR_MEMBAR_RMW_PRE_FULL_BARRIER__;
     ETHR_NATMC_FUNC__(inc_relb)(var);
     ETHR_MEMBAR(ETHR_LoadLoad|ETHR_LoadStore|ETHR_StoreLoad|ETHR_StoreStore);
 #elif defined(ETHR_HAVE_NATMC_INC_ACQB)
-    ETHR_MEMBAR(ETHR_LoadLoad|ETHR_StoreLoad);
+    ETHR_MEMBAR_RMW_PRE_FULL_BARRIER__;
     ETHR_NATMC_FUNC__(inc_acqb)(var);
     ETHR_MEMBAR(ETHR_LoadLoad|ETHR_LoadStore|ETHR_StoreLoad|ETHR_StoreStore);
 #else
@@ -5389,18 +5422,18 @@ static ETHR_INLINE void ETHR_ATMC_FUNC__(dec_relb)(ethr_atomic_t *var)
 #if defined(ETHR_HAVE_NATMC_DEC_RELB)
     ETHR_NATMC_FUNC__(dec_relb)(var);
 #elif defined(ETHR_HAVE_NATMC_DEC_WB)
-    ETHR_MEMBAR(ETHR_LoadLoad|ETHR_StoreLoad);
+    ETHR_MEMBAR_RMW_PRE_FULL_BARRIER__;
     ETHR_NATMC_FUNC__(dec_wb)(var);
 #elif defined(ETHR_HAVE_NATMC_DEC)
-    ETHR_MEMBAR(ETHR_LoadLoad|ETHR_StoreLoad);
+    ETHR_MEMBAR_RMW_PRE_FULL_BARRIER__;
     ETHR_NATMC_FUNC__(dec)(var);
 #elif defined(ETHR_HAVE_NATMC_DEC_MB)
     ETHR_NATMC_FUNC__(dec_mb)(var);
 #elif defined(ETHR_HAVE_NATMC_DEC_RB)
-    ETHR_MEMBAR(ETHR_LoadLoad|ETHR_StoreLoad);
+    ETHR_MEMBAR_RMW_PRE_FULL_BARRIER__;
     ETHR_NATMC_FUNC__(dec_rb)(var);
 #elif defined(ETHR_HAVE_NATMC_DEC_ACQB)
-    ETHR_MEMBAR(ETHR_LoadLoad|ETHR_StoreLoad);
+    ETHR_MEMBAR_RMW_PRE_FULL_BARRIER__;
     ETHR_NATMC_FUNC__(dec_acqb)(var);
 #else
     (void) ETHR_ATMC_FUNC__(dec_read_relb)(var);
@@ -5412,23 +5445,23 @@ static ETHR_INLINE void ETHR_ATMC_FUNC__(dec_mb)(ethr_atomic_t *var)
 #if defined(ETHR_HAVE_NATMC_DEC_MB)
     ETHR_NATMC_FUNC__(dec_mb)(var);
 #elif defined(ETHR_HAVE_NATMC_DEC_WB)
-    ETHR_MEMBAR(ETHR_LoadLoad|ETHR_StoreLoad);
+    ETHR_MEMBAR_RMW_PRE_FULL_BARRIER__;
     ETHR_NATMC_FUNC__(dec_wb)(var);
     ETHR_MEMBAR(ETHR_LoadLoad|ETHR_LoadStore|ETHR_StoreLoad|ETHR_StoreStore);
 #elif defined(ETHR_HAVE_NATMC_DEC_RB)
-    ETHR_MEMBAR(ETHR_LoadLoad|ETHR_StoreLoad);
+    ETHR_MEMBAR_RMW_PRE_FULL_BARRIER__;
     ETHR_NATMC_FUNC__(dec_rb)(var);
     ETHR_MEMBAR(ETHR_LoadStore|ETHR_StoreLoad|ETHR_StoreStore);
 #elif defined(ETHR_HAVE_NATMC_DEC)
-    ETHR_MEMBAR(ETHR_LoadLoad|ETHR_StoreLoad);
+    ETHR_MEMBAR_RMW_PRE_FULL_BARRIER__;
     ETHR_NATMC_FUNC__(dec)(var);
     ETHR_MEMBAR(ETHR_LoadLoad|ETHR_LoadStore|ETHR_StoreLoad|ETHR_StoreStore);
 #elif defined(ETHR_HAVE_NATMC_DEC_RELB)
-    ETHR_MEMBAR(ETHR_LoadLoad|ETHR_StoreLoad);
+    ETHR_MEMBAR_RMW_PRE_FULL_BARRIER__;
     ETHR_NATMC_FUNC__(dec_relb)(var);
     ETHR_MEMBAR(ETHR_LoadLoad|ETHR_LoadStore|ETHR_StoreLoad|ETHR_StoreStore);
 #elif defined(ETHR_HAVE_NATMC_DEC_ACQB)
-    ETHR_MEMBAR(ETHR_LoadLoad|ETHR_StoreLoad);
+    ETHR_MEMBAR_RMW_PRE_FULL_BARRIER__;
     ETHR_NATMC_FUNC__(dec_acqb)(var);
     ETHR_MEMBAR(ETHR_LoadLoad|ETHR_LoadStore|ETHR_StoreLoad|ETHR_StoreStore);
 #else
@@ -5611,34 +5644,34 @@ static ETHR_INLINE ethr_sint_t ETHR_ATMC_FUNC__(read_band_relb)(ethr_atomic_t *v
 #if defined(ETHR_HAVE_NATMC_AND_RETOLD_RELB)
     res = (ethr_sint_t) ETHR_NATMC_FUNC__(and_retold_relb)(var, (ETHR_NAINT_T__) val);
 #elif defined(ETHR_HAVE_NATMC_AND_RETOLD_WB)
-    ETHR_MEMBAR(ETHR_LoadLoad|ETHR_StoreLoad);
+    ETHR_MEMBAR_RMW_PRE_FULL_BARRIER__;
     res = (ethr_sint_t) ETHR_NATMC_FUNC__(and_retold_wb)(var, (ETHR_NAINT_T__) val);
 #elif defined(ETHR_HAVE_NATMC_AND_RETOLD)
-    ETHR_MEMBAR(ETHR_LoadLoad|ETHR_StoreLoad);
+    ETHR_MEMBAR_RMW_PRE_FULL_BARRIER__;
     res = (ethr_sint_t) ETHR_NATMC_FUNC__(and_retold)(var, (ETHR_NAINT_T__) val);
 #elif defined(ETHR_HAVE_NATMC_AND_RETOLD_MB)
     res = (ethr_sint_t) ETHR_NATMC_FUNC__(and_retold_mb)(var, (ETHR_NAINT_T__) val);
 #elif defined(ETHR_HAVE_NATMC_AND_RETOLD_RB)
-    ETHR_MEMBAR(ETHR_LoadLoad|ETHR_StoreLoad);
+    ETHR_MEMBAR_RMW_PRE_FULL_BARRIER__;
     res = (ethr_sint_t) ETHR_NATMC_FUNC__(and_retold_rb)(var, (ETHR_NAINT_T__) val);
 #elif defined(ETHR_HAVE_NATMC_AND_RETOLD_ACQB)
-    ETHR_MEMBAR(ETHR_LoadLoad|ETHR_StoreLoad);
+    ETHR_MEMBAR_RMW_PRE_FULL_BARRIER__;
     res = (ethr_sint_t) ETHR_NATMC_FUNC__(and_retold_acqb)(var, (ETHR_NAINT_T__) val);
 #elif defined(ETHR_HAVE_NATMC_CMPXCHG_RELB)
     ETHR_NATMC_CMPXCHG_FALLBACK__(ETHR_NATMC_FUNC__(cmpxchg_relb), var, aval, res = aval; aval &= val);
 #elif defined(ETHR_HAVE_NATMC_CMPXCHG_WB)
-    ETHR_MEMBAR(ETHR_LoadLoad|ETHR_StoreLoad);
+    ETHR_MEMBAR_RMW_PRE_FULL_BARRIER__;
     ETHR_NATMC_CMPXCHG_FALLBACK__(ETHR_NATMC_FUNC__(cmpxchg_wb), var, aval, res = aval; aval &= val);
 #elif defined(ETHR_HAVE_NATMC_CMPXCHG)
-    ETHR_MEMBAR(ETHR_LoadLoad|ETHR_StoreLoad);
+    ETHR_MEMBAR_RMW_PRE_FULL_BARRIER__;
     ETHR_NATMC_CMPXCHG_FALLBACK__(ETHR_NATMC_FUNC__(cmpxchg), var, aval, res = aval; aval &= val);
 #elif defined(ETHR_HAVE_NATMC_CMPXCHG_MB)
     ETHR_NATMC_CMPXCHG_FALLBACK__(ETHR_NATMC_FUNC__(cmpxchg_mb), var, aval, res = aval; aval &= val);
 #elif defined(ETHR_HAVE_NATMC_CMPXCHG_RB)
-    ETHR_MEMBAR(ETHR_LoadLoad|ETHR_StoreLoad);
+    ETHR_MEMBAR_RMW_PRE_FULL_BARRIER__;
     ETHR_NATMC_CMPXCHG_FALLBACK__(ETHR_NATMC_FUNC__(cmpxchg_rb), var, aval, res = aval; aval &= val);
 #elif defined(ETHR_HAVE_NATMC_CMPXCHG_ACQB)
-    ETHR_MEMBAR(ETHR_LoadLoad|ETHR_StoreLoad);
+    ETHR_MEMBAR_RMW_PRE_FULL_BARRIER__;
     ETHR_NATMC_CMPXCHG_FALLBACK__(ETHR_NATMC_FUNC__(cmpxchg_acqb), var, aval, res = aval; aval &= val);
 #else
 #error "Missing implementation of ethr_atomic_read_band_relb()!"
@@ -5652,45 +5685,45 @@ static ETHR_INLINE ethr_sint_t ETHR_ATMC_FUNC__(read_band_mb)(ethr_atomic_t *var
 #if defined(ETHR_HAVE_NATMC_AND_RETOLD_MB)
     res = (ethr_sint_t) ETHR_NATMC_FUNC__(and_retold_mb)(var, (ETHR_NAINT_T__) val);
 #elif defined(ETHR_HAVE_NATMC_AND_RETOLD_WB)
-    ETHR_MEMBAR(ETHR_LoadLoad|ETHR_StoreLoad);
+    ETHR_MEMBAR_RMW_PRE_FULL_BARRIER__;
     res = (ethr_sint_t) ETHR_NATMC_FUNC__(and_retold_wb)(var, (ETHR_NAINT_T__) val);
     ETHR_MEMBAR(ETHR_LoadLoad|ETHR_LoadStore|ETHR_StoreLoad|ETHR_StoreStore);
 #elif defined(ETHR_HAVE_NATMC_AND_RETOLD_RB)
-    ETHR_MEMBAR(ETHR_LoadLoad|ETHR_StoreLoad);
+    ETHR_MEMBAR_RMW_PRE_FULL_BARRIER__;
     res = (ethr_sint_t) ETHR_NATMC_FUNC__(and_retold_rb)(var, (ETHR_NAINT_T__) val);
     ETHR_MEMBAR(ETHR_LoadStore|ETHR_StoreLoad|ETHR_StoreStore);
 #elif defined(ETHR_HAVE_NATMC_AND_RETOLD)
-    ETHR_MEMBAR(ETHR_LoadLoad|ETHR_StoreLoad);
+    ETHR_MEMBAR_RMW_PRE_FULL_BARRIER__;
     res = (ethr_sint_t) ETHR_NATMC_FUNC__(and_retold)(var, (ETHR_NAINT_T__) val);
     ETHR_MEMBAR(ETHR_LoadLoad|ETHR_LoadStore|ETHR_StoreLoad|ETHR_StoreStore);
 #elif defined(ETHR_HAVE_NATMC_AND_RETOLD_RELB)
-    ETHR_MEMBAR(ETHR_LoadLoad|ETHR_StoreLoad);
+    ETHR_MEMBAR_RMW_PRE_FULL_BARRIER__;
     res = (ethr_sint_t) ETHR_NATMC_FUNC__(and_retold_relb)(var, (ETHR_NAINT_T__) val);
     ETHR_MEMBAR(ETHR_LoadLoad|ETHR_LoadStore|ETHR_StoreLoad|ETHR_StoreStore);
 #elif defined(ETHR_HAVE_NATMC_AND_RETOLD_ACQB)
-    ETHR_MEMBAR(ETHR_LoadLoad|ETHR_StoreLoad);
+    ETHR_MEMBAR_RMW_PRE_FULL_BARRIER__;
     res = (ethr_sint_t) ETHR_NATMC_FUNC__(and_retold_acqb)(var, (ETHR_NAINT_T__) val);
     ETHR_MEMBAR(ETHR_LoadLoad|ETHR_LoadStore|ETHR_StoreLoad|ETHR_StoreStore);
 #elif defined(ETHR_HAVE_NATMC_CMPXCHG_MB)
     ETHR_NATMC_CMPXCHG_FALLBACK__(ETHR_NATMC_FUNC__(cmpxchg_mb), var, aval, res = aval; aval &= val);
 #elif defined(ETHR_HAVE_NATMC_CMPXCHG_WB)
-    ETHR_MEMBAR(ETHR_LoadLoad|ETHR_StoreLoad);
+    ETHR_MEMBAR_RMW_PRE_FULL_BARRIER__;
     ETHR_NATMC_CMPXCHG_FALLBACK__(ETHR_NATMC_FUNC__(cmpxchg_wb), var, aval, res = aval; aval &= val);
     ETHR_MEMBAR(ETHR_LoadLoad|ETHR_LoadStore|ETHR_StoreLoad|ETHR_StoreStore);
 #elif defined(ETHR_HAVE_NATMC_CMPXCHG_RB)
-    ETHR_MEMBAR(ETHR_LoadLoad|ETHR_StoreLoad);
+    ETHR_MEMBAR_RMW_PRE_FULL_BARRIER__;
     ETHR_NATMC_CMPXCHG_FALLBACK__(ETHR_NATMC_FUNC__(cmpxchg_rb), var, aval, res = aval; aval &= val);
     ETHR_MEMBAR(ETHR_LoadStore|ETHR_StoreLoad|ETHR_StoreStore);
 #elif defined(ETHR_HAVE_NATMC_CMPXCHG)
-    ETHR_MEMBAR(ETHR_LoadLoad|ETHR_StoreLoad);
+    ETHR_MEMBAR_RMW_PRE_FULL_BARRIER__;
     ETHR_NATMC_CMPXCHG_FALLBACK__(ETHR_NATMC_FUNC__(cmpxchg), var, aval, res = aval; aval &= val);
     ETHR_MEMBAR(ETHR_LoadLoad|ETHR_LoadStore|ETHR_StoreLoad|ETHR_StoreStore);
 #elif defined(ETHR_HAVE_NATMC_CMPXCHG_RELB)
-    ETHR_MEMBAR(ETHR_LoadLoad|ETHR_StoreLoad);
+    ETHR_MEMBAR_RMW_PRE_FULL_BARRIER__;
     ETHR_NATMC_CMPXCHG_FALLBACK__(ETHR_NATMC_FUNC__(cmpxchg_relb), var, aval, res = aval; aval &= val);
     ETHR_MEMBAR(ETHR_LoadLoad|ETHR_LoadStore|ETHR_StoreLoad|ETHR_StoreStore);
 #elif defined(ETHR_HAVE_NATMC_CMPXCHG_ACQB)
-    ETHR_MEMBAR(ETHR_LoadLoad|ETHR_StoreLoad);
+    ETHR_MEMBAR_RMW_PRE_FULL_BARRIER__;
     ETHR_NATMC_CMPXCHG_FALLBACK__(ETHR_NATMC_FUNC__(cmpxchg_acqb), var, aval, res = aval; aval &= val);
     ETHR_MEMBAR(ETHR_LoadLoad|ETHR_LoadStore|ETHR_StoreLoad|ETHR_StoreStore);
 #else
@@ -5874,34 +5907,34 @@ static ETHR_INLINE ethr_sint_t ETHR_ATMC_FUNC__(read_bor_relb)(ethr_atomic_t *va
 #if defined(ETHR_HAVE_NATMC_OR_RETOLD_RELB)
     res = (ethr_sint_t) ETHR_NATMC_FUNC__(or_retold_relb)(var, (ETHR_NAINT_T__) val);
 #elif defined(ETHR_HAVE_NATMC_OR_RETOLD_WB)
-    ETHR_MEMBAR(ETHR_LoadLoad|ETHR_StoreLoad);
+    ETHR_MEMBAR_RMW_PRE_FULL_BARRIER__;
     res = (ethr_sint_t) ETHR_NATMC_FUNC__(or_retold_wb)(var, (ETHR_NAINT_T__) val);
 #elif defined(ETHR_HAVE_NATMC_OR_RETOLD)
-    ETHR_MEMBAR(ETHR_LoadLoad|ETHR_StoreLoad);
+    ETHR_MEMBAR_RMW_PRE_FULL_BARRIER__;
     res = (ethr_sint_t) ETHR_NATMC_FUNC__(or_retold)(var, (ETHR_NAINT_T__) val);
 #elif defined(ETHR_HAVE_NATMC_OR_RETOLD_MB)
     res = (ethr_sint_t) ETHR_NATMC_FUNC__(or_retold_mb)(var, (ETHR_NAINT_T__) val);
 #elif defined(ETHR_HAVE_NATMC_OR_RETOLD_RB)
-    ETHR_MEMBAR(ETHR_LoadLoad|ETHR_StoreLoad);
+    ETHR_MEMBAR_RMW_PRE_FULL_BARRIER__;
     res = (ethr_sint_t) ETHR_NATMC_FUNC__(or_retold_rb)(var, (ETHR_NAINT_T__) val);
 #elif defined(ETHR_HAVE_NATMC_OR_RETOLD_ACQB)
-    ETHR_MEMBAR(ETHR_LoadLoad|ETHR_StoreLoad);
+    ETHR_MEMBAR_RMW_PRE_FULL_BARRIER__;
     res = (ethr_sint_t) ETHR_NATMC_FUNC__(or_retold_acqb)(var, (ETHR_NAINT_T__) val);
 #elif defined(ETHR_HAVE_NATMC_CMPXCHG_RELB)
     ETHR_NATMC_CMPXCHG_FALLBACK__(ETHR_NATMC_FUNC__(cmpxchg_relb), var, aval, res = aval; aval |= val);
 #elif defined(ETHR_HAVE_NATMC_CMPXCHG_WB)
-    ETHR_MEMBAR(ETHR_LoadLoad|ETHR_StoreLoad);
+    ETHR_MEMBAR_RMW_PRE_FULL_BARRIER__;
     ETHR_NATMC_CMPXCHG_FALLBACK__(ETHR_NATMC_FUNC__(cmpxchg_wb), var, aval, res = aval; aval |= val);
 #elif defined(ETHR_HAVE_NATMC_CMPXCHG)
-    ETHR_MEMBAR(ETHR_LoadLoad|ETHR_StoreLoad);
+    ETHR_MEMBAR_RMW_PRE_FULL_BARRIER__;
     ETHR_NATMC_CMPXCHG_FALLBACK__(ETHR_NATMC_FUNC__(cmpxchg), var, aval, res = aval; aval |= val);
 #elif defined(ETHR_HAVE_NATMC_CMPXCHG_MB)
     ETHR_NATMC_CMPXCHG_FALLBACK__(ETHR_NATMC_FUNC__(cmpxchg_mb), var, aval, res = aval; aval |= val);
 #elif defined(ETHR_HAVE_NATMC_CMPXCHG_RB)
-    ETHR_MEMBAR(ETHR_LoadLoad|ETHR_StoreLoad);
+    ETHR_MEMBAR_RMW_PRE_FULL_BARRIER__;
     ETHR_NATMC_CMPXCHG_FALLBACK__(ETHR_NATMC_FUNC__(cmpxchg_rb), var, aval, res = aval; aval |= val);
 #elif defined(ETHR_HAVE_NATMC_CMPXCHG_ACQB)
-    ETHR_MEMBAR(ETHR_LoadLoad|ETHR_StoreLoad);
+    ETHR_MEMBAR_RMW_PRE_FULL_BARRIER__;
     ETHR_NATMC_CMPXCHG_FALLBACK__(ETHR_NATMC_FUNC__(cmpxchg_acqb), var, aval, res = aval; aval |= val);
 #else
 #error "Missing implementation of ethr_atomic_read_bor_relb()!"
@@ -5915,45 +5948,45 @@ static ETHR_INLINE ethr_sint_t ETHR_ATMC_FUNC__(read_bor_mb)(ethr_atomic_t *var,
 #if defined(ETHR_HAVE_NATMC_OR_RETOLD_MB)
     res = (ethr_sint_t) ETHR_NATMC_FUNC__(or_retold_mb)(var, (ETHR_NAINT_T__) val);
 #elif defined(ETHR_HAVE_NATMC_OR_RETOLD_WB)
-    ETHR_MEMBAR(ETHR_LoadLoad|ETHR_StoreLoad);
+    ETHR_MEMBAR_RMW_PRE_FULL_BARRIER__;
     res = (ethr_sint_t) ETHR_NATMC_FUNC__(or_retold_wb)(var, (ETHR_NAINT_T__) val);
     ETHR_MEMBAR(ETHR_LoadLoad|ETHR_LoadStore|ETHR_StoreLoad|ETHR_StoreStore);
 #elif defined(ETHR_HAVE_NATMC_OR_RETOLD_RB)
-    ETHR_MEMBAR(ETHR_LoadLoad|ETHR_StoreLoad);
+    ETHR_MEMBAR_RMW_PRE_FULL_BARRIER__;
     res = (ethr_sint_t) ETHR_NATMC_FUNC__(or_retold_rb)(var, (ETHR_NAINT_T__) val);
     ETHR_MEMBAR(ETHR_LoadStore|ETHR_StoreLoad|ETHR_StoreStore);
 #elif defined(ETHR_HAVE_NATMC_OR_RETOLD)
-    ETHR_MEMBAR(ETHR_LoadLoad|ETHR_StoreLoad);
+    ETHR_MEMBAR_RMW_PRE_FULL_BARRIER__;
     res = (ethr_sint_t) ETHR_NATMC_FUNC__(or_retold)(var, (ETHR_NAINT_T__) val);
     ETHR_MEMBAR(ETHR_LoadLoad|ETHR_LoadStore|ETHR_StoreLoad|ETHR_StoreStore);
 #elif defined(ETHR_HAVE_NATMC_OR_RETOLD_RELB)
-    ETHR_MEMBAR(ETHR_LoadLoad|ETHR_StoreLoad);
+    ETHR_MEMBAR_RMW_PRE_FULL_BARRIER__;
     res = (ethr_sint_t) ETHR_NATMC_FUNC__(or_retold_relb)(var, (ETHR_NAINT_T__) val);
     ETHR_MEMBAR(ETHR_LoadLoad|ETHR_LoadStore|ETHR_StoreLoad|ETHR_StoreStore);
 #elif defined(ETHR_HAVE_NATMC_OR_RETOLD_ACQB)
-    ETHR_MEMBAR(ETHR_LoadLoad|ETHR_StoreLoad);
+    ETHR_MEMBAR_RMW_PRE_FULL_BARRIER__;
     res = (ethr_sint_t) ETHR_NATMC_FUNC__(or_retold_acqb)(var, (ETHR_NAINT_T__) val);
     ETHR_MEMBAR(ETHR_LoadLoad|ETHR_LoadStore|ETHR_StoreLoad|ETHR_StoreStore);
 #elif defined(ETHR_HAVE_NATMC_CMPXCHG_MB)
     ETHR_NATMC_CMPXCHG_FALLBACK__(ETHR_NATMC_FUNC__(cmpxchg_mb), var, aval, res = aval; aval |= val);
 #elif defined(ETHR_HAVE_NATMC_CMPXCHG_WB)
-    ETHR_MEMBAR(ETHR_LoadLoad|ETHR_StoreLoad);
+    ETHR_MEMBAR_RMW_PRE_FULL_BARRIER__;
     ETHR_NATMC_CMPXCHG_FALLBACK__(ETHR_NATMC_FUNC__(cmpxchg_wb), var, aval, res = aval; aval |= val);
     ETHR_MEMBAR(ETHR_LoadLoad|ETHR_LoadStore|ETHR_StoreLoad|ETHR_StoreStore);
 #elif defined(ETHR_HAVE_NATMC_CMPXCHG_RB)
-    ETHR_MEMBAR(ETHR_LoadLoad|ETHR_StoreLoad);
+    ETHR_MEMBAR_RMW_PRE_FULL_BARRIER__;
     ETHR_NATMC_CMPXCHG_FALLBACK__(ETHR_NATMC_FUNC__(cmpxchg_rb), var, aval, res = aval; aval |= val);
     ETHR_MEMBAR(ETHR_LoadStore|ETHR_StoreLoad|ETHR_StoreStore);
 #elif defined(ETHR_HAVE_NATMC_CMPXCHG)
-    ETHR_MEMBAR(ETHR_LoadLoad|ETHR_StoreLoad);
+    ETHR_MEMBAR_RMW_PRE_FULL_BARRIER__;
     ETHR_NATMC_CMPXCHG_FALLBACK__(ETHR_NATMC_FUNC__(cmpxchg), var, aval, res = aval; aval |= val);
     ETHR_MEMBAR(ETHR_LoadLoad|ETHR_LoadStore|ETHR_StoreLoad|ETHR_StoreStore);
 #elif defined(ETHR_HAVE_NATMC_CMPXCHG_RELB)
-    ETHR_MEMBAR(ETHR_LoadLoad|ETHR_StoreLoad);
+    ETHR_MEMBAR_RMW_PRE_FULL_BARRIER__;
     ETHR_NATMC_CMPXCHG_FALLBACK__(ETHR_NATMC_FUNC__(cmpxchg_relb), var, aval, res = aval; aval |= val);
     ETHR_MEMBAR(ETHR_LoadLoad|ETHR_LoadStore|ETHR_StoreLoad|ETHR_StoreStore);
 #elif defined(ETHR_HAVE_NATMC_CMPXCHG_ACQB)
-    ETHR_MEMBAR(ETHR_LoadLoad|ETHR_StoreLoad);
+    ETHR_MEMBAR_RMW_PRE_FULL_BARRIER__;
     ETHR_NATMC_CMPXCHG_FALLBACK__(ETHR_NATMC_FUNC__(cmpxchg_acqb), var, aval, res = aval; aval |= val);
     ETHR_MEMBAR(ETHR_LoadLoad|ETHR_LoadStore|ETHR_StoreLoad|ETHR_StoreStore);
 #else
@@ -6880,18 +6913,18 @@ static ETHR_INLINE ethr_sint32_t ETHR_ATMC32_FUNC__(cmpxchg_relb)(ethr_atomic32_
 #if defined(ETHR_HAVE_NATMC32_CMPXCHG_RELB)
     res = (ethr_sint32_t) ETHR_NATMC32_FUNC__(cmpxchg_relb)(var, (ETHR_NAINT32_T__) val, (ETHR_NAINT32_T__) old_val);
 #elif defined(ETHR_HAVE_NATMC32_CMPXCHG_WB)
-    ETHR_MEMBAR(ETHR_LoadLoad|ETHR_StoreLoad);
+    ETHR_MEMBAR_RMW_PRE_FULL_BARRIER__;
     res = (ethr_sint32_t) ETHR_NATMC32_FUNC__(cmpxchg_wb)(var, (ETHR_NAINT32_T__) val, (ETHR_NAINT32_T__) old_val);
 #elif defined(ETHR_HAVE_NATMC32_CMPXCHG)
-    ETHR_MEMBAR(ETHR_LoadLoad|ETHR_StoreLoad);
+    ETHR_MEMBAR_RMW_PRE_FULL_BARRIER__;
     res = (ethr_sint32_t) ETHR_NATMC32_FUNC__(cmpxchg)(var, (ETHR_NAINT32_T__) val, (ETHR_NAINT32_T__) old_val);
 #elif defined(ETHR_HAVE_NATMC32_CMPXCHG_MB)
     res = (ethr_sint32_t) ETHR_NATMC32_FUNC__(cmpxchg_mb)(var, (ETHR_NAINT32_T__) val, (ETHR_NAINT32_T__) old_val);
 #elif defined(ETHR_HAVE_NATMC32_CMPXCHG_RB)
-    ETHR_MEMBAR(ETHR_LoadLoad|ETHR_StoreLoad);
+    ETHR_MEMBAR_RMW_PRE_FULL_BARRIER__;
     res = (ethr_sint32_t) ETHR_NATMC32_FUNC__(cmpxchg_rb)(var, (ETHR_NAINT32_T__) val, (ETHR_NAINT32_T__) old_val);
 #elif defined(ETHR_HAVE_NATMC32_CMPXCHG_ACQB)
-    ETHR_MEMBAR(ETHR_LoadLoad|ETHR_StoreLoad);
+    ETHR_MEMBAR_RMW_PRE_FULL_BARRIER__;
     res = (ethr_sint32_t) ETHR_NATMC32_FUNC__(cmpxchg_acqb)(var, (ETHR_NAINT32_T__) val, (ETHR_NAINT32_T__) old_val);
 #else
 #error "Missing implementation of ethr_atomic32_cmpxchg_relb()!"
@@ -6905,23 +6938,23 @@ static ETHR_INLINE ethr_sint32_t ETHR_ATMC32_FUNC__(cmpxchg_mb)(ethr_atomic32_t 
 #if defined(ETHR_HAVE_NATMC32_CMPXCHG_MB)
     res = (ethr_sint32_t) ETHR_NATMC32_FUNC__(cmpxchg_mb)(var, (ETHR_NAINT32_T__) val, (ETHR_NAINT32_T__) old_val);
 #elif defined(ETHR_HAVE_NATMC32_CMPXCHG_WB)
-    ETHR_MEMBAR(ETHR_LoadLoad|ETHR_StoreLoad);
+    ETHR_MEMBAR_RMW_PRE_FULL_BARRIER__;
     res = (ethr_sint32_t) ETHR_NATMC32_FUNC__(cmpxchg_wb)(var, (ETHR_NAINT32_T__) val, (ETHR_NAINT32_T__) old_val);
     ETHR_MEMBAR(ETHR_LoadLoad|ETHR_LoadStore|ETHR_StoreLoad|ETHR_StoreStore);
 #elif defined(ETHR_HAVE_NATMC32_CMPXCHG_RB)
-    ETHR_MEMBAR(ETHR_LoadLoad|ETHR_StoreLoad);
+    ETHR_MEMBAR_RMW_PRE_FULL_BARRIER__;
     res = (ethr_sint32_t) ETHR_NATMC32_FUNC__(cmpxchg_rb)(var, (ETHR_NAINT32_T__) val, (ETHR_NAINT32_T__) old_val);
     ETHR_MEMBAR(ETHR_LoadStore|ETHR_StoreLoad|ETHR_StoreStore);
 #elif defined(ETHR_HAVE_NATMC32_CMPXCHG)
-    ETHR_MEMBAR(ETHR_LoadLoad|ETHR_StoreLoad);
+    ETHR_MEMBAR_RMW_PRE_FULL_BARRIER__;
     res = (ethr_sint32_t) ETHR_NATMC32_FUNC__(cmpxchg)(var, (ETHR_NAINT32_T__) val, (ETHR_NAINT32_T__) old_val);
     ETHR_MEMBAR(ETHR_LoadLoad|ETHR_LoadStore|ETHR_StoreLoad|ETHR_StoreStore);
 #elif defined(ETHR_HAVE_NATMC32_CMPXCHG_RELB)
-    ETHR_MEMBAR(ETHR_LoadLoad|ETHR_StoreLoad);
+    ETHR_MEMBAR_RMW_PRE_FULL_BARRIER__;
     res = (ethr_sint32_t) ETHR_NATMC32_FUNC__(cmpxchg_relb)(var, (ETHR_NAINT32_T__) val, (ETHR_NAINT32_T__) old_val);
     ETHR_MEMBAR(ETHR_LoadLoad|ETHR_LoadStore|ETHR_StoreLoad|ETHR_StoreStore);
 #elif defined(ETHR_HAVE_NATMC32_CMPXCHG_ACQB)
-    ETHR_MEMBAR(ETHR_LoadLoad|ETHR_StoreLoad);
+    ETHR_MEMBAR_RMW_PRE_FULL_BARRIER__;
     res = (ethr_sint32_t) ETHR_NATMC32_FUNC__(cmpxchg_acqb)(var, (ETHR_NAINT32_T__) val, (ETHR_NAINT32_T__) old_val);
     ETHR_MEMBAR(ETHR_LoadLoad|ETHR_LoadStore|ETHR_StoreLoad|ETHR_StoreStore);
 #else
@@ -7105,34 +7138,34 @@ static ETHR_INLINE ethr_sint32_t ETHR_ATMC32_FUNC__(xchg_relb)(ethr_atomic32_t *
 #if defined(ETHR_HAVE_NATMC32_XCHG_RELB)
     res = (ethr_sint32_t) ETHR_NATMC32_FUNC__(xchg_relb)(var, (ETHR_NAINT32_T__) val);
 #elif defined(ETHR_HAVE_NATMC32_XCHG_WB)
-    ETHR_MEMBAR(ETHR_LoadLoad|ETHR_StoreLoad);
+    ETHR_MEMBAR_RMW_PRE_FULL_BARRIER__;
     res = (ethr_sint32_t) ETHR_NATMC32_FUNC__(xchg_wb)(var, (ETHR_NAINT32_T__) val);
 #elif defined(ETHR_HAVE_NATMC32_XCHG)
-    ETHR_MEMBAR(ETHR_LoadLoad|ETHR_StoreLoad);
+    ETHR_MEMBAR_RMW_PRE_FULL_BARRIER__;
     res = (ethr_sint32_t) ETHR_NATMC32_FUNC__(xchg)(var, (ETHR_NAINT32_T__) val);
 #elif defined(ETHR_HAVE_NATMC32_XCHG_MB)
     res = (ethr_sint32_t) ETHR_NATMC32_FUNC__(xchg_mb)(var, (ETHR_NAINT32_T__) val);
 #elif defined(ETHR_HAVE_NATMC32_XCHG_RB)
-    ETHR_MEMBAR(ETHR_LoadLoad|ETHR_StoreLoad);
+    ETHR_MEMBAR_RMW_PRE_FULL_BARRIER__;
     res = (ethr_sint32_t) ETHR_NATMC32_FUNC__(xchg_rb)(var, (ETHR_NAINT32_T__) val);
 #elif defined(ETHR_HAVE_NATMC32_XCHG_ACQB)
-    ETHR_MEMBAR(ETHR_LoadLoad|ETHR_StoreLoad);
+    ETHR_MEMBAR_RMW_PRE_FULL_BARRIER__;
     res = (ethr_sint32_t) ETHR_NATMC32_FUNC__(xchg_acqb)(var, (ETHR_NAINT32_T__) val);
 #elif defined(ETHR_HAVE_NATMC32_CMPXCHG_RELB)
     ETHR_NATMC32_CMPXCHG_FALLBACK__(ETHR_NATMC32_FUNC__(cmpxchg_relb), var, aval, res = aval; aval = val);
 #elif defined(ETHR_HAVE_NATMC32_CMPXCHG_WB)
-    ETHR_MEMBAR(ETHR_LoadLoad|ETHR_StoreLoad);
+    ETHR_MEMBAR_RMW_PRE_FULL_BARRIER__;
     ETHR_NATMC32_CMPXCHG_FALLBACK__(ETHR_NATMC32_FUNC__(cmpxchg_wb), var, aval, res = aval; aval = val);
 #elif defined(ETHR_HAVE_NATMC32_CMPXCHG)
-    ETHR_MEMBAR(ETHR_LoadLoad|ETHR_StoreLoad);
+    ETHR_MEMBAR_RMW_PRE_FULL_BARRIER__;
     ETHR_NATMC32_CMPXCHG_FALLBACK__(ETHR_NATMC32_FUNC__(cmpxchg), var, aval, res = aval; aval = val);
 #elif defined(ETHR_HAVE_NATMC32_CMPXCHG_MB)
     ETHR_NATMC32_CMPXCHG_FALLBACK__(ETHR_NATMC32_FUNC__(cmpxchg_mb), var, aval, res = aval; aval = val);
 #elif defined(ETHR_HAVE_NATMC32_CMPXCHG_RB)
-    ETHR_MEMBAR(ETHR_LoadLoad|ETHR_StoreLoad);
+    ETHR_MEMBAR_RMW_PRE_FULL_BARRIER__;
     ETHR_NATMC32_CMPXCHG_FALLBACK__(ETHR_NATMC32_FUNC__(cmpxchg_rb), var, aval, res = aval; aval = val);
 #elif defined(ETHR_HAVE_NATMC32_CMPXCHG_ACQB)
-    ETHR_MEMBAR(ETHR_LoadLoad|ETHR_StoreLoad);
+    ETHR_MEMBAR_RMW_PRE_FULL_BARRIER__;
     ETHR_NATMC32_CMPXCHG_FALLBACK__(ETHR_NATMC32_FUNC__(cmpxchg_acqb), var, aval, res = aval; aval = val);
 #else
 #error "Missing implementation of ethr_atomic32_xchg_relb()!"
@@ -7146,45 +7179,45 @@ static ETHR_INLINE ethr_sint32_t ETHR_ATMC32_FUNC__(xchg_mb)(ethr_atomic32_t *va
 #if defined(ETHR_HAVE_NATMC32_XCHG_MB)
     res = (ethr_sint32_t) ETHR_NATMC32_FUNC__(xchg_mb)(var, (ETHR_NAINT32_T__) val);
 #elif defined(ETHR_HAVE_NATMC32_XCHG_WB)
-    ETHR_MEMBAR(ETHR_LoadLoad|ETHR_StoreLoad);
+    ETHR_MEMBAR_RMW_PRE_FULL_BARRIER__;
     res = (ethr_sint32_t) ETHR_NATMC32_FUNC__(xchg_wb)(var, (ETHR_NAINT32_T__) val);
     ETHR_MEMBAR(ETHR_LoadLoad|ETHR_LoadStore|ETHR_StoreLoad|ETHR_StoreStore);
 #elif defined(ETHR_HAVE_NATMC32_XCHG_RB)
-    ETHR_MEMBAR(ETHR_LoadLoad|ETHR_StoreLoad);
+    ETHR_MEMBAR_RMW_PRE_FULL_BARRIER__;
     res = (ethr_sint32_t) ETHR_NATMC32_FUNC__(xchg_rb)(var, (ETHR_NAINT32_T__) val);
     ETHR_MEMBAR(ETHR_LoadStore|ETHR_StoreLoad|ETHR_StoreStore);
 #elif defined(ETHR_HAVE_NATMC32_XCHG)
-    ETHR_MEMBAR(ETHR_LoadLoad|ETHR_StoreLoad);
+    ETHR_MEMBAR_RMW_PRE_FULL_BARRIER__;
     res = (ethr_sint32_t) ETHR_NATMC32_FUNC__(xchg)(var, (ETHR_NAINT32_T__) val);
     ETHR_MEMBAR(ETHR_LoadLoad|ETHR_LoadStore|ETHR_StoreLoad|ETHR_StoreStore);
 #elif defined(ETHR_HAVE_NATMC32_XCHG_RELB)
-    ETHR_MEMBAR(ETHR_LoadLoad|ETHR_StoreLoad);
+    ETHR_MEMBAR_RMW_PRE_FULL_BARRIER__;
     res = (ethr_sint32_t) ETHR_NATMC32_FUNC__(xchg_relb)(var, (ETHR_NAINT32_T__) val);
     ETHR_MEMBAR(ETHR_LoadLoad|ETHR_LoadStore|ETHR_StoreLoad|ETHR_StoreStore);
 #elif defined(ETHR_HAVE_NATMC32_XCHG_ACQB)
-    ETHR_MEMBAR(ETHR_LoadLoad|ETHR_StoreLoad);
+    ETHR_MEMBAR_RMW_PRE_FULL_BARRIER__;
     res = (ethr_sint32_t) ETHR_NATMC32_FUNC__(xchg_acqb)(var, (ETHR_NAINT32_T__) val);
     ETHR_MEMBAR(ETHR_LoadLoad|ETHR_LoadStore|ETHR_StoreLoad|ETHR_StoreStore);
 #elif defined(ETHR_HAVE_NATMC32_CMPXCHG_MB)
     ETHR_NATMC32_CMPXCHG_FALLBACK__(ETHR_NATMC32_FUNC__(cmpxchg_mb), var, aval, res = aval; aval = val);
 #elif defined(ETHR_HAVE_NATMC32_CMPXCHG_WB)
-    ETHR_MEMBAR(ETHR_LoadLoad|ETHR_StoreLoad);
+    ETHR_MEMBAR_RMW_PRE_FULL_BARRIER__;
     ETHR_NATMC32_CMPXCHG_FALLBACK__(ETHR_NATMC32_FUNC__(cmpxchg_wb), var, aval, res = aval; aval = val);
     ETHR_MEMBAR(ETHR_LoadLoad|ETHR_LoadStore|ETHR_StoreLoad|ETHR_StoreStore);
 #elif defined(ETHR_HAVE_NATMC32_CMPXCHG_RB)
-    ETHR_MEMBAR(ETHR_LoadLoad|ETHR_StoreLoad);
+    ETHR_MEMBAR_RMW_PRE_FULL_BARRIER__;
     ETHR_NATMC32_CMPXCHG_FALLBACK__(ETHR_NATMC32_FUNC__(cmpxchg_rb), var, aval, res = aval; aval = val);
     ETHR_MEMBAR(ETHR_LoadStore|ETHR_StoreLoad|ETHR_StoreStore);
 #elif defined(ETHR_HAVE_NATMC32_CMPXCHG)
-    ETHR_MEMBAR(ETHR_LoadLoad|ETHR_StoreLoad);
+    ETHR_MEMBAR_RMW_PRE_FULL_BARRIER__;
     ETHR_NATMC32_CMPXCHG_FALLBACK__(ETHR_NATMC32_FUNC__(cmpxchg), var, aval, res = aval; aval = val);
     ETHR_MEMBAR(ETHR_LoadLoad|ETHR_LoadStore|ETHR_StoreLoad|ETHR_StoreStore);
 #elif defined(ETHR_HAVE_NATMC32_CMPXCHG_RELB)
-    ETHR_MEMBAR(ETHR_LoadLoad|ETHR_StoreLoad);
+    ETHR_MEMBAR_RMW_PRE_FULL_BARRIER__;
     ETHR_NATMC32_CMPXCHG_FALLBACK__(ETHR_NATMC32_FUNC__(cmpxchg_relb), var, aval, res = aval; aval = val);
     ETHR_MEMBAR(ETHR_LoadLoad|ETHR_LoadStore|ETHR_StoreLoad|ETHR_StoreStore);
 #elif defined(ETHR_HAVE_NATMC32_CMPXCHG_ACQB)
-    ETHR_MEMBAR(ETHR_LoadLoad|ETHR_StoreLoad);
+    ETHR_MEMBAR_RMW_PRE_FULL_BARRIER__;
     ETHR_NATMC32_CMPXCHG_FALLBACK__(ETHR_NATMC32_FUNC__(cmpxchg_acqb), var, aval, res = aval; aval = val);
     ETHR_MEMBAR(ETHR_LoadLoad|ETHR_LoadStore|ETHR_StoreLoad|ETHR_StoreStore);
 #else
@@ -7674,34 +7707,34 @@ static ETHR_INLINE ethr_sint32_t ETHR_ATMC32_FUNC__(add_read_relb)(ethr_atomic32
 #if defined(ETHR_HAVE_NATMC32_ADD_RETURN_RELB)
     res = (ethr_sint32_t) ETHR_NATMC32_FUNC__(add_return_relb)(var, (ETHR_NAINT32_T__) val);
 #elif defined(ETHR_HAVE_NATMC32_ADD_RETURN_WB)
-    ETHR_MEMBAR(ETHR_LoadLoad|ETHR_StoreLoad);
+    ETHR_MEMBAR_RMW_PRE_FULL_BARRIER__;
     res = (ethr_sint32_t) ETHR_NATMC32_FUNC__(add_return_wb)(var, (ETHR_NAINT32_T__) val);
 #elif defined(ETHR_HAVE_NATMC32_ADD_RETURN)
-    ETHR_MEMBAR(ETHR_LoadLoad|ETHR_StoreLoad);
+    ETHR_MEMBAR_RMW_PRE_FULL_BARRIER__;
     res = (ethr_sint32_t) ETHR_NATMC32_FUNC__(add_return)(var, (ETHR_NAINT32_T__) val);
 #elif defined(ETHR_HAVE_NATMC32_ADD_RETURN_MB)
     res = (ethr_sint32_t) ETHR_NATMC32_FUNC__(add_return_mb)(var, (ETHR_NAINT32_T__) val);
 #elif defined(ETHR_HAVE_NATMC32_ADD_RETURN_RB)
-    ETHR_MEMBAR(ETHR_LoadLoad|ETHR_StoreLoad);
+    ETHR_MEMBAR_RMW_PRE_FULL_BARRIER__;
     res = (ethr_sint32_t) ETHR_NATMC32_FUNC__(add_return_rb)(var, (ETHR_NAINT32_T__) val);
 #elif defined(ETHR_HAVE_NATMC32_ADD_RETURN_ACQB)
-    ETHR_MEMBAR(ETHR_LoadLoad|ETHR_StoreLoad);
+    ETHR_MEMBAR_RMW_PRE_FULL_BARRIER__;
     res = (ethr_sint32_t) ETHR_NATMC32_FUNC__(add_return_acqb)(var, (ETHR_NAINT32_T__) val);
 #elif defined(ETHR_HAVE_NATMC32_CMPXCHG_RELB)
     ETHR_NATMC32_CMPXCHG_FALLBACK__(ETHR_NATMC32_FUNC__(cmpxchg_relb), var, aval, aval += val; res = aval);
 #elif defined(ETHR_HAVE_NATMC32_CMPXCHG_WB)
-    ETHR_MEMBAR(ETHR_LoadLoad|ETHR_StoreLoad);
+    ETHR_MEMBAR_RMW_PRE_FULL_BARRIER__;
     ETHR_NATMC32_CMPXCHG_FALLBACK__(ETHR_NATMC32_FUNC__(cmpxchg_wb), var, aval, aval += val; res = aval);
 #elif defined(ETHR_HAVE_NATMC32_CMPXCHG)
-    ETHR_MEMBAR(ETHR_LoadLoad|ETHR_StoreLoad);
+    ETHR_MEMBAR_RMW_PRE_FULL_BARRIER__;
     ETHR_NATMC32_CMPXCHG_FALLBACK__(ETHR_NATMC32_FUNC__(cmpxchg), var, aval, aval += val; res = aval);
 #elif defined(ETHR_HAVE_NATMC32_CMPXCHG_MB)
     ETHR_NATMC32_CMPXCHG_FALLBACK__(ETHR_NATMC32_FUNC__(cmpxchg_mb), var, aval, aval += val; res = aval);
 #elif defined(ETHR_HAVE_NATMC32_CMPXCHG_RB)
-    ETHR_MEMBAR(ETHR_LoadLoad|ETHR_StoreLoad);
+    ETHR_MEMBAR_RMW_PRE_FULL_BARRIER__;
     ETHR_NATMC32_CMPXCHG_FALLBACK__(ETHR_NATMC32_FUNC__(cmpxchg_rb), var, aval, aval += val; res = aval);
 #elif defined(ETHR_HAVE_NATMC32_CMPXCHG_ACQB)
-    ETHR_MEMBAR(ETHR_LoadLoad|ETHR_StoreLoad);
+    ETHR_MEMBAR_RMW_PRE_FULL_BARRIER__;
     ETHR_NATMC32_CMPXCHG_FALLBACK__(ETHR_NATMC32_FUNC__(cmpxchg_acqb), var, aval, aval += val; res = aval);
 #else
 #error "Missing implementation of ethr_atomic32_add_read_relb()!"
@@ -7715,45 +7748,45 @@ static ETHR_INLINE ethr_sint32_t ETHR_ATMC32_FUNC__(add_read_mb)(ethr_atomic32_t
 #if defined(ETHR_HAVE_NATMC32_ADD_RETURN_MB)
     res = (ethr_sint32_t) ETHR_NATMC32_FUNC__(add_return_mb)(var, (ETHR_NAINT32_T__) val);
 #elif defined(ETHR_HAVE_NATMC32_ADD_RETURN_WB)
-    ETHR_MEMBAR(ETHR_LoadLoad|ETHR_StoreLoad);
+    ETHR_MEMBAR_RMW_PRE_FULL_BARRIER__;
     res = (ethr_sint32_t) ETHR_NATMC32_FUNC__(add_return_wb)(var, (ETHR_NAINT32_T__) val);
     ETHR_MEMBAR(ETHR_LoadLoad|ETHR_LoadStore|ETHR_StoreLoad|ETHR_StoreStore);
 #elif defined(ETHR_HAVE_NATMC32_ADD_RETURN_RB)
-    ETHR_MEMBAR(ETHR_LoadLoad|ETHR_StoreLoad);
+    ETHR_MEMBAR_RMW_PRE_FULL_BARRIER__;
     res = (ethr_sint32_t) ETHR_NATMC32_FUNC__(add_return_rb)(var, (ETHR_NAINT32_T__) val);
     ETHR_MEMBAR(ETHR_LoadStore|ETHR_StoreLoad|ETHR_StoreStore);
 #elif defined(ETHR_HAVE_NATMC32_ADD_RETURN)
-    ETHR_MEMBAR(ETHR_LoadLoad|ETHR_StoreLoad);
+    ETHR_MEMBAR_RMW_PRE_FULL_BARRIER__;
     res = (ethr_sint32_t) ETHR_NATMC32_FUNC__(add_return)(var, (ETHR_NAINT32_T__) val);
     ETHR_MEMBAR(ETHR_LoadLoad|ETHR_LoadStore|ETHR_StoreLoad|ETHR_StoreStore);
 #elif defined(ETHR_HAVE_NATMC32_ADD_RETURN_RELB)
-    ETHR_MEMBAR(ETHR_LoadLoad|ETHR_StoreLoad);
+    ETHR_MEMBAR_RMW_PRE_FULL_BARRIER__;
     res = (ethr_sint32_t) ETHR_NATMC32_FUNC__(add_return_relb)(var, (ETHR_NAINT32_T__) val);
     ETHR_MEMBAR(ETHR_LoadLoad|ETHR_LoadStore|ETHR_StoreLoad|ETHR_StoreStore);
 #elif defined(ETHR_HAVE_NATMC32_ADD_RETURN_ACQB)
-    ETHR_MEMBAR(ETHR_LoadLoad|ETHR_StoreLoad);
+    ETHR_MEMBAR_RMW_PRE_FULL_BARRIER__;
     res = (ethr_sint32_t) ETHR_NATMC32_FUNC__(add_return_acqb)(var, (ETHR_NAINT32_T__) val);
     ETHR_MEMBAR(ETHR_LoadLoad|ETHR_LoadStore|ETHR_StoreLoad|ETHR_StoreStore);
 #elif defined(ETHR_HAVE_NATMC32_CMPXCHG_MB)
     ETHR_NATMC32_CMPXCHG_FALLBACK__(ETHR_NATMC32_FUNC__(cmpxchg_mb), var, aval, aval += val; res = aval);
 #elif defined(ETHR_HAVE_NATMC32_CMPXCHG_WB)
-    ETHR_MEMBAR(ETHR_LoadLoad|ETHR_StoreLoad);
+    ETHR_MEMBAR_RMW_PRE_FULL_BARRIER__;
     ETHR_NATMC32_CMPXCHG_FALLBACK__(ETHR_NATMC32_FUNC__(cmpxchg_wb), var, aval, aval += val; res = aval);
     ETHR_MEMBAR(ETHR_LoadLoad|ETHR_LoadStore|ETHR_StoreLoad|ETHR_StoreStore);
 #elif defined(ETHR_HAVE_NATMC32_CMPXCHG_RB)
-    ETHR_MEMBAR(ETHR_LoadLoad|ETHR_StoreLoad);
+    ETHR_MEMBAR_RMW_PRE_FULL_BARRIER__;
     ETHR_NATMC32_CMPXCHG_FALLBACK__(ETHR_NATMC32_FUNC__(cmpxchg_rb), var, aval, aval += val; res = aval);
     ETHR_MEMBAR(ETHR_LoadStore|ETHR_StoreLoad|ETHR_StoreStore);
 #elif defined(ETHR_HAVE_NATMC32_CMPXCHG)
-    ETHR_MEMBAR(ETHR_LoadLoad|ETHR_StoreLoad);
+    ETHR_MEMBAR_RMW_PRE_FULL_BARRIER__;
     ETHR_NATMC32_CMPXCHG_FALLBACK__(ETHR_NATMC32_FUNC__(cmpxchg), var, aval, aval += val; res = aval);
     ETHR_MEMBAR(ETHR_LoadLoad|ETHR_LoadStore|ETHR_StoreLoad|ETHR_StoreStore);
 #elif defined(ETHR_HAVE_NATMC32_CMPXCHG_RELB)
-    ETHR_MEMBAR(ETHR_LoadLoad|ETHR_StoreLoad);
+    ETHR_MEMBAR_RMW_PRE_FULL_BARRIER__;
     ETHR_NATMC32_CMPXCHG_FALLBACK__(ETHR_NATMC32_FUNC__(cmpxchg_relb), var, aval, aval += val; res = aval);
     ETHR_MEMBAR(ETHR_LoadLoad|ETHR_LoadStore|ETHR_StoreLoad|ETHR_StoreStore);
 #elif defined(ETHR_HAVE_NATMC32_CMPXCHG_ACQB)
-    ETHR_MEMBAR(ETHR_LoadLoad|ETHR_StoreLoad);
+    ETHR_MEMBAR_RMW_PRE_FULL_BARRIER__;
     ETHR_NATMC32_CMPXCHG_FALLBACK__(ETHR_NATMC32_FUNC__(cmpxchg_acqb), var, aval, aval += val; res = aval);
     ETHR_MEMBAR(ETHR_LoadLoad|ETHR_LoadStore|ETHR_StoreLoad|ETHR_StoreStore);
 #else
@@ -8042,18 +8075,18 @@ static ETHR_INLINE ethr_sint32_t ETHR_ATMC32_FUNC__(inc_read_relb)(ethr_atomic32
 #if defined(ETHR_HAVE_NATMC32_INC_RETURN_RELB)
     res = (ethr_sint32_t) ETHR_NATMC32_FUNC__(inc_return_relb)(var);
 #elif defined(ETHR_HAVE_NATMC32_INC_RETURN_WB)
-    ETHR_MEMBAR(ETHR_LoadLoad|ETHR_StoreLoad);
+    ETHR_MEMBAR_RMW_PRE_FULL_BARRIER__;
     res = (ethr_sint32_t) ETHR_NATMC32_FUNC__(inc_return_wb)(var);
 #elif defined(ETHR_HAVE_NATMC32_INC_RETURN)
-    ETHR_MEMBAR(ETHR_LoadLoad|ETHR_StoreLoad);
+    ETHR_MEMBAR_RMW_PRE_FULL_BARRIER__;
     res = (ethr_sint32_t) ETHR_NATMC32_FUNC__(inc_return)(var);
 #elif defined(ETHR_HAVE_NATMC32_INC_RETURN_MB)
     res = (ethr_sint32_t) ETHR_NATMC32_FUNC__(inc_return_mb)(var);
 #elif defined(ETHR_HAVE_NATMC32_INC_RETURN_RB)
-    ETHR_MEMBAR(ETHR_LoadLoad|ETHR_StoreLoad);
+    ETHR_MEMBAR_RMW_PRE_FULL_BARRIER__;
     res = (ethr_sint32_t) ETHR_NATMC32_FUNC__(inc_return_rb)(var);
 #elif defined(ETHR_HAVE_NATMC32_INC_RETURN_ACQB)
-    ETHR_MEMBAR(ETHR_LoadLoad|ETHR_StoreLoad);
+    ETHR_MEMBAR_RMW_PRE_FULL_BARRIER__;
     res = (ethr_sint32_t) ETHR_NATMC32_FUNC__(inc_return_acqb)(var);
 #else
     res = ETHR_ATMC32_FUNC__(add_read_relb)(var, (ethr_sint32_t) 1);
@@ -8067,23 +8100,23 @@ static ETHR_INLINE ethr_sint32_t ETHR_ATMC32_FUNC__(inc_read_mb)(ethr_atomic32_t
 #if defined(ETHR_HAVE_NATMC32_INC_RETURN_MB)
     res = (ethr_sint32_t) ETHR_NATMC32_FUNC__(inc_return_mb)(var);
 #elif defined(ETHR_HAVE_NATMC32_INC_RETURN_WB)
-    ETHR_MEMBAR(ETHR_LoadLoad|ETHR_StoreLoad);
+    ETHR_MEMBAR_RMW_PRE_FULL_BARRIER__;
     res = (ethr_sint32_t) ETHR_NATMC32_FUNC__(inc_return_wb)(var);
     ETHR_MEMBAR(ETHR_LoadLoad|ETHR_LoadStore|ETHR_StoreLoad|ETHR_StoreStore);
 #elif defined(ETHR_HAVE_NATMC32_INC_RETURN_RB)
-    ETHR_MEMBAR(ETHR_LoadLoad|ETHR_StoreLoad);
+    ETHR_MEMBAR_RMW_PRE_FULL_BARRIER__;
     res = (ethr_sint32_t) ETHR_NATMC32_FUNC__(inc_return_rb)(var);
     ETHR_MEMBAR(ETHR_LoadStore|ETHR_StoreLoad|ETHR_StoreStore);
 #elif defined(ETHR_HAVE_NATMC32_INC_RETURN)
-    ETHR_MEMBAR(ETHR_LoadLoad|ETHR_StoreLoad);
+    ETHR_MEMBAR_RMW_PRE_FULL_BARRIER__;
     res = (ethr_sint32_t) ETHR_NATMC32_FUNC__(inc_return)(var);
     ETHR_MEMBAR(ETHR_LoadLoad|ETHR_LoadStore|ETHR_StoreLoad|ETHR_StoreStore);
 #elif defined(ETHR_HAVE_NATMC32_INC_RETURN_RELB)
-    ETHR_MEMBAR(ETHR_LoadLoad|ETHR_StoreLoad);
+    ETHR_MEMBAR_RMW_PRE_FULL_BARRIER__;
     res = (ethr_sint32_t) ETHR_NATMC32_FUNC__(inc_return_relb)(var);
     ETHR_MEMBAR(ETHR_LoadLoad|ETHR_LoadStore|ETHR_StoreLoad|ETHR_StoreStore);
 #elif defined(ETHR_HAVE_NATMC32_INC_RETURN_ACQB)
-    ETHR_MEMBAR(ETHR_LoadLoad|ETHR_StoreLoad);
+    ETHR_MEMBAR_RMW_PRE_FULL_BARRIER__;
     res = (ethr_sint32_t) ETHR_NATMC32_FUNC__(inc_return_acqb)(var);
     ETHR_MEMBAR(ETHR_LoadLoad|ETHR_LoadStore|ETHR_StoreLoad|ETHR_StoreStore);
 #else
@@ -8207,18 +8240,18 @@ static ETHR_INLINE ethr_sint32_t ETHR_ATMC32_FUNC__(dec_read_relb)(ethr_atomic32
 #if defined(ETHR_HAVE_NATMC32_DEC_RETURN_RELB)
     res = (ethr_sint32_t) ETHR_NATMC32_FUNC__(dec_return_relb)(var);
 #elif defined(ETHR_HAVE_NATMC32_DEC_RETURN_WB)
-    ETHR_MEMBAR(ETHR_LoadLoad|ETHR_StoreLoad);
+    ETHR_MEMBAR_RMW_PRE_FULL_BARRIER__;
     res = (ethr_sint32_t) ETHR_NATMC32_FUNC__(dec_return_wb)(var);
 #elif defined(ETHR_HAVE_NATMC32_DEC_RETURN)
-    ETHR_MEMBAR(ETHR_LoadLoad|ETHR_StoreLoad);
+    ETHR_MEMBAR_RMW_PRE_FULL_BARRIER__;
     res = (ethr_sint32_t) ETHR_NATMC32_FUNC__(dec_return)(var);
 #elif defined(ETHR_HAVE_NATMC32_DEC_RETURN_MB)
     res = (ethr_sint32_t) ETHR_NATMC32_FUNC__(dec_return_mb)(var);
 #elif defined(ETHR_HAVE_NATMC32_DEC_RETURN_RB)
-    ETHR_MEMBAR(ETHR_LoadLoad|ETHR_StoreLoad);
+    ETHR_MEMBAR_RMW_PRE_FULL_BARRIER__;
     res = (ethr_sint32_t) ETHR_NATMC32_FUNC__(dec_return_rb)(var);
 #elif defined(ETHR_HAVE_NATMC32_DEC_RETURN_ACQB)
-    ETHR_MEMBAR(ETHR_LoadLoad|ETHR_StoreLoad);
+    ETHR_MEMBAR_RMW_PRE_FULL_BARRIER__;
     res = (ethr_sint32_t) ETHR_NATMC32_FUNC__(dec_return_acqb)(var);
 #else
     res = ETHR_ATMC32_FUNC__(add_read_relb)(var, (ethr_sint32_t) -1);
@@ -8232,23 +8265,23 @@ static ETHR_INLINE ethr_sint32_t ETHR_ATMC32_FUNC__(dec_read_mb)(ethr_atomic32_t
 #if defined(ETHR_HAVE_NATMC32_DEC_RETURN_MB)
     res = (ethr_sint32_t) ETHR_NATMC32_FUNC__(dec_return_mb)(var);
 #elif defined(ETHR_HAVE_NATMC32_DEC_RETURN_WB)
-    ETHR_MEMBAR(ETHR_LoadLoad|ETHR_StoreLoad);
+    ETHR_MEMBAR_RMW_PRE_FULL_BARRIER__;
     res = (ethr_sint32_t) ETHR_NATMC32_FUNC__(dec_return_wb)(var);
     ETHR_MEMBAR(ETHR_LoadLoad|ETHR_LoadStore|ETHR_StoreLoad|ETHR_StoreStore);
 #elif defined(ETHR_HAVE_NATMC32_DEC_RETURN_RB)
-    ETHR_MEMBAR(ETHR_LoadLoad|ETHR_StoreLoad);
+    ETHR_MEMBAR_RMW_PRE_FULL_BARRIER__;
     res = (ethr_sint32_t) ETHR_NATMC32_FUNC__(dec_return_rb)(var);
     ETHR_MEMBAR(ETHR_LoadStore|ETHR_StoreLoad|ETHR_StoreStore);
 #elif defined(ETHR_HAVE_NATMC32_DEC_RETURN)
-    ETHR_MEMBAR(ETHR_LoadLoad|ETHR_StoreLoad);
+    ETHR_MEMBAR_RMW_PRE_FULL_BARRIER__;
     res = (ethr_sint32_t) ETHR_NATMC32_FUNC__(dec_return)(var);
     ETHR_MEMBAR(ETHR_LoadLoad|ETHR_LoadStore|ETHR_StoreLoad|ETHR_StoreStore);
 #elif defined(ETHR_HAVE_NATMC32_DEC_RETURN_RELB)
-    ETHR_MEMBAR(ETHR_LoadLoad|ETHR_StoreLoad);
+    ETHR_MEMBAR_RMW_PRE_FULL_BARRIER__;
     res = (ethr_sint32_t) ETHR_NATMC32_FUNC__(dec_return_relb)(var);
     ETHR_MEMBAR(ETHR_LoadLoad|ETHR_LoadStore|ETHR_StoreLoad|ETHR_StoreStore);
 #elif defined(ETHR_HAVE_NATMC32_DEC_RETURN_ACQB)
-    ETHR_MEMBAR(ETHR_LoadLoad|ETHR_StoreLoad);
+    ETHR_MEMBAR_RMW_PRE_FULL_BARRIER__;
     res = (ethr_sint32_t) ETHR_NATMC32_FUNC__(dec_return_acqb)(var);
     ETHR_MEMBAR(ETHR_LoadLoad|ETHR_LoadStore|ETHR_StoreLoad|ETHR_StoreStore);
 #else
@@ -8363,18 +8396,18 @@ static ETHR_INLINE void ETHR_ATMC32_FUNC__(add_relb)(ethr_atomic32_t *var, ethr_
 #if defined(ETHR_HAVE_NATMC32_ADD_RELB)
     ETHR_NATMC32_FUNC__(add_relb)(var, (ETHR_NAINT32_T__) val);
 #elif defined(ETHR_HAVE_NATMC32_ADD_WB)
-    ETHR_MEMBAR(ETHR_LoadLoad|ETHR_StoreLoad);
+    ETHR_MEMBAR_RMW_PRE_FULL_BARRIER__;
     ETHR_NATMC32_FUNC__(add_wb)(var, (ETHR_NAINT32_T__) val);
 #elif defined(ETHR_HAVE_NATMC32_ADD)
-    ETHR_MEMBAR(ETHR_LoadLoad|ETHR_StoreLoad);
+    ETHR_MEMBAR_RMW_PRE_FULL_BARRIER__;
     ETHR_NATMC32_FUNC__(add)(var, (ETHR_NAINT32_T__) val);
 #elif defined(ETHR_HAVE_NATMC32_ADD_MB)
     ETHR_NATMC32_FUNC__(add_mb)(var, (ETHR_NAINT32_T__) val);
 #elif defined(ETHR_HAVE_NATMC32_ADD_RB)
-    ETHR_MEMBAR(ETHR_LoadLoad|ETHR_StoreLoad);
+    ETHR_MEMBAR_RMW_PRE_FULL_BARRIER__;
     ETHR_NATMC32_FUNC__(add_rb)(var, (ETHR_NAINT32_T__) val);
 #elif defined(ETHR_HAVE_NATMC32_ADD_ACQB)
-    ETHR_MEMBAR(ETHR_LoadLoad|ETHR_StoreLoad);
+    ETHR_MEMBAR_RMW_PRE_FULL_BARRIER__;
     ETHR_NATMC32_FUNC__(add_acqb)(var, (ETHR_NAINT32_T__) val);
 #else
     (void) ETHR_ATMC32_FUNC__(add_read_relb)(var, val);
@@ -8386,23 +8419,23 @@ static ETHR_INLINE void ETHR_ATMC32_FUNC__(add_mb)(ethr_atomic32_t *var, ethr_si
 #if defined(ETHR_HAVE_NATMC32_ADD_MB)
     ETHR_NATMC32_FUNC__(add_mb)(var, (ETHR_NAINT32_T__) val);
 #elif defined(ETHR_HAVE_NATMC32_ADD_WB)
-    ETHR_MEMBAR(ETHR_LoadLoad|ETHR_StoreLoad);
+    ETHR_MEMBAR_RMW_PRE_FULL_BARRIER__;
     ETHR_NATMC32_FUNC__(add_wb)(var, (ETHR_NAINT32_T__) val);
     ETHR_MEMBAR(ETHR_LoadLoad|ETHR_LoadStore|ETHR_StoreLoad|ETHR_StoreStore);
 #elif defined(ETHR_HAVE_NATMC32_ADD_RB)
-    ETHR_MEMBAR(ETHR_LoadLoad|ETHR_StoreLoad);
+    ETHR_MEMBAR_RMW_PRE_FULL_BARRIER__;
     ETHR_NATMC32_FUNC__(add_rb)(var, (ETHR_NAINT32_T__) val);
     ETHR_MEMBAR(ETHR_LoadStore|ETHR_StoreLoad|ETHR_StoreStore);
 #elif defined(ETHR_HAVE_NATMC32_ADD)
-    ETHR_MEMBAR(ETHR_LoadLoad|ETHR_StoreLoad);
+    ETHR_MEMBAR_RMW_PRE_FULL_BARRIER__;
     ETHR_NATMC32_FUNC__(add)(var, (ETHR_NAINT32_T__) val);
     ETHR_MEMBAR(ETHR_LoadLoad|ETHR_LoadStore|ETHR_StoreLoad|ETHR_StoreStore);
 #elif defined(ETHR_HAVE_NATMC32_ADD_RELB)
-    ETHR_MEMBAR(ETHR_LoadLoad|ETHR_StoreLoad);
+    ETHR_MEMBAR_RMW_PRE_FULL_BARRIER__;
     ETHR_NATMC32_FUNC__(add_relb)(var, (ETHR_NAINT32_T__) val);
     ETHR_MEMBAR(ETHR_LoadLoad|ETHR_LoadStore|ETHR_StoreLoad|ETHR_StoreStore);
 #elif defined(ETHR_HAVE_NATMC32_ADD_ACQB)
-    ETHR_MEMBAR(ETHR_LoadLoad|ETHR_StoreLoad);
+    ETHR_MEMBAR_RMW_PRE_FULL_BARRIER__;
     ETHR_NATMC32_FUNC__(add_acqb)(var, (ETHR_NAINT32_T__) val);
     ETHR_MEMBAR(ETHR_LoadLoad|ETHR_LoadStore|ETHR_StoreLoad|ETHR_StoreStore);
 #else
@@ -8516,18 +8549,18 @@ static ETHR_INLINE void ETHR_ATMC32_FUNC__(inc_relb)(ethr_atomic32_t *var)
 #if defined(ETHR_HAVE_NATMC32_INC_RELB)
     ETHR_NATMC32_FUNC__(inc_relb)(var);
 #elif defined(ETHR_HAVE_NATMC32_INC_WB)
-    ETHR_MEMBAR(ETHR_LoadLoad|ETHR_StoreLoad);
+    ETHR_MEMBAR_RMW_PRE_FULL_BARRIER__;
     ETHR_NATMC32_FUNC__(inc_wb)(var);
 #elif defined(ETHR_HAVE_NATMC32_INC)
-    ETHR_MEMBAR(ETHR_LoadLoad|ETHR_StoreLoad);
+    ETHR_MEMBAR_RMW_PRE_FULL_BARRIER__;
     ETHR_NATMC32_FUNC__(inc)(var);
 #elif defined(ETHR_HAVE_NATMC32_INC_MB)
     ETHR_NATMC32_FUNC__(inc_mb)(var);
 #elif defined(ETHR_HAVE_NATMC32_INC_RB)
-    ETHR_MEMBAR(ETHR_LoadLoad|ETHR_StoreLoad);
+    ETHR_MEMBAR_RMW_PRE_FULL_BARRIER__;
     ETHR_NATMC32_FUNC__(inc_rb)(var);
 #elif defined(ETHR_HAVE_NATMC32_INC_ACQB)
-    ETHR_MEMBAR(ETHR_LoadLoad|ETHR_StoreLoad);
+    ETHR_MEMBAR_RMW_PRE_FULL_BARRIER__;
     ETHR_NATMC32_FUNC__(inc_acqb)(var);
 #else
     (void) ETHR_ATMC32_FUNC__(inc_read_relb)(var);
@@ -8539,23 +8572,23 @@ static ETHR_INLINE void ETHR_ATMC32_FUNC__(inc_mb)(ethr_atomic32_t *var)
 #if defined(ETHR_HAVE_NATMC32_INC_MB)
     ETHR_NATMC32_FUNC__(inc_mb)(var);
 #elif defined(ETHR_HAVE_NATMC32_INC_WB)
-    ETHR_MEMBAR(ETHR_LoadLoad|ETHR_StoreLoad);
+    ETHR_MEMBAR_RMW_PRE_FULL_BARRIER__;
     ETHR_NATMC32_FUNC__(inc_wb)(var);
     ETHR_MEMBAR(ETHR_LoadLoad|ETHR_LoadStore|ETHR_StoreLoad|ETHR_StoreStore);
 #elif defined(ETHR_HAVE_NATMC32_INC_RB)
-    ETHR_MEMBAR(ETHR_LoadLoad|ETHR_StoreLoad);
+    ETHR_MEMBAR_RMW_PRE_FULL_BARRIER__;
     ETHR_NATMC32_FUNC__(inc_rb)(var);
     ETHR_MEMBAR(ETHR_LoadStore|ETHR_StoreLoad|ETHR_StoreStore);
 #elif defined(ETHR_HAVE_NATMC32_INC)
-    ETHR_MEMBAR(ETHR_LoadLoad|ETHR_StoreLoad);
+    ETHR_MEMBAR_RMW_PRE_FULL_BARRIER__;
     ETHR_NATMC32_FUNC__(inc)(var);
     ETHR_MEMBAR(ETHR_LoadLoad|ETHR_LoadStore|ETHR_StoreLoad|ETHR_StoreStore);
 #elif defined(ETHR_HAVE_NATMC32_INC_RELB)
-    ETHR_MEMBAR(ETHR_LoadLoad|ETHR_StoreLoad);
+    ETHR_MEMBAR_RMW_PRE_FULL_BARRIER__;
     ETHR_NATMC32_FUNC__(inc_relb)(var);
     ETHR_MEMBAR(ETHR_LoadLoad|ETHR_LoadStore|ETHR_StoreLoad|ETHR_StoreStore);
 #elif defined(ETHR_HAVE_NATMC32_INC_ACQB)
-    ETHR_MEMBAR(ETHR_LoadLoad|ETHR_StoreLoad);
+    ETHR_MEMBAR_RMW_PRE_FULL_BARRIER__;
     ETHR_NATMC32_FUNC__(inc_acqb)(var);
     ETHR_MEMBAR(ETHR_LoadLoad|ETHR_LoadStore|ETHR_StoreLoad|ETHR_StoreStore);
 #else
@@ -8669,18 +8702,18 @@ static ETHR_INLINE void ETHR_ATMC32_FUNC__(dec_relb)(ethr_atomic32_t *var)
 #if defined(ETHR_HAVE_NATMC32_DEC_RELB)
     ETHR_NATMC32_FUNC__(dec_relb)(var);
 #elif defined(ETHR_HAVE_NATMC32_DEC_WB)
-    ETHR_MEMBAR(ETHR_LoadLoad|ETHR_StoreLoad);
+    ETHR_MEMBAR_RMW_PRE_FULL_BARRIER__;
     ETHR_NATMC32_FUNC__(dec_wb)(var);
 #elif defined(ETHR_HAVE_NATMC32_DEC)
-    ETHR_MEMBAR(ETHR_LoadLoad|ETHR_StoreLoad);
+    ETHR_MEMBAR_RMW_PRE_FULL_BARRIER__;
     ETHR_NATMC32_FUNC__(dec)(var);
 #elif defined(ETHR_HAVE_NATMC32_DEC_MB)
     ETHR_NATMC32_FUNC__(dec_mb)(var);
 #elif defined(ETHR_HAVE_NATMC32_DEC_RB)
-    ETHR_MEMBAR(ETHR_LoadLoad|ETHR_StoreLoad);
+    ETHR_MEMBAR_RMW_PRE_FULL_BARRIER__;
     ETHR_NATMC32_FUNC__(dec_rb)(var);
 #elif defined(ETHR_HAVE_NATMC32_DEC_ACQB)
-    ETHR_MEMBAR(ETHR_LoadLoad|ETHR_StoreLoad);
+    ETHR_MEMBAR_RMW_PRE_FULL_BARRIER__;
     ETHR_NATMC32_FUNC__(dec_acqb)(var);
 #else
     (void) ETHR_ATMC32_FUNC__(dec_read_relb)(var);
@@ -8692,23 +8725,23 @@ static ETHR_INLINE void ETHR_ATMC32_FUNC__(dec_mb)(ethr_atomic32_t *var)
 #if defined(ETHR_HAVE_NATMC32_DEC_MB)
     ETHR_NATMC32_FUNC__(dec_mb)(var);
 #elif defined(ETHR_HAVE_NATMC32_DEC_WB)
-    ETHR_MEMBAR(ETHR_LoadLoad|ETHR_StoreLoad);
+    ETHR_MEMBAR_RMW_PRE_FULL_BARRIER__;
     ETHR_NATMC32_FUNC__(dec_wb)(var);
     ETHR_MEMBAR(ETHR_LoadLoad|ETHR_LoadStore|ETHR_StoreLoad|ETHR_StoreStore);
 #elif defined(ETHR_HAVE_NATMC32_DEC_RB)
-    ETHR_MEMBAR(ETHR_LoadLoad|ETHR_StoreLoad);
+    ETHR_MEMBAR_RMW_PRE_FULL_BARRIER__;
     ETHR_NATMC32_FUNC__(dec_rb)(var);
     ETHR_MEMBAR(ETHR_LoadStore|ETHR_StoreLoad|ETHR_StoreStore);
 #elif defined(ETHR_HAVE_NATMC32_DEC)
-    ETHR_MEMBAR(ETHR_LoadLoad|ETHR_StoreLoad);
+    ETHR_MEMBAR_RMW_PRE_FULL_BARRIER__;
     ETHR_NATMC32_FUNC__(dec)(var);
     ETHR_MEMBAR(ETHR_LoadLoad|ETHR_LoadStore|ETHR_StoreLoad|ETHR_StoreStore);
 #elif defined(ETHR_HAVE_NATMC32_DEC_RELB)
-    ETHR_MEMBAR(ETHR_LoadLoad|ETHR_StoreLoad);
+    ETHR_MEMBAR_RMW_PRE_FULL_BARRIER__;
     ETHR_NATMC32_FUNC__(dec_relb)(var);
     ETHR_MEMBAR(ETHR_LoadLoad|ETHR_LoadStore|ETHR_StoreLoad|ETHR_StoreStore);
 #elif defined(ETHR_HAVE_NATMC32_DEC_ACQB)
-    ETHR_MEMBAR(ETHR_LoadLoad|ETHR_StoreLoad);
+    ETHR_MEMBAR_RMW_PRE_FULL_BARRIER__;
     ETHR_NATMC32_FUNC__(dec_acqb)(var);
     ETHR_MEMBAR(ETHR_LoadLoad|ETHR_LoadStore|ETHR_StoreLoad|ETHR_StoreStore);
 #else
@@ -8891,34 +8924,34 @@ static ETHR_INLINE ethr_sint32_t ETHR_ATMC32_FUNC__(read_band_relb)(ethr_atomic3
 #if defined(ETHR_HAVE_NATMC32_AND_RETOLD_RELB)
     res = (ethr_sint32_t) ETHR_NATMC32_FUNC__(and_retold_relb)(var, (ETHR_NAINT32_T__) val);
 #elif defined(ETHR_HAVE_NATMC32_AND_RETOLD_WB)
-    ETHR_MEMBAR(ETHR_LoadLoad|ETHR_StoreLoad);
+    ETHR_MEMBAR_RMW_PRE_FULL_BARRIER__;
     res = (ethr_sint32_t) ETHR_NATMC32_FUNC__(and_retold_wb)(var, (ETHR_NAINT32_T__) val);
 #elif defined(ETHR_HAVE_NATMC32_AND_RETOLD)
-    ETHR_MEMBAR(ETHR_LoadLoad|ETHR_StoreLoad);
+    ETHR_MEMBAR_RMW_PRE_FULL_BARRIER__;
     res = (ethr_sint32_t) ETHR_NATMC32_FUNC__(and_retold)(var, (ETHR_NAINT32_T__) val);
 #elif defined(ETHR_HAVE_NATMC32_AND_RETOLD_MB)
     res = (ethr_sint32_t) ETHR_NATMC32_FUNC__(and_retold_mb)(var, (ETHR_NAINT32_T__) val);
 #elif defined(ETHR_HAVE_NATMC32_AND_RETOLD_RB)
-    ETHR_MEMBAR(ETHR_LoadLoad|ETHR_StoreLoad);
+    ETHR_MEMBAR_RMW_PRE_FULL_BARRIER__;
     res = (ethr_sint32_t) ETHR_NATMC32_FUNC__(and_retold_rb)(var, (ETHR_NAINT32_T__) val);
 #elif defined(ETHR_HAVE_NATMC32_AND_RETOLD_ACQB)
-    ETHR_MEMBAR(ETHR_LoadLoad|ETHR_StoreLoad);
+    ETHR_MEMBAR_RMW_PRE_FULL_BARRIER__;
     res = (ethr_sint32_t) ETHR_NATMC32_FUNC__(and_retold_acqb)(var, (ETHR_NAINT32_T__) val);
 #elif defined(ETHR_HAVE_NATMC32_CMPXCHG_RELB)
     ETHR_NATMC32_CMPXCHG_FALLBACK__(ETHR_NATMC32_FUNC__(cmpxchg_relb), var, aval, res = aval; aval &= val);
 #elif defined(ETHR_HAVE_NATMC32_CMPXCHG_WB)
-    ETHR_MEMBAR(ETHR_LoadLoad|ETHR_StoreLoad);
+    ETHR_MEMBAR_RMW_PRE_FULL_BARRIER__;
     ETHR_NATMC32_CMPXCHG_FALLBACK__(ETHR_NATMC32_FUNC__(cmpxchg_wb), var, aval, res = aval; aval &= val);
 #elif defined(ETHR_HAVE_NATMC32_CMPXCHG)
-    ETHR_MEMBAR(ETHR_LoadLoad|ETHR_StoreLoad);
+    ETHR_MEMBAR_RMW_PRE_FULL_BARRIER__;
     ETHR_NATMC32_CMPXCHG_FALLBACK__(ETHR_NATMC32_FUNC__(cmpxchg), var, aval, res = aval; aval &= val);
 #elif defined(ETHR_HAVE_NATMC32_CMPXCHG_MB)
     ETHR_NATMC32_CMPXCHG_FALLBACK__(ETHR_NATMC32_FUNC__(cmpxchg_mb), var, aval, res = aval; aval &= val);
 #elif defined(ETHR_HAVE_NATMC32_CMPXCHG_RB)
-    ETHR_MEMBAR(ETHR_LoadLoad|ETHR_StoreLoad);
+    ETHR_MEMBAR_RMW_PRE_FULL_BARRIER__;
     ETHR_NATMC32_CMPXCHG_FALLBACK__(ETHR_NATMC32_FUNC__(cmpxchg_rb), var, aval, res = aval; aval &= val);
 #elif defined(ETHR_HAVE_NATMC32_CMPXCHG_ACQB)
-    ETHR_MEMBAR(ETHR_LoadLoad|ETHR_StoreLoad);
+    ETHR_MEMBAR_RMW_PRE_FULL_BARRIER__;
     ETHR_NATMC32_CMPXCHG_FALLBACK__(ETHR_NATMC32_FUNC__(cmpxchg_acqb), var, aval, res = aval; aval &= val);
 #else
 #error "Missing implementation of ethr_atomic32_read_band_relb()!"
@@ -8932,45 +8965,45 @@ static ETHR_INLINE ethr_sint32_t ETHR_ATMC32_FUNC__(read_band_mb)(ethr_atomic32_
 #if defined(ETHR_HAVE_NATMC32_AND_RETOLD_MB)
     res = (ethr_sint32_t) ETHR_NATMC32_FUNC__(and_retold_mb)(var, (ETHR_NAINT32_T__) val);
 #elif defined(ETHR_HAVE_NATMC32_AND_RETOLD_WB)
-    ETHR_MEMBAR(ETHR_LoadLoad|ETHR_StoreLoad);
+    ETHR_MEMBAR_RMW_PRE_FULL_BARRIER__;
     res = (ethr_sint32_t) ETHR_NATMC32_FUNC__(and_retold_wb)(var, (ETHR_NAINT32_T__) val);
     ETHR_MEMBAR(ETHR_LoadLoad|ETHR_LoadStore|ETHR_StoreLoad|ETHR_StoreStore);
 #elif defined(ETHR_HAVE_NATMC32_AND_RETOLD_RB)
-    ETHR_MEMBAR(ETHR_LoadLoad|ETHR_StoreLoad);
+    ETHR_MEMBAR_RMW_PRE_FULL_BARRIER__;
     res = (ethr_sint32_t) ETHR_NATMC32_FUNC__(and_retold_rb)(var, (ETHR_NAINT32_T__) val);
     ETHR_MEMBAR(ETHR_LoadStore|ETHR_StoreLoad|ETHR_StoreStore);
 #elif defined(ETHR_HAVE_NATMC32_AND_RETOLD)
-    ETHR_MEMBAR(ETHR_LoadLoad|ETHR_StoreLoad);
+    ETHR_MEMBAR_RMW_PRE_FULL_BARRIER__;
     res = (ethr_sint32_t) ETHR_NATMC32_FUNC__(and_retold)(var, (ETHR_NAINT32_T__) val);
     ETHR_MEMBAR(ETHR_LoadLoad|ETHR_LoadStore|ETHR_StoreLoad|ETHR_StoreStore);
 #elif defined(ETHR_HAVE_NATMC32_AND_RETOLD_RELB)
-    ETHR_MEMBAR(ETHR_LoadLoad|ETHR_StoreLoad);
+    ETHR_MEMBAR_RMW_PRE_FULL_BARRIER__;
     res = (ethr_sint32_t) ETHR_NATMC32_FUNC__(and_retold_relb)(var, (ETHR_NAINT32_T__) val);
     ETHR_MEMBAR(ETHR_LoadLoad|ETHR_LoadStore|ETHR_StoreLoad|ETHR_StoreStore);
 #elif defined(ETHR_HAVE_NATMC32_AND_RETOLD_ACQB)
-    ETHR_MEMBAR(ETHR_LoadLoad|ETHR_StoreLoad);
+    ETHR_MEMBAR_RMW_PRE_FULL_BARRIER__;
     res = (ethr_sint32_t) ETHR_NATMC32_FUNC__(and_retold_acqb)(var, (ETHR_NAINT32_T__) val);
     ETHR_MEMBAR(ETHR_LoadLoad|ETHR_LoadStore|ETHR_StoreLoad|ETHR_StoreStore);
 #elif defined(ETHR_HAVE_NATMC32_CMPXCHG_MB)
     ETHR_NATMC32_CMPXCHG_FALLBACK__(ETHR_NATMC32_FUNC__(cmpxchg_mb), var, aval, res = aval; aval &= val);
 #elif defined(ETHR_HAVE_NATMC32_CMPXCHG_WB)
-    ETHR_MEMBAR(ETHR_LoadLoad|ETHR_StoreLoad);
+    ETHR_MEMBAR_RMW_PRE_FULL_BARRIER__;
     ETHR_NATMC32_CMPXCHG_FALLBACK__(ETHR_NATMC32_FUNC__(cmpxchg_wb), var, aval, res = aval; aval &= val);
     ETHR_MEMBAR(ETHR_LoadLoad|ETHR_LoadStore|ETHR_StoreLoad|ETHR_StoreStore);
 #elif defined(ETHR_HAVE_NATMC32_CMPXCHG_RB)
-    ETHR_MEMBAR(ETHR_LoadLoad|ETHR_StoreLoad);
+    ETHR_MEMBAR_RMW_PRE_FULL_BARRIER__;
     ETHR_NATMC32_CMPXCHG_FALLBACK__(ETHR_NATMC32_FUNC__(cmpxchg_rb), var, aval, res = aval; aval &= val);
     ETHR_MEMBAR(ETHR_LoadStore|ETHR_StoreLoad|ETHR_StoreStore);
 #elif defined(ETHR_HAVE_NATMC32_CMPXCHG)
-    ETHR_MEMBAR(ETHR_LoadLoad|ETHR_StoreLoad);
+    ETHR_MEMBAR_RMW_PRE_FULL_BARRIER__;
     ETHR_NATMC32_CMPXCHG_FALLBACK__(ETHR_NATMC32_FUNC__(cmpxchg), var, aval, res = aval; aval &= val);
     ETHR_MEMBAR(ETHR_LoadLoad|ETHR_LoadStore|ETHR_StoreLoad|ETHR_StoreStore);
 #elif defined(ETHR_HAVE_NATMC32_CMPXCHG_RELB)
-    ETHR_MEMBAR(ETHR_LoadLoad|ETHR_StoreLoad);
+    ETHR_MEMBAR_RMW_PRE_FULL_BARRIER__;
     ETHR_NATMC32_CMPXCHG_FALLBACK__(ETHR_NATMC32_FUNC__(cmpxchg_relb), var, aval, res = aval; aval &= val);
     ETHR_MEMBAR(ETHR_LoadLoad|ETHR_LoadStore|ETHR_StoreLoad|ETHR_StoreStore);
 #elif defined(ETHR_HAVE_NATMC32_CMPXCHG_ACQB)
-    ETHR_MEMBAR(ETHR_LoadLoad|ETHR_StoreLoad);
+    ETHR_MEMBAR_RMW_PRE_FULL_BARRIER__;
     ETHR_NATMC32_CMPXCHG_FALLBACK__(ETHR_NATMC32_FUNC__(cmpxchg_acqb), var, aval, res = aval; aval &= val);
     ETHR_MEMBAR(ETHR_LoadLoad|ETHR_LoadStore|ETHR_StoreLoad|ETHR_StoreStore);
 #else
@@ -9154,34 +9187,34 @@ static ETHR_INLINE ethr_sint32_t ETHR_ATMC32_FUNC__(read_bor_relb)(ethr_atomic32
 #if defined(ETHR_HAVE_NATMC32_OR_RETOLD_RELB)
     res = (ethr_sint32_t) ETHR_NATMC32_FUNC__(or_retold_relb)(var, (ETHR_NAINT32_T__) val);
 #elif defined(ETHR_HAVE_NATMC32_OR_RETOLD_WB)
-    ETHR_MEMBAR(ETHR_LoadLoad|ETHR_StoreLoad);
+    ETHR_MEMBAR_RMW_PRE_FULL_BARRIER__;
     res = (ethr_sint32_t) ETHR_NATMC32_FUNC__(or_retold_wb)(var, (ETHR_NAINT32_T__) val);
 #elif defined(ETHR_HAVE_NATMC32_OR_RETOLD)
-    ETHR_MEMBAR(ETHR_LoadLoad|ETHR_StoreLoad);
+    ETHR_MEMBAR_RMW_PRE_FULL_BARRIER__;
     res = (ethr_sint32_t) ETHR_NATMC32_FUNC__(or_retold)(var, (ETHR_NAINT32_T__) val);
 #elif defined(ETHR_HAVE_NATMC32_OR_RETOLD_MB)
     res = (ethr_sint32_t) ETHR_NATMC32_FUNC__(or_retold_mb)(var, (ETHR_NAINT32_T__) val);
 #elif defined(ETHR_HAVE_NATMC32_OR_RETOLD_RB)
-    ETHR_MEMBAR(ETHR_LoadLoad|ETHR_StoreLoad);
+    ETHR_MEMBAR_RMW_PRE_FULL_BARRIER__;
     res = (ethr_sint32_t) ETHR_NATMC32_FUNC__(or_retold_rb)(var, (ETHR_NAINT32_T__) val);
 #elif defined(ETHR_HAVE_NATMC32_OR_RETOLD_ACQB)
-    ETHR_MEMBAR(ETHR_LoadLoad|ETHR_StoreLoad);
+    ETHR_MEMBAR_RMW_PRE_FULL_BARRIER__;
     res = (ethr_sint32_t) ETHR_NATMC32_FUNC__(or_retold_acqb)(var, (ETHR_NAINT32_T__) val);
 #elif defined(ETHR_HAVE_NATMC32_CMPXCHG_RELB)
     ETHR_NATMC32_CMPXCHG_FALLBACK__(ETHR_NATMC32_FUNC__(cmpxchg_relb), var, aval, res = aval; aval |= val);
 #elif defined(ETHR_HAVE_NATMC32_CMPXCHG_WB)
-    ETHR_MEMBAR(ETHR_LoadLoad|ETHR_StoreLoad);
+    ETHR_MEMBAR_RMW_PRE_FULL_BARRIER__;
     ETHR_NATMC32_CMPXCHG_FALLBACK__(ETHR_NATMC32_FUNC__(cmpxchg_wb), var, aval, res = aval; aval |= val);
 #elif defined(ETHR_HAVE_NATMC32_CMPXCHG)
-    ETHR_MEMBAR(ETHR_LoadLoad|ETHR_StoreLoad);
+    ETHR_MEMBAR_RMW_PRE_FULL_BARRIER__;
     ETHR_NATMC32_CMPXCHG_FALLBACK__(ETHR_NATMC32_FUNC__(cmpxchg), var, aval, res = aval; aval |= val);
 #elif defined(ETHR_HAVE_NATMC32_CMPXCHG_MB)
     ETHR_NATMC32_CMPXCHG_FALLBACK__(ETHR_NATMC32_FUNC__(cmpxchg_mb), var, aval, res = aval; aval |= val);
 #elif defined(ETHR_HAVE_NATMC32_CMPXCHG_RB)
-    ETHR_MEMBAR(ETHR_LoadLoad|ETHR_StoreLoad);
+    ETHR_MEMBAR_RMW_PRE_FULL_BARRIER__;
     ETHR_NATMC32_CMPXCHG_FALLBACK__(ETHR_NATMC32_FUNC__(cmpxchg_rb), var, aval, res = aval; aval |= val);
 #elif defined(ETHR_HAVE_NATMC32_CMPXCHG_ACQB)
-    ETHR_MEMBAR(ETHR_LoadLoad|ETHR_StoreLoad);
+    ETHR_MEMBAR_RMW_PRE_FULL_BARRIER__;
     ETHR_NATMC32_CMPXCHG_FALLBACK__(ETHR_NATMC32_FUNC__(cmpxchg_acqb), var, aval, res = aval; aval |= val);
 #else
 #error "Missing implementation of ethr_atomic32_read_bor_relb()!"
@@ -9195,45 +9228,45 @@ static ETHR_INLINE ethr_sint32_t ETHR_ATMC32_FUNC__(read_bor_mb)(ethr_atomic32_t
 #if defined(ETHR_HAVE_NATMC32_OR_RETOLD_MB)
     res = (ethr_sint32_t) ETHR_NATMC32_FUNC__(or_retold_mb)(var, (ETHR_NAINT32_T__) val);
 #elif defined(ETHR_HAVE_NATMC32_OR_RETOLD_WB)
-    ETHR_MEMBAR(ETHR_LoadLoad|ETHR_StoreLoad);
+    ETHR_MEMBAR_RMW_PRE_FULL_BARRIER__;
     res = (ethr_sint32_t) ETHR_NATMC32_FUNC__(or_retold_wb)(var, (ETHR_NAINT32_T__) val);
     ETHR_MEMBAR(ETHR_LoadLoad|ETHR_LoadStore|ETHR_StoreLoad|ETHR_StoreStore);
 #elif defined(ETHR_HAVE_NATMC32_OR_RETOLD_RB)
-    ETHR_MEMBAR(ETHR_LoadLoad|ETHR_StoreLoad);
+    ETHR_MEMBAR_RMW_PRE_FULL_BARRIER__;
     res = (ethr_sint32_t) ETHR_NATMC32_FUNC__(or_retold_rb)(var, (ETHR_NAINT32_T__) val);
     ETHR_MEMBAR(ETHR_LoadStore|ETHR_StoreLoad|ETHR_StoreStore);
 #elif defined(ETHR_HAVE_NATMC32_OR_RETOLD)
-    ETHR_MEMBAR(ETHR_LoadLoad|ETHR_StoreLoad);
+    ETHR_MEMBAR_RMW_PRE_FULL_BARRIER__;
     res = (ethr_sint32_t) ETHR_NATMC32_FUNC__(or_retold)(var, (ETHR_NAINT32_T__) val);
     ETHR_MEMBAR(ETHR_LoadLoad|ETHR_LoadStore|ETHR_StoreLoad|ETHR_StoreStore);
 #elif defined(ETHR_HAVE_NATMC32_OR_RETOLD_RELB)
-    ETHR_MEMBAR(ETHR_LoadLoad|ETHR_StoreLoad);
+    ETHR_MEMBAR_RMW_PRE_FULL_BARRIER__;
     res = (ethr_sint32_t) ETHR_NATMC32_FUNC__(or_retold_relb)(var, (ETHR_NAINT32_T__) val);
     ETHR_MEMBAR(ETHR_LoadLoad|ETHR_LoadStore|ETHR_StoreLoad|ETHR_StoreStore);
 #elif defined(ETHR_HAVE_NATMC32_OR_RETOLD_ACQB)
-    ETHR_MEMBAR(ETHR_LoadLoad|ETHR_StoreLoad);
+    ETHR_MEMBAR_RMW_PRE_FULL_BARRIER__;
     res = (ethr_sint32_t) ETHR_NATMC32_FUNC__(or_retold_acqb)(var, (ETHR_NAINT32_T__) val);
     ETHR_MEMBAR(ETHR_LoadLoad|ETHR_LoadStore|ETHR_StoreLoad|ETHR_StoreStore);
 #elif defined(ETHR_HAVE_NATMC32_CMPXCHG_MB)
     ETHR_NATMC32_CMPXCHG_FALLBACK__(ETHR_NATMC32_FUNC__(cmpxchg_mb), var, aval, res = aval; aval |= val);
 #elif defined(ETHR_HAVE_NATMC32_CMPXCHG_WB)
-    ETHR_MEMBAR(ETHR_LoadLoad|ETHR_StoreLoad);
+    ETHR_MEMBAR_RMW_PRE_FULL_BARRIER__;
     ETHR_NATMC32_CMPXCHG_FALLBACK__(ETHR_NATMC32_FUNC__(cmpxchg_wb), var, aval, res = aval; aval |= val);
     ETHR_MEMBAR(ETHR_LoadLoad|ETHR_LoadStore|ETHR_StoreLoad|ETHR_StoreStore);
 #elif defined(ETHR_HAVE_NATMC32_CMPXCHG_RB)
-    ETHR_MEMBAR(ETHR_LoadLoad|ETHR_StoreLoad);
+    ETHR_MEMBAR_RMW_PRE_FULL_BARRIER__;
     ETHR_NATMC32_CMPXCHG_FALLBACK__(ETHR_NATMC32_FUNC__(cmpxchg_rb), var, aval, res = aval; aval |= val);
     ETHR_MEMBAR(ETHR_LoadStore|ETHR_StoreLoad|ETHR_StoreStore);
 #elif defined(ETHR_HAVE_NATMC32_CMPXCHG)
-    ETHR_MEMBAR(ETHR_LoadLoad|ETHR_StoreLoad);
+    ETHR_MEMBAR_RMW_PRE_FULL_BARRIER__;
     ETHR_NATMC32_CMPXCHG_FALLBACK__(ETHR_NATMC32_FUNC__(cmpxchg), var, aval, res = aval; aval |= val);
     ETHR_MEMBAR(ETHR_LoadLoad|ETHR_LoadStore|ETHR_StoreLoad|ETHR_StoreStore);
 #elif defined(ETHR_HAVE_NATMC32_CMPXCHG_RELB)
-    ETHR_MEMBAR(ETHR_LoadLoad|ETHR_StoreLoad);
+    ETHR_MEMBAR_RMW_PRE_FULL_BARRIER__;
     ETHR_NATMC32_CMPXCHG_FALLBACK__(ETHR_NATMC32_FUNC__(cmpxchg_relb), var, aval, res = aval; aval |= val);
     ETHR_MEMBAR(ETHR_LoadLoad|ETHR_LoadStore|ETHR_StoreLoad|ETHR_StoreStore);
 #elif defined(ETHR_HAVE_NATMC32_CMPXCHG_ACQB)
-    ETHR_MEMBAR(ETHR_LoadLoad|ETHR_StoreLoad);
+    ETHR_MEMBAR_RMW_PRE_FULL_BARRIER__;
     ETHR_NATMC32_CMPXCHG_FALLBACK__(ETHR_NATMC32_FUNC__(cmpxchg_acqb), var, aval, res = aval; aval |= val);
     ETHR_MEMBAR(ETHR_LoadLoad|ETHR_LoadStore|ETHR_StoreLoad|ETHR_StoreStore);
 #else
