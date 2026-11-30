@@ -1160,7 +1160,8 @@ extract_signature(Kind, Doc, State, F, A, Args) ->
 signature_strategy_doc_attr(Doc, _State, F, A, _Args) ->
    maybe
       false ?= Doc =:= none orelse Doc =:= hidden,
-      [MaybeSignature | Rest] = string:split(Doc, "\n"),
+      {MaybeSignature, Rest0} = string:take(Doc, [$\n, "\r\n"], true),
+      {_, Rest} = string:take(Rest0, [$\n, "\r\n"], false),
       {ok, Toks, _} ?= erl_scan:string(unicode:characters_to_list([MaybeSignature,"."])),
       {ok, [{call,_,{atom,_,F},SignatureArgs}]} ?= erl_parse:parse_exprs(Toks),
       A ?= length(SignatureArgs),
