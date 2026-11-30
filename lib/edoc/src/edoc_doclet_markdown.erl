@@ -194,7 +194,7 @@ source({Module, Name, Path}, App, Env, OkSet, ErrorFlag, Options0) ->
               case maps:get(ModuleAttrFilename, NewFiles, undefined) of
                   undefined ->
                       {ok, Bin} = file:read_file(ModuleAttrFilename),
-                      string:split(Bin, "\n", all);
+                      binary:split(Bin, <<"\n">>, [global]);
                   F -> F
               end),
 
@@ -288,7 +288,7 @@ convert([], [], [], Files) ->
     Cwd = proplists:get_value(cwd, maps:get(meta, Files), ""),
     {attribute, _, file, {Filename, _}} = lists:keyfind(file, 3, maps:get(ast, Files)),
     {ok, Bin} = file:read_file(filename:join(Cwd, Filename)),
-    Files#{ filename:join(Cwd, Filename) => string:split(Bin,"\n",all) };
+    Files#{ filename:join(Cwd, Filename) => binary:split(Bin, <<"\n">>, [global]) };
 convert(Lines, Acc, [], Files) ->
     Files#{ maps:get(filename, Files) => Lines ++ Acc};
 convert(Lines, Acc, [{{K,F,A}, 0, _, _, _} = E | T], Files) ->
@@ -335,7 +335,7 @@ convert(Lines, Acc, [{Kind, Anno, _Slogan, D, Meta} = E | T] = Docs, Files) ->
                     undefined -> Files;
                     _ -> Files#{ maps:get(filename, Files) => Lines ++ Acc }
                 end,
-            convert(string:split(Bin,"\n",all), [], Docs,
+            convert(binary:split(Bin, <<"\n">>, [global]), [], Docs,
                     NewFiles#{ current => erl_anno:file(Anno), filename => Filename })
     end.
 
