@@ -87,6 +87,7 @@
          kex_strict_msg_unknown/1,
          mlkem_wrong_guess_ignored/1,
          mlkem_invalid_ciphertext_disconnects/1,
+         mlkem_invalid_public_key_disconnects/1,
          dh_kexdh_init_e_out_of_bounds/1,
          gex_client_init_option_groups/1,
          gex_client_init_option_groups_file/1,
@@ -266,6 +267,7 @@ groups() ->
                 kex_strict_msg_unknown,
                 mlkem_wrong_guess_ignored,
                 mlkem_invalid_ciphertext_disconnects,
+                mlkem_invalid_public_key_disconnects,
                 dh_kexdh_init_e_out_of_bounds]},
      {service_requests, [], [bad_service_name,
 			     bad_long_service_name,
@@ -389,7 +391,8 @@ init_per_testcase(mlkem_wrong_guess_ignored, Config) ->
         true -> Config;
         false -> {skip, "ML-KEM-512 or ML-KEM-768 is not supported"}
     end;
-init_per_testcase(mlkem_invalid_ciphertext_disconnects, Config) ->
+init_per_testcase(TC, Config) when TC == mlkem_invalid_ciphertext_disconnects;
+                                   TC == mlkem_invalid_public_key_disconnects ->
     case lists:member(mlkem768, crypto:supports(kems)) of
         true -> Config;
         false -> {skip, "ML-KEM-768 is not supported"}
@@ -1945,6 +1948,32 @@ mlkem_invalid_ciphertext_disconnects(Config) ->
                     [Op, Reason, ssh_trpt_test_lib:format_msg(State)])
     after
         30000 -> ct:fail("Timed out waiting for the client disconnect")
+    end.
+
+%% Likewise at the server: a client public key of the wrong size must cause
+%% KEY_EXCHANGE_FAILED, as it does for the hybrid methods.
+mlkem_invalid_public_key_disconnects(Config0) ->
+    Kex = {preferred_algorithms, [{kex, ['mlkem768-sha256']}]},
+    Config = start_std_daemon(Config0, [Kex]),
+    try
+        {ok, _} =
+            ssh_trpt_test_lib:exec(
+              [{set_options, [print_ops, print_messages]},
+               {connect, ssh_test_lib:server_host(Config),
+                ssh_test_lib:server_port(Config),
+                [Kex,
+                 {silently_accept_hosts, true},
+                 {user_dir, ssh_test_lib:user_dir(Config)},
+                 {user_interaction, false}]},
+               receive_hello,
+               {send, hello},
+               {send, ssh_msg_kexinit},
+               {match, #ssh_msg_kexinit{_='_'}, receive_msg},
+               {send, #ssh_msg_kex_kem_init{
+                         c_init = binary:copy(<<0>>, ?MLKEM768_PUBLICKEY_SIZE - 1)}},
+               {match, disconnect(?SSH_DISCONNECT_KEY_EXCHANGE_FAILED), receive_msg}])
+    after
+        stop_std_daemon(Config)
     end.
 
 %% RFC 4253 §8 / RFC 4419 §3: a peer's DH value must satisfy 1 < e < p-1.

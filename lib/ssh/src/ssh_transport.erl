@@ -224,9 +224,6 @@ supported_algorithms(kex) ->
     select_crypto_supported(
       [
        {'mlkem768x25519-sha256',                [{kems, mlkem768}, {public_keys,ecdh}, {curves,x25519}, {hashs,sha256}]},
-       {'mlkem512-sha256',                      [{kems,mlkem512}, {hashs,sha256}]},
-       {'mlkem768-sha256',                      [{kems,mlkem768}, {hashs,sha256}]},
-       {'mlkem1024-sha384',                     [{kems,mlkem1024}, {hashs,sha384}]},
        {'curve25519-sha256',                    [{public_keys,ecdh}, {curves,x25519}, {hashs,sha256}]},
        {'curve25519-sha256@libssh.org',         [{public_keys,ecdh}, {curves,x25519}, {hashs,sha256}]},
        {'curve448-sha512',                      [{public_keys,ecdh}, {curves,x448},   {hashs,sha512}]},
@@ -241,7 +238,11 @@ supported_algorithms(kex) ->
        {'diffie-hellman-group-exchange-sha1',   [{public_keys,dh},   {hashs,sha}]},
        {'diffie-hellman-group1-sha1',           [{public_keys,dh},   {hashs,sha}]},
        {'mlkem768nistp256-sha256',              [{kems, mlkem768}, {public_keys,ecdh}, {curves,secp256r1}, {hashs,sha256}]},
-       {'mlkem1024nistp384-sha384',             [{kems, mlkem1024}, {public_keys,ecdh}, {curves,secp384r1}, {hashs,sha384}]}
+       {'mlkem1024nistp384-sha384',             [{kems, mlkem1024}, {public_keys,ecdh}, {curves,secp384r1}, {hashs,sha384}]},
+       %% Added last as draft-harrison-sshm-mlkem is still a draft
+       {'mlkem512-sha256',                      [{kems,mlkem512}, {hashs,sha256}]},
+       {'mlkem768-sha256',                      [{kems,mlkem768}, {hashs,sha256}]},
+       {'mlkem1024-sha384',                     [{kems,mlkem1024}, {hashs,sha384}]}
       ]);
 supported_algorithms(public_key) ->
     select_crypto_supported(
@@ -1086,29 +1087,31 @@ handle_kex_kem_init(#ssh_msg_kex_kem_init{c_init = C_init},
                                 opts = Opts}) ->
     Kem = kem(Kex),
     try
-        {K_pq_secret, S_reply} = crypto:encapsulate_key(Kem, C_init),
+        {K_pq_secret, S_ct} = crypto:encapsulate_key(Kem, C_init),
         true = byte_size(K_pq_secret) =:= 32,
-        true = byte_size(S_reply) =:= kem_ciphertext_size(Kem),
-        K_enc = <<?Ebinary(K_pq_secret)>>,
-        MyPrivHostKey = get_host_key(SignAlg, Opts),
-        MyPubHostKey = ssh_file:extract_public_key(MyPrivHostKey),
-        H = kex_hash(Ssh0, MyPubHostKey, sha(Kex),
-                     {kem, C_init, S_reply, K_enc}),
-        case sign(H, SignAlg, MyPrivHostKey, Ssh0) of
-            {ok, H_SIG} ->
-                {SshPacket, Ssh1} =
-                    ssh_packet(#ssh_msg_kex_kem_reply{
-                                  public_host_key = {MyPubHostKey, SignAlg},
-                                  s_reply = S_reply,
-                                  h_sig = H_SIG}, Ssh0),
-                {ok, SshPacket, Ssh1#ssh{shared_secret = K_enc,
-                                         exchanged_hash = H,
-                                         session_id = sid(Ssh1, H)}};
-            {error, unsupported_sign_alg} ->
-                ?DISCONNECT(?SSH_DISCONNECT_KEY_EXCHANGE_FAILED,
-                            io_lib:format("Unsupported algorithm ~p", [SignAlg],
-                                          [{chars_limit, ssh_lib:max_log_len(Ssh0)}]))
-        end
+        true = byte_size(S_ct) =:= kem_ciphertext_size(Kem),
+        {S_ct, <<?Ebinary(K_pq_secret)>>}
+    of
+        {S_reply, K_enc} ->
+            MyPrivHostKey = get_host_key(SignAlg, Opts),
+            MyPubHostKey = ssh_file:extract_public_key(MyPrivHostKey),
+            H = kex_hash(Ssh0, MyPubHostKey, sha(Kex),
+                         {kem, C_init, S_reply, K_enc}),
+            case sign(H, SignAlg, MyPrivHostKey, Ssh0) of
+                {ok, H_SIG} ->
+                    {SshPacket, Ssh1} =
+                        ssh_packet(#ssh_msg_kex_kem_reply{
+                                      public_host_key = {MyPubHostKey, SignAlg},
+                                      s_reply = S_reply,
+                                      h_sig = H_SIG}, Ssh0),
+                    {ok, SshPacket, Ssh1#ssh{shared_secret = K_enc,
+                                             exchanged_hash = H,
+                                             session_id = sid(Ssh1, H)}};
+                {error, unsupported_sign_alg} ->
+                    ?DISCONNECT(?SSH_DISCONNECT_KEY_EXCHANGE_FAILED,
+                                io_lib:format("Unsupported algorithm ~p", [SignAlg],
+                                              [{chars_limit, ssh_lib:max_log_len(Ssh0)}]))
+            end
     catch
         Class:Reason0:_Stacktrace ->
             Reason = ssh_lib:trim_reason(Reason0),
@@ -1126,20 +1129,22 @@ handle_kex_kem_reply(#ssh_msg_kex_kem_reply{public_host_key = PeerPubHostKey,
         true = Kem =:= kem(Kex),
         K_pq_secret = crypto:decapsulate_key(Kem, C_private, S_reply),
         true = byte_size(K_pq_secret) =:= 32,
-        K_enc = <<?Ebinary(K_pq_secret)>>,
-        H = kex_hash(Ssh0, PeerPubHostKey, sha(Kex),
-                     {kem, C_init, S_reply, K_enc}),
-        case verify_host_key(Ssh0, PeerPubHostKey, H, H_SIG) of
-            ok ->
-                {SshPacket, Ssh1} = ssh_packet(#ssh_msg_newkeys{}, Ssh0),
-                {ok, SshPacket, install_alg(snd, Ssh1#ssh{shared_secret = K_enc,
-                                                           exchanged_hash = H,
-                                                           session_id = sid(Ssh1, H)})};
-            Error ->
-                ?DISCONNECT(?SSH_DISCONNECT_KEY_EXCHANGE_FAILED,
-                            io_lib:format("ML-KEM reply failed. Verify host key: ~p", [Error],
-                                          [{chars_limit, ssh_lib:max_log_len(Ssh0)}]))
-        end
+        <<?Ebinary(K_pq_secret)>>
+    of
+        K_enc ->
+            H = kex_hash(Ssh0, PeerPubHostKey, sha(Kex),
+                         {kem, C_init, S_reply, K_enc}),
+            case verify_host_key(Ssh0, PeerPubHostKey, H, H_SIG) of
+                ok ->
+                    {SshPacket, Ssh1} = ssh_packet(#ssh_msg_newkeys{}, Ssh0),
+                    {ok, SshPacket, install_alg(snd, Ssh1#ssh{shared_secret = K_enc,
+                                                               exchanged_hash = H,
+                                                               session_id = sid(Ssh1, H)})};
+                Error ->
+                    ?DISCONNECT(?SSH_DISCONNECT_KEY_EXCHANGE_FAILED,
+                                io_lib:format("ML-KEM reply failed. Verify host key: ~p", [Error],
+                                              [{chars_limit, ssh_lib:max_log_len(Ssh0)}]))
+            end
     catch
         Class:Reason0:_Stacktrace ->
             Reason = ssh_lib:trim_reason(Reason0),
@@ -2456,7 +2461,7 @@ kex_alg_dependent({mlkem, C_init, S_reply, K_enc}) ->
     %% mlkem common
     <<?Ebinary(C_init), ?Ebinary(S_reply), K_enc/binary>>;
 kex_alg_dependent({kem, C_init, S_reply, K_enc}) ->
-    %% OQS OpenSSH encodes K_PQ as an SSH string in both H and key derivation.
+    %% pure mlkem, K_enc is K_PQ encoded as a string (draft-harrison-sshm-mlkem-03)
     <<?Ebinary(C_init), ?Ebinary(S_reply), K_enc/binary>>;
 kex_alg_dependent({Q_c, Q_s, K}) when is_binary(Q_c), is_binary(Q_s) ->
     %% ecdh

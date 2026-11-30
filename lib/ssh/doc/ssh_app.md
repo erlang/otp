@@ -440,16 +440,12 @@ The following RFCs are supported:
   in revision -08, when the corresponding ML-DSA parameter set is available
   from `crypto`. The algorithms are disabled by default.
 
-- [draft-harrison-sshm-mlkem](https://datatracker.ietf.org/doc/draft-harrison-sshm-mlkem/),
-  pure ML-KEM key exchange for SSH.
+- [draft-harrison-sshm-mlkem-03](https://datatracker.ietf.org/doc/html/draft-harrison-sshm-mlkem-03),
+  Module-Lattice Key Exchange in SSH.
 
   Comment: Implements mlkem512-sha256, mlkem768-sha256, and mlkem1024-sha384
-  as opt-in algorithms. The shared secret is encoded as an SSH string in the
-  exchange hash and key derivation, as in OQS OpenSSH.
-  In the version 2 of draft-harrison-sshm-mlkem there is a contradiction with
-  regards to the encoding of K_PQ (section 3 vs sections 3.1.1, 3.1.2 and 3.1.3).
-  The implementation follows what is specified in section 3, so K_PQ is encoded
-  as a string.
+  as specified in revision -03, when the corresponding ML-KEM parameter set is
+  available from `crypto`. The algorithms are disabled by default.
 
 ## See Also
 

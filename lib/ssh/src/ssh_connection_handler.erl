@@ -1501,13 +1501,6 @@ handle_packet_part_result({packet_decrypted, DecryptedBytes, EncryptedDataRest, 
                               {next_event, internal, Msg}
                              ]}
     catch
-        throw:{error, {kem_reply_invalid_size, Actual, Expected}} ->
-            {Shutdown, D} =
-                ?send_disconnect(?SSH_DISCONNECT_KEY_EXCHANGE_FAILED,
-                                 io_lib:format("Invalid ML-KEM ciphertext size ~B (expected ~B)",
-                                               [Actual, Expected]),
-                                 StateName, D1),
-            {stop, Shutdown, D};
         Class:Reason0:Stacktrace  ->
             Reason = ssh_lib:trim_reason(Reason0),
             DisconnectCode =
@@ -1515,6 +1508,10 @@ handle_packet_part_result({packet_decrypted, DecryptedBytes, EncryptedDataRest, 
                     {error, {mlkem_init_invalid_size, _, _}} ->
                         ?SSH_DISCONNECT_KEY_EXCHANGE_FAILED;
                     {error, {mlkem_reply_invalid_size, _, _}} ->
+                        ?SSH_DISCONNECT_KEY_EXCHANGE_FAILED;
+                    {error, {kem_init_invalid_size, _, _}} ->
+                        ?SSH_DISCONNECT_KEY_EXCHANGE_FAILED;
+                    {error, {kem_reply_invalid_size, _, _}} ->
                         ?SSH_DISCONNECT_KEY_EXCHANGE_FAILED;
                     _ ->
                         ?SSH_DISCONNECT_PROTOCOL_ERROR

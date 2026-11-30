@@ -26,6 +26,7 @@
 
 -include_lib("common_test/include/ct.hrl").
 -include_lib("public_key/include/public_key.hrl").
+-include("ssh.hrl").
 -include("ssh_transport.hrl").
 -include("ssh_test_lib.hrl").
 
@@ -52,6 +53,7 @@
          mlkem768_sha256/1,
          mlkem1024_sha384/1,
          mlkem_kex_message_sizes/1,
+         mlkem_reply_host_key_error/1,
          simple_connect/1,
          simple_exec/1,
          simple_exec_groups/0,
@@ -77,7 +79,7 @@ all() ->
      mlkem768nistp256_sha256, mlkem1024nistp384_sha384,
      mlkem_nist_message_sizes, mlkem_nist_secret_encoding,
      mlkem512_sha256, mlkem768_sha256, mlkem1024_sha384,
-     mlkem_kex_message_sizes |
+     mlkem_kex_message_sizes, mlkem_reply_host_key_error |
      [{group,C} || C <- tags()]].
 
 
@@ -266,6 +268,8 @@ init_per_testcase(mlkem768_sha256, Config) ->
     init_mlkem_test(mlkem768, sha256, Config);
 init_per_testcase(mlkem1024_sha384, Config) ->
     init_mlkem_test(mlkem1024, sha384, Config);
+init_per_testcase(mlkem_reply_host_key_error, Config) ->
+    init_mlkem_test(mlkem768, sha256, Config);
 init_per_testcase(sshd_simple_exec, Config) ->
     case proplists:get_value(tag_alg, Config) of
         {public_key, Algs} ->
@@ -586,6 +590,36 @@ check_kem_trailing_data(Message) ->
     catch
         error:function_clause -> ok;
         throw:{error, _} -> ok
+    end.
+
+%% A failed host key verification must be reported as such, not as a failed
+%% ML-KEM decapsulation.
+mlkem_reply_host_key_error(_Config) ->
+    {C_init, C_private} = crypto:generate_key(mlkem768, []),
+    {_Secret, Ciphertext} = crypto:encapsulate_key(mlkem768, C_init),
+    Ssh = #ssh{role = client,
+               c_version = "SSH-2.0-client",
+               s_version = "SSH-2.0-server",
+               c_keyinit = <<>>,
+               s_keyinit = <<>>,
+               opts = ssh_options:handle_options(client, []),
+               algorithms = #alg{kex = 'mlkem768-sha256', hkey = 'rsa-sha2-256'},
+               keyex_key = {mlkem768, C_init, C_private}},
+    %% The signature algorithm name does not match the negotiated host key
+    %% algorithm, so verify_host_key/4 returns {error,bad_signature_name}.
+    Reply = #ssh_msg_kex_kem_reply{
+               public_host_key = #'RSAPublicKey'{modulus = 3233, publicExponent = 17},
+               s_reply = Ciphertext,
+               h_sig = {"ssh-ed25519", <<>>}},
+    try ssh_transport:handle_kex_kem_reply(Reply, Ssh) of
+        Result -> ct:fail({unexpected_success, Result})
+    catch
+        throw:{keep_state_and_data,
+               [{next_event, internal,
+                 {send_disconnect, ?SSH_DISCONNECT_KEY_EXCHANGE_FAILED,
+                  Details, ssh_transport, _Line}}]} ->
+            "ML-KEM reply failed. Verify host key: {error,bad_signature_name}" =
+                lists:flatten(Details)
     end.
 
 %%--------------------------------------------------------------------
