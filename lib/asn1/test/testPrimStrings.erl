@@ -239,7 +239,7 @@ bit_string(Rules, Opts) ->
     bs_roundtrip('TransportLayerAddress', <<2#0110:4>>),
 
     case Rules of
-	ber -> ok;
+        ber -> ber_bs_unused_bits();
         jer -> ok;
 	_ -> per_bs_strings()
     end.
@@ -284,6 +284,44 @@ consistent_def_enc(Type, Vs0) ->
     %% All values should be recognized and encoded as the
     %% the default value (i.e. not encoded at all).
     _ = [{ok,Enc} = M:encode(Type, {Type,V}) || V <- Vs],
+    ok.
+
+%% X.690 8.6.2.2 and 8.6.2.3: the initial octet gives the number of
+%% unused bits in the final octet. It must be in the range 0 through 7,
+%% and it must be 0 if there are no subsequent octets. X.690 8.6.4:
+%% in a constructed encoding, only the last segment may have unused
+%% bits.
+
+ber_bs_unused_bits() ->
+    bs_decode('Bs1', <<3,1,0>>, <<>>),
+    bs_decode('Bs1', <<3,2,7,128>>, <<1:1>>),
+    bs_decode('Bs1', <<35,8,3,2,0,170,3,2,7,128>>, <<170,1:1>>),
+    bs_decode('Bs1', <<35,7,3,2,0,170,3,1,0>>, <<170>>),
+    bs_decode('Bs1', <<35,7,3,1,0,3,2,7,128>>, <<1:1>>),
+    bs_decode('Bs4', <<3,2,7,128>>, [su]),
+    bs_decode('Bs4', <<35,8,3,2,0,0,3,2,7,128>>, [{bit,8}]),
+
+    Invalid = [<<3,2,8,0>>,
+               <<3,2,8,128>>,
+               <<3,2,255,0>>,
+               <<3,1,1>>,
+               <<3,1,7>>,
+               <<35,8,3,2,1,0,3,2,7,128>>,
+               <<35,8,3,2,3,0,3,2,4,240>>,
+               <<35,8,3,2,0,170,3,2,8,128>>,
+               <<35,7,3,2,0,170,3,1,1>>,
+               <<35,8,3,2,4,240,3,2,4,240>>,
+               <<35,8,3,2,7,128,3,2,7,128>>],
+    _ = [bs_decode_error(Type, Encoded) ||
+            Type <- ['Bs1','Bs4'], Encoded <- Invalid],
+
+    %% The SIZE constraint must not hide an invalid unused bits count.
+    bs_decode_error('Bs7', <<3,5,8,1,2,3,4>>),
+    ok.
+
+bs_decode_error(Type, Encoded) ->
+    {error,{asn1,{{bitstring_unused_bits,_},_}}} =
+        'PrimStrings':decode(Type, Encoded),
     ok.
 
 %% The PER encoding rules requires that a BIT STRING with
