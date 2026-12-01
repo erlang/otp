@@ -121,7 +121,7 @@ ethr_native_atomic32_inc_return(ethr_native_atomic32_t *var)
 	"bne-	1b\n\t"
 	: "=&r"(tmp)
 	: "r"(&var->counter)
-	: "cc", "memory");
+        : "cc", "xer", "memory");
     return tmp;
 }
 
@@ -164,7 +164,7 @@ ethr_native_atomic32_dec_return(ethr_native_atomic32_t *var)
 	"bne-	1b\n\t"
 	: "=&r"(tmp)
 	: "r"(&var->counter)
-	: "cc", "memory");
+        : "cc", "xer", "memory");
     return tmp;
 }
 
@@ -360,8 +360,8 @@ ethr_native_atomic32_cmpxchg_acqb(ethr_native_atomic32_t *var,
     "bne	2f\n\t"
     "stwcx.	%1,0,%2\n\t"
     "bne-	1b\n\t"
-    "isync\n"
-    "2:"
+    "2:\t"
+    "isync\n" /* Acquire barrier also on failure */
     : "=&r"(old)
     : "r"(new), "r"(&var->counter), "r"(expected)
     : "cc", "memory");
