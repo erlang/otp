@@ -79,7 +79,7 @@ ethr_StoreStore__(void)
 static __inline__ void
 ethr_StoreLoad_StoreStore__(void)
 {
-    __asm__ __volatile__ ("membar #StoreLoad|StoreStore\n\t" : : : "memory");
+    __asm__ __volatile__ ("membar #StoreLoad|#StoreStore\n\t" : : : "memory");
 }
 
 #define ETHR_MEMBAR(B)					\
