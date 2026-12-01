@@ -1695,7 +1695,7 @@ static int create_worker(Worker *pworker, int save_que)
 	close(p1[0]);
 	close(p0[1]);
 	signal(SIGCHLD, SIG_IGN); 
-	return worker_loop();
+	_exit(worker_loop());
     }
 }
 
