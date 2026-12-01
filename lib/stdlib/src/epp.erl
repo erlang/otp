@@ -567,7 +567,9 @@ For details on what each `Option` does, see `t:option/0`.
       ErrorInfo :: erl_scan:error_info(),
       WarningInfo :: erl_scan:error_info(),
       Extra :: [{'encoding', source_encoding() | 'none'}],
-      OpenError :: file:posix() | badarg | system_limit.
+      OpenError :: file:posix() | badarg | system_limit
+                 | {'redefine', atom()} | {'redefine_predef', atom()}
+                 | {'bad', term()}.
 
 scan_file(Ifile, Options) ->
     case open([{name, Ifile}, extra | Options]) of
@@ -603,7 +605,9 @@ scan_file(Epp) ->
       PredefMacros :: macros(),
       Location :: erl_anno:location(),
       ErrorInfo :: erl_scan:error_info() | erl_parse:error_info(),
-      OpenError :: file:posix() | badarg | system_limit.
+      OpenError :: file:posix() | badarg | system_limit
+                 | {'redefine', atom()} | {'redefine_predef', atom()}
+                 | {'bad', term()}.
 
 parse_file(Ifile, Path, Predefs) ->
     parse_file(Ifile, [{includes, Path}, {macros, Predefs}]).
@@ -675,7 +679,9 @@ Parse a broken ram file:
       Location :: erl_anno:location(),
       ErrorInfo :: erl_scan:error_info() | erl_parse:error_info(),
       Extra :: [{'encoding', source_encoding() | 'none'}],
-      OpenError :: file:posix() | badarg | system_limit.
+      OpenError :: file:posix() | badarg | system_limit
+                 | {'redefine', atom()} | {'redefine_predef', atom()}
+                 | {'bad', term()}.
 
 parse_file(Ifile, Options) ->
     case open([{name, Ifile} | Options]) of
