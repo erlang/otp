@@ -207,6 +207,9 @@ band_bounds(_Config) ->
     any = beam_bounds:bounds('band', {-10,0}, {-1,10}),
     any = beam_bounds:bounds('band', {-20,-10}, {-1,10}),
 
+    {0,7} = beam_bounds:bounds('band', {0,7}, {0,'+inf'}),
+    {0,7} = beam_bounds:bounds('band', {0,'+inf'}, {0,7}),
+
     ok.
 
 bor_bounds(_Config) ->

@@ -153,6 +153,9 @@ bounds('band', R1, R2) ->
             Min = min_band(A, B, C, D),
             Max = max_band(A, B, C, D),
             {Min,Max};
+        {{A,B}, {C,D}} when is_integer(A), A >= 0,
+                            is_integer(C), C >= 0 ->
+            {0,inf_min(B, D)};
         {_, {C,D}} when is_integer(C), C >= 0 ->
             {0,D};
         {{A,B}, _} when is_integer(A), A >= 0 ->

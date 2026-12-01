@@ -143,6 +143,9 @@ integers(_Config) ->
     ?assertError({badmatch,-1}, do_integers_13(0)),
     ?assertError({badmatch,-18}, do_integers_13(17)),
 
+    {0} = do_integers_14(id(15), id(<<16#ff>>)),
+    {7} = do_integers_14(id(15), id(<<16#0e>>)),
+
     ok.
 
 do_integers_1(B0) ->
@@ -254,6 +257,12 @@ do_integers_13_2(X) when is_integer(X), -64 < X, X < 64 ->
 do_integers_13_3(X) when is_integer(X), -64 < X, X < 64 ->
     X = bnot X,
     X + 1.
+
+do_integers_14(N, <<K:4, X:3, _:1>>) when is_integer(N), N >= 15 ->
+    do_integers_14_1(X band (N - K)).
+
+do_integers_14_1(Y) ->
+    {Y}.
 
 numbers(_Config) ->
     Int = id(42),
