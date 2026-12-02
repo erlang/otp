@@ -212,6 +212,7 @@ certify(internal, #server_key_exchange{exchange_keys = Keys},
                                               public_key_info = PubKeyInfo} = HsEnv,
                connection_env = #connection_env{negotiated_version = Version},
                session = Session,
+               ssl_options = SslOpts,
 	       connection_states = ConnectionStates} = State)
   when KexAlg == dhe_dss;
        KexAlg == dhe_rsa;
@@ -233,6 +234,11 @@ certify(internal, #server_key_exchange{exchange_keys = Keys},
     HashSign = tls_dtls_gen_connection:negotiated_hashsign(Params#server_key_params.hashsign,
                                                            KexAlg, PubKeyInfo,
                                                            ssl:tls_version(Version)),
+
+    %% RFC 5246 sec 7.4.1.4.1 and RFC 9155 sec 5: the server must sign with a
+    %% hash/signature algorithm that this client offered in signature_algs.
+    ok = assert_offered_signature_algorithm(KexAlg, HashSign, SslOpts,
+                                            ssl:tls_version(Version)),
 
     case tls_dtls_gen_connection:is_anonymous(KexAlg) of
 	true ->
@@ -855,6 +861,23 @@ session_handle_params(#server_ecdh_params{curve = ECCurve}, Session) ->
     Session#session{ecc = ECCurve};
 session_handle_params(_, Session) ->
     Session.
+
+%% Anonymous key exchanges have no signature to check.
+assert_offered_signature_algorithm(KexAlg, HashSign, SslOpts, Version) ->
+    case tls_dtls_gen_connection:is_anonymous(KexAlg) of
+        true ->
+            ok;
+        false ->
+            SupportedHashSigns = maps:get(signature_algs, SslOpts, undefined),
+            case ssl_handshake:server_key_signature_algorithm(HashSign,
+                                                              SupportedHashSigns,
+                                                              Version) of
+                valid ->
+                    ok;
+                #alert{} = Alert ->
+                    throw(Alert)
+            end
+    end.
 
 maybe_register_session(#{verify := verify_peer,
                          reuse_sessions := Reuse} = SslOpts,

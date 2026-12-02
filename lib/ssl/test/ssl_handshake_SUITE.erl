@@ -60,6 +60,7 @@
          server_key_exchange_signature_not_sha1_connection/1,
          drop_md5_rsa_signature_algorithm_tls_1_2/1,
          reject_cert_verify_bad_sign_algo_tls_1_2/1,
+         reject_server_key_bad_sign_algo_tls_1_2/1,
          drop_unassigned_signature_algorithms/1,
          drop_undecodable_certificate_authorities/1,
          reject_truncated_certificate_entry/1,
@@ -85,6 +86,7 @@ all() -> [
           server_key_exchange_signature_not_sha1_connection,
           drop_md5_rsa_signature_algorithm_tls_1_2,
           reject_cert_verify_bad_sign_algo_tls_1_2,
+          reject_server_key_bad_sign_algo_tls_1_2,
           drop_unassigned_signature_algorithms,
           drop_undecodable_certificate_authorities,
           reject_truncated_certificate_entry,
@@ -637,6 +639,48 @@ reject_cert_verify_bad_sign_algo_tls_1_2(_Config) ->
         ssl_handshake:certificate_verify_signature_algorithm({md5sha, rsa}, undefined, ?TLS_1_1),
     ok.
 
+
+reject_server_key_bad_sign_algo_tls_1_2(_Config) ->
+    %% RFC 5246 7.4.1.4.1 and RFC 9155 sec 5: a (D)TLS-1.2 client receiving a
+    %% ServerKeyExchange signed with a hash/signature algorithm it did not
+    %% offer (in particular MD5 or SHA-1, which are excluded from the default
+    %% signature_algs) must abort with illegal_parameter. The TLS/DTLS
+    %% client calls ssl_handshake:server_key_signature_algorithm/3 before it
+    %% verifies the signature; this test exercises that decision function.
+    %%
+    %% The client's list = the default signature_algs (no SHA-1/MD5).
+    Supported = tls_v1:default_signature_algs([?TLS_1_2]),
+
+    %% A ServerKeyExchange claiming MD5/RSA, SHA-1/RSA or SHA-1/ECDSA is rejected ...
+    #alert{level = ?FATAL, description = ?ILLEGAL_PARAMETER} =
+        ssl_handshake:server_key_signature_algorithm({md5, rsa}, Supported, ?TLS_1_2),
+    #alert{description = ?ILLEGAL_PARAMETER} =
+        ssl_handshake:server_key_signature_algorithm({sha, rsa}, Supported, ?TLS_1_2),
+    #alert{description = ?ILLEGAL_PARAMETER} =
+        ssl_handshake:server_key_signature_algorithm({sha, ecdsa}, Supported, ?TLS_1_2),
+    %% ... also a hash that is strong but was not offered
+    #alert{description = ?ILLEGAL_PARAMETER} =
+        ssl_handshake:server_key_signature_algorithm({sha256, rsa}, [{sha384, rsa}], ?TLS_1_2),
+
+    %% ... while offered algorithms are accepted, also in the TLS-1.2 form
+    %% that a scheme such as rsa_pss_rsae_sha256 is negotiated as
+    valid =
+        ssl_handshake:server_key_signature_algorithm({sha256, rsa}, Supported, ?TLS_1_2),
+    valid =
+        ssl_handshake:server_key_signature_algorithm({sha256, ecdsa}, Supported, ?TLS_1_2),
+    valid =
+        ssl_handshake:server_key_signature_algorithm({sha256, rsa_pss_rsae}, Supported, ?TLS_1_2),
+
+    %% ... and if the client explicitly offered SHA-1 (deliberate opt-in)
+    %% a SHA-1 signature is not a violation.
+    OptIn = Supported ++ [{sha, rsa}],
+    valid =
+        ssl_handshake:server_key_signature_algorithm({sha, rsa}, OptIn, ?TLS_1_2),
+
+    %% Pre-TLS-1.2 (fixed md5sha construct, nothing negotiated) is unaffected.
+    valid =
+        ssl_handshake:server_key_signature_algorithm({md5sha, rsa}, undefined, ?TLS_1_1),
+    ok.
 
 drop_unassigned_signature_algorithms(_Config) ->
     %% Be sure the algo is unsupported
