@@ -143,6 +143,9 @@ integers(_Config) ->
     ?assertError({badmatch,-1}, do_integers_13(0)),
     ?assertError({badmatch,-18}, do_integers_13(17)),
 
+    minus_one = do_integers_15(id(-1)),
+    {other,-8} = do_integers_15(id(0)),
+
     ok.
 
 do_integers_1(B0) ->
@@ -254,6 +257,12 @@ do_integers_13_2(X) when is_integer(X), -64 < X, X < 64 ->
 do_integers_13_3(X) when is_integer(X), -64 < X, X < 64 ->
     X = bnot X,
     X + 1.
+
+do_integers_15(X) when is_integer(X), -8 =< X, X =< 0 ->
+    case X bor -8 of
+        -1 -> minus_one;
+        Y -> {other,Y}
+    end.
 
 numbers(_Config) ->
     Int = id(42),
