@@ -621,7 +621,7 @@ handle_request(State = #state{unicode = U, cols = W, rows = R}, redraw_prompt_pr
                             _ -> cols(State#state.buffer_before, U) + cols(State#state.buffer_after,U)
                           end,
                           ERow = State#state.buffer_expand_row,
-                            BufferExpandLines = string:split(BufferExpand, "\n", all),
+                            BufferExpandLines = string:split(BufferExpand, "\r\n", all),
                             InputRows = (cols_multiline([State#state.buffer_before ++ State#state.buffer_after], W, U) div W),
                             ExpandRows = (cols_multiline(BufferExpandLines, W, U) div W),
                             ExpandRowsLimit = case State#state.buffer_expand_limit of
@@ -643,7 +643,7 @@ handle_request(State = #state{unicode = U, cols = W, rows = R}, redraw_prompt_pr
                                             _ -> [BEIVHalf]
                                         end,
                                         ExpandInView = lists:reverse(BEIVHalf1++BufferExpandLinesInViewRev),
-                                        ["\r\n",lists:join("\n", ExpandInView ++ [StatusLine])];
+                                        ["\r\n",lists:join("\r\n", ExpandInView ++ [StatusLine])];
                                 false ->
                                     ["\r\n",BufferExpand]
                                 end,
@@ -657,7 +657,7 @@ handle_request(State = #state{ buffer_expand = Expand, buffer_expand_row = ERow,
     %% Get number of Lines in terminal window
     BufferExpandLines = case Expand of
         undefined -> [];
-        _ -> string:split(Expand, "\n", all)
+        _ -> string:split(Expand, "\r\n", all)
     end,
     ExpandRows = (cols_multiline(BufferExpandLines, W, U) div W),
     InputRows = (cols_multiline([State#state.buffer_before ++ State#state.buffer_after], W, U) div W),
@@ -1228,12 +1228,12 @@ insert_buf(State, Bin, LineAcc, Acc) ->
                     %% buffer that we step over
                     insert_buf(State, AnsiRest, [Ansi | LineAcc], Acc)
             end;
-        [NLCR | Rest] when NLCR =:= $\n; NLCR =:= $\r ->
+        [NLCR | Rest] when NLCR =:= $\n; NLCR =:= $\r; NLCR =:= "\r\n" ->
             Tail =
-                if NLCR =:= $\n ->
-                        <<$\r,$\n>>;
+                if NLCR =:= $\r ->
+                        <<$\r>>;
                    true ->
-                        <<$\r>>
+                        <<$\r,$\n>>
                 end,
             if State#state.buffer_expand =:= undefined ->
                     CurrentLine = lists:reverse(State#state.buffer_before),
