@@ -429,9 +429,9 @@ wake_poller(ErtsPollSet *ps, int interrupted)
     int wake;
     erts_aint32_t wakeup_state;
     if (!interrupted)
-        wakeup_state = erts_atomic32_cmpxchg_relb(&ps->wakeup_state,
-                                                  ERTS_POLL_WOKEN,
-                                                  ERTS_POLL_NOT_WOKEN);
+        wakeup_state = erts_atomic32_cmpxchg_mb(&ps->wakeup_state,
+                                                ERTS_POLL_WOKEN,
+                                                ERTS_POLL_NOT_WOKEN);
     else
         wakeup_state = erts_atomic32_xchg_relb(&ps->wakeup_state,
                                                ERTS_POLL_WOKEN_INTR);
