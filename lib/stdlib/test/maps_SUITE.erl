@@ -563,6 +563,18 @@ t_iterator_2(Config) when is_list(Config) ->
     [{-1, c}, {0, d}, {-1.0, a}, {0.0, b}] = maps:to_list(OrdIter4),
     ok = iterator_2_check_order(M4, ordered, reversed),
 
+    %% Map keys with atom keys. Small maps store atom keys by atom
+    %% index, so true is stored before ab, but they are ordered by
+    %% their values in the term order of their keys: ab before true.
+
+    K5a = #{ab => 0, true => 1},
+    K5b = #{ab => 1, true => 0},
+    K5c = #{ab => 1.0, true => 0},
+    M5 = #{K5c => c, K5b => b, K5a => a},
+    [{K5a, a}, {K5b, b}, {K5c, c}] = maps:to_list(maps:iterator(M5, ordered)),
+    [{K5c, c}, {K5b, b}, {K5a, a}] = maps:to_list(maps:iterator(M5, reversed)),
+    ok = iterator_2_check_order(M5, ordered, reversed),
+
     ok.
 
 iterator_2_option_to_fun(ordered) ->

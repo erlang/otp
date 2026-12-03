@@ -1974,11 +1974,13 @@ tailrecur_ne:
                         if (i == 0) {
                             goto pop_next;
                         }
-                        if (exact) {
+                        if (exact && eq_only) {
 			    /*
 			     * We only care about equality so we can compare
 			     * the maps as two term arrays where the first
-			     * element pair are the key tuples.
+			     * element pair are the key tuples. Their order
+			     * is not term order, as atom keys are sorted by
+			     * atom index.
 			     */
                             aa = &afm->keys;
                             bb = &bfm->keys;
