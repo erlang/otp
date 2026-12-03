@@ -2390,7 +2390,10 @@ ssh_dbg_on(alive) ->
     dbg:tpl(?MODULE, triggered_alive, 4, x);
 ssh_dbg_on(connections) -> dbg:tp(?MODULE,  init, 1, x),
                            ssh_dbg_on(terminate);
-ssh_dbg_on(connection_events) -> dbg:tp(?MODULE,   handle_event, 4, x);
+ssh_dbg_on(connection_events) -> dbg:tp(?MODULE,   handle_event, 4, x),
+                                 dbg:tpl(?MODULE, handle_packet_part_result, 3,
+                                         [{[{packet_decrypted,'_','_','_'}, {key_exchange,server,'_'}, '_'],
+                                           [], []}]);
 ssh_dbg_on(connection_handshake) -> dbg:tpl(?MODULE, handshake, 3, x);
 ssh_dbg_on(renegotiation) -> dbg:tpl(?MODULE,   init_renegotiate_timers, 3, x),
                              dbg:tpl(?MODULE,   pause_renegotiate_timers, 3, x),
@@ -2425,7 +2428,8 @@ ssh_dbg_off(renegotiation) -> dbg:ctpl(?MODULE,   init_renegotiate_timers, 3),
                               dbg:ctpl(?MODULE,   check_data_rekeying_dbg, 2),
                               dbg:ctpl(?MODULE,   start_rekeying, 2),
                               dbg:ctpg(?MODULE,   renegotiate, 1);
-ssh_dbg_off(connection_events) -> dbg:ctpg(?MODULE, handle_event, 4);
+ssh_dbg_off(connection_events) -> dbg:ctpg(?MODULE, handle_event, 4),
+                                  dbg:ctpl(?MODULE, handle_packet_part_result, 3);
 ssh_dbg_off(connection_handshake) -> dbg:ctpl(?MODULE, handshake, 3);
 ssh_dbg_off(connections) -> dbg:ctpg(?MODULE, init, 1),
                             ssh_dbg_off(terminate).
@@ -2509,6 +2513,15 @@ ssh_dbg_format(connection_events, {return_from, {?MODULE,handle_event,4}, Ret}) 
     ["Connection event result\n",
      io_lib:format("~p~n", [ssh_dbg:reduce_state(Ret, #data{})])
     ];
+ssh_dbg_format(connection_events, {call, {?MODULE,handle_packet_part_result,
+                                          [{packet_decrypted, <<Op,_/binary>>, _, _}, State,
+                                           #data{ssh_params = #ssh{ignore_initial_kex_message = true}}]}})
+  when Op >= 30, Op =< 49 ->
+    ["Connection event - Dropped message due to incorrect guess\n",
+     io_lib:format("Message number: ~p~nState: ~p~n", [Op, State])
+    ];
+ssh_dbg_format(connection_events, {call, {?MODULE,handle_packet_part_result,_}}) ->
+    skip;
 
 ssh_dbg_format(tcp, {call, {?MODULE,handle_event, [info, {tcp,Sock,TcpData}, State, _Data]}}) ->
     ["TCP stream data arrived\n",
