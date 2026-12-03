@@ -918,7 +918,7 @@ void lcnt_retain_carrier__(erts_lcnt_lock_info_carrier_t *carrier) {
 
 ERTS_GLB_INLINE
 void lcnt_release_carrier__(erts_lcnt_lock_info_carrier_t *carrier) {
-    ethr_sint_t count = ethr_atomic_dec_read_relb(&carrier->ref_count);
+    ethr_sint_t count = ethr_atomic_dec_read_mb(&carrier->ref_count);
 
     ASSERT(count >= 0);
 

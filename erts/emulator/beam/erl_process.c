@@ -3035,7 +3035,7 @@ sched_prep_spin_wait(ErtsSchedulerSleepInfo *ssi)
     do {
         nflgs = (xflgs & ERTS_SSI_FLG_MSB_EXEC);
         nflgs |= ERTS_SSI_FLG_SLEEPING|ERTS_SSI_FLG_WAITING;
-	oflgs = erts_atomic32_cmpxchg_acqb(&ssi->flags, nflgs, xflgs);
+        oflgs = erts_atomic32_cmpxchg_mb(&ssi->flags, nflgs, xflgs);
 	if (oflgs == xflgs)
 	    return nflgs;
 	xflgs = oflgs;
@@ -3052,7 +3052,7 @@ sched_prep_cont_spin_wait(ErtsSchedulerSleepInfo *ssi)
     erts_aint32_t xflgs = ERTS_SSI_FLG_WAITING;
 
     do {
-	oflgs = erts_atomic32_cmpxchg_acqb(&ssi->flags, nflgs, xflgs);
+        oflgs = erts_atomic32_cmpxchg_mb(&ssi->flags, nflgs, xflgs);
 	if (oflgs == xflgs)
 	    return nflgs;
 	xflgs = oflgs;
@@ -3127,8 +3127,8 @@ static void
 thr_prgr_prep_wait(void *vssi)
 {
     ErtsSchedulerSleepInfo *ssi = (ErtsSchedulerSleepInfo *) vssi;
-    erts_atomic32_read_bor_acqb(&ssi->flags,
-				    ERTS_SSI_FLG_SLEEPING);
+    erts_atomic32_read_bor_mb(&ssi->flags,
+                                  ERTS_SSI_FLG_SLEEPING);
 }
 
 static void
@@ -7374,7 +7374,7 @@ sched_prep_spin_suspended(ErtsSchedulerSleepInfo *ssi, erts_aint32_t xpct)
     erts_aint32_t xflgs = xpct;
 
     do {
-	oflgs = erts_atomic32_cmpxchg_acqb(&ssi->flags, nflgs, xflgs);
+        oflgs = erts_atomic32_cmpxchg_mb(&ssi->flags, nflgs, xflgs);
 	if (oflgs == xflgs)
 	    return nflgs;
 	xflgs = oflgs;
