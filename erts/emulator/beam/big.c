@@ -4292,7 +4292,8 @@ BIF_RETTYPE erts_internal_list_to_integer_2(BIF_ALIST_2)
     while (is_list(list)) {     /* Skip zero digits */
         Eterm *list_ptr = list_val(list);
 
-        if (is_not_small(CAR(list_ptr))) {
+        /* Only bytes are characters; c would truncate larger integers. */
+        if (!is_byte(CAR(list_ptr))) {
             break;
         }
         c = unsigned_val(CAR(list_ptr));
@@ -4325,7 +4326,7 @@ BIF_RETTYPE erts_internal_list_to_integer_2(BIF_ALIST_2)
     n = 0;
     digits_per_small = get_digits_per_small(base);
     while (n <= digits_per_small) {
-        if (is_not_small(CAR(list_val(list)))) {
+        if (!is_byte(CAR(list_val(list)))) {
             break;
         }
         c = unsigned_val(CAR(list_val(list)));
