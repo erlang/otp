@@ -689,8 +689,8 @@ aborted_proc2port_data(Port *pp, ErlDrvSizeT size)
 
     bpq = pp->sched.taskq.bpq;
 
-    qsz = (ErlDrvSizeT) erts_atomic_add_read_acqb(&bpq->size,
-						      (erts_aint_t) -size);
+    qsz = (ErlDrvSizeT) erts_atomic_add_read_mb(&bpq->size,
+                                                    (erts_aint_t) -size);
     ASSERT(qsz + size > qsz);
     flags = erts_atomic32_read_nob(&pp->sched.flags);
     ASSERT(pp->sched.taskq.bpq);
@@ -716,8 +716,8 @@ dequeued_proc2port_data(Port *pp, ErlDrvSizeT size)
 
     bpq = pp->sched.taskq.bpq;
 
-    qsz = (ErlDrvSizeT) erts_atomic_add_read_acqb(&bpq->size,
-						      (erts_aint_t) -size);
+    qsz = (ErlDrvSizeT) erts_atomic_add_read_mb(&bpq->size,
+                                                    (erts_aint_t) -size);
     ASSERT(qsz + size > qsz);
     flags = erts_atomic32_read_nob(&pp->sched.flags);
     if (!(flags & ERTS_PTS_FLG_BUSY_PORT_Q))
@@ -742,8 +742,8 @@ enqueue_proc2port_data(Port *pp,
 	    ASSERT(qsz - size < qsz);
 
 	    if (!(flags & ERTS_PTS_FLG_BUSY_PORT_Q) && qsz > bpq->high) {
-		flags = erts_atomic32_read_bor_acqb(&pp->sched.flags,
-							ERTS_PTS_FLG_BUSY_PORT_Q);
+                flags = erts_atomic32_read_bor_mb(&pp->sched.flags,
+                                                      ERTS_PTS_FLG_BUSY_PORT_Q);
 		flags |= ERTS_PTS_FLG_BUSY_PORT_Q;
 		qsz = (ErlDrvSizeT) erts_atomic_read_acqb(&bpq->size);
 		if (qsz < (ErlDrvSizeT) erts_atomic_read_nob(&bpq->low)) {
