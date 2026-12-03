@@ -119,21 +119,12 @@ consult_string(String) ->
             consult_tokens(Tokens)
     end.
 
+%% The file contains a single Erlang term, as documented. It is parsed
+%% as data and never evaluated, so a file can not run code.
 consult_tokens(Tokens) ->
-    case erl_parse:parse_exprs(Tokens) of
+    case erl_parse:parse_term(Tokens) of
+        {ok, Term} ->
+            Term;
         {error, Info} ->
-            error({bad_ssl_dist_optfile, {parse_error, Info}});
-        {ok, [Expr]} ->
-            consult_expr(Expr);
-        {ok, Other} ->
-            error({bad_ssl_dist_optfile, {parse_error, Other}})
-    end.
-
-consult_expr(Expr) ->
-    {value, Value, Bs} = erl_eval:expr(Expr, erl_eval:new_bindings()),
-    case erl_eval:bindings(Bs) of
-        [] ->
-            Value;
-        Other ->
-            error({bad_ssl_dist_optfile, {bindings, Other}})
+            error({bad_ssl_dist_optfile, {parse_error, Info}})
     end.
