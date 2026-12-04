@@ -45,8 +45,9 @@ typedef struct {
 typedef struct {
     erts_rwmtx_t lock; /* The lock for this base node */
     TreeDbTerm *root; /* The root of the sequential tree */
-    erts_atomic_t lock_statistics erts_align_attribute(ERTS_CACHE_LINE_SIZE);
     ErtsThrPrgrLaterOp free_item; /* Used when freeing using thread progress */
+    /* Written by contenders without the lock: keep it away from lock and root */
+    erts_atomic_t lock_statistics;
 
     char end_of_struct__;
 } DbTableCATreeBaseNode;
