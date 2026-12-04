@@ -88,6 +88,10 @@
          hmac_update/0,
          hmac_update/1,
          info/1,
+         mac_after_final/0,
+         mac_after_final/1,
+         mac_concurrent_access/0,
+         mac_concurrent_access/1,
          mod_pow/0,
          mod_pow/1,
          no_aead_ng/0,
@@ -226,6 +230,8 @@ all() ->
      cipher_info,
      hash_info,
      hash_equals,
+     mac_after_final,
+     mac_concurrent_access,
      pbkdf2_hmac,
      pbkdf2_hmac_invalid_input
     ].
@@ -1555,6 +1561,168 @@ hash_info(Config) when is_list(Config) ->
     {'EXIT',_} = (catch crypto:hash_info(not_a_hash)),
     lists:foreach(fun(H) -> crypto:hash_info(H) end,
         proplists:get_value(hashs, crypto:supports())).
+
+%%--------------------------------------------------------------------
+mac_after_final() ->
+    [{doc, "mac_update/2 and mac_final/1 on an already finalized "
+      "mac state shall raise badarg"}].
+mac_after_final(Config) when is_list(Config) ->
+    Cases = mac_variants(),
+    ct:log("Testing ~p mac variants:~n~p",
+           [length(Cases), [{T, S} || {T, S, _} <- Cases]]),
+    case lists:flatmap(fun mac_after_final_check/1, Cases) of
+        [] ->
+            ok;
+        Failures ->
+            ct:fail({mac_after_final, Failures})
+    end.
+
+mac_variants() ->
+    Macs = crypto:supports(macs),
+    Hmacs = [{hmac, H, <<"key">>}
+             || lists:member(hmac, Macs),
+                H <- crypto:supports(hashs),
+                not lists:member(H, [shake128, shake256])],
+    Cmacs = [{cmac, C, cmac_key(C)}
+             || lists:member(cmac, Macs),
+                C <- crypto:supports(ciphers),
+                maps:get(mode, crypto:cipher_info(C)) =:= cbc_mode],
+    Poly1305 = [{poly1305, undefined, <<0:256>>}
+                || lists:member(poly1305, Macs)],
+    Hmacs ++ Cmacs ++ Poly1305.
+
+mac_after_final_check({Type, SubType, Key}) ->
+    State0 = crypto:mac_init(Type, SubType, Key),
+    State = crypto:mac_update(State0, <<"some data">>),
+    _ = crypto:mac_final(State),
+    [{Type, SubType, F, R}
+     || {F, Fun} <- [{mac_update, fun() -> crypto:mac_update(State, <<"more">>) end},
+                     {mac_final,  fun() -> crypto:mac_final(State) end}],
+        R <- [mac_expect_badarg(Fun)],
+        R =/= ok].
+
+mac_expect_badarg(Fun) ->
+    try Fun() of
+        Result -> {no_exception, Result}
+    catch
+        error:badarg -> ok;
+        error:{badarg, _, _} -> ok;
+        Class:Reason -> {Class, Reason}
+    end.
+
+%%--------------------------------------------------------------------
+mac_concurrent_access() ->
+    [{doc, "Concurrent mac_update/2 and mac_final/1 calls on a shared "
+      "mac state are serialized and never crash"}].
+mac_concurrent_access(Config) when is_list(Config) ->
+    Cases = mac_variants(),
+    ct:log("Testing ~p mac variants:~n~p",
+           [length(Cases), [{T, S} || {T, S, _} <- Cases]]),
+    case lists:flatmap(fun mac_concurrent_check/1, Cases) of
+        [] ->
+            ok;
+        Failures ->
+            ct:fail({mac_concurrent_access, Failures})
+    end.
+
+-define(MAC_PROCS, 8).
+
+mac_concurrent_check({Type, SubType, _Key} = Variant) ->
+    Small = list_to_binary(lists:seq(1, 37)),
+    %% Above MAX_BYTES_TO_NIF, so mac_update/2 runs on a dirty scheduler
+    Big = binary:copy(Small, 541),
+    [{Type, SubType, Check, Detail}
+     || {Check, Detail} <- mac_concurrent_updates(Variant, Small, 200)
+                         ++ mac_concurrent_updates(Variant, Big, 5)
+                         ++ mac_concurrent_finals(Variant)
+                         ++ mac_concurrent_update_final(Variant, Small)
+                         ++ mac_concurrent_update_final(Variant, Big),
+        Detail =/= ok].
+
+mac_concurrent_updates({Type, SubType, Key}, Chunk, Iter) ->
+    State = crypto:mac_init(Type, SubType, Key),
+    Results = mac_collect(
+                mac_spawn(?MAC_PROCS,
+                          fun() ->
+                                  [State = crypto:mac_update(State, Chunk)
+                                   || _ <- lists:seq(1, Iter)],
+                                  ok
+                          end)),
+    Expected = crypto:mac(Type, SubType, Key,
+                          binary:copy(Chunk, ?MAC_PROCS * Iter)),
+    Check = {updates, byte_size(Chunk)},
+    case lists:usort(Results) of
+        [ok] ->
+            case crypto:mac_final(State) of
+                Expected -> [{Check, ok}];
+                Other -> [{Check, {expected, Expected, got, Other}}]
+            end;
+        _ ->
+            [{Check, {process_results, Results}}]
+    end.
+
+mac_concurrent_finals({Type, SubType, Key}) ->
+    Data = <<"some data">>,
+    State = crypto:mac_update(crypto:mac_init(Type, SubType, Key), Data),
+    Expected = crypto:mac(Type, SubType, Key, Data),
+    Results = mac_collect(
+                mac_spawn(?MAC_PROCS,
+                          fun() -> mac_badarg(fun() -> crypto:mac_final(State) end) end)),
+    case lists:partition(fun is_binary/1, Results) of
+        {[Expected], Rest} ->
+            case lists:usort(Rest) of
+                [badarg] -> [{finals, ok}];
+                _ -> [{finals, {results, Results}}]
+            end;
+        _ ->
+            [{finals, {expected_one, Expected, results, Results}}]
+    end.
+
+mac_concurrent_update_final({Type, SubType, Key}, Chunk) ->
+    State = crypto:mac_init(Type, SubType, Key),
+    Parent = self(),
+    Updaters = mac_spawn(?MAC_PROCS,
+                         fun() -> mac_update_until_badarg(Parent, State, Chunk, 0) end),
+    [receive {Pid, updating} -> ok end || {Pid, _} <- Updaters],
+    Final = mac_badarg(fun() -> crypto:mac_final(State) end),
+    Results = mac_collect(Updaters),
+    Check = {update_final, byte_size(Chunk)},
+    case {is_binary(Final), [R || R <- Results, not is_integer(R)]} of
+        {true, []} -> [{Check, ok}];
+        _ -> [{Check, {final, Final, updaters, Results}}]
+    end.
+
+mac_update_until_badarg(Parent, State, Chunk, N) ->
+    N =:= 1 andalso (Parent ! {self(), updating}),
+    case mac_badarg(fun() -> crypto:mac_update(State, Chunk) end) of
+        State -> mac_update_until_badarg(Parent, State, Chunk, N + 1);
+        badarg -> N
+    end.
+
+mac_badarg(Fun) ->
+    try Fun()
+    catch
+        error:badarg -> badarg;
+        error:{badarg, _, _} -> badarg
+    end.
+
+mac_spawn(N, Fun) ->
+    Procs = [spawn_monitor(fun() ->
+                                   receive go -> ok end,
+                                   exit({result, Fun()})
+                           end)
+             || _ <- lists:seq(1, N)],
+    [Pid ! go || {Pid, _} <- Procs],
+    Procs.
+
+mac_collect(Procs) ->
+    [receive
+         {'DOWN', Ref, process, Pid, {result, Result}} -> Result;
+         {'DOWN', Ref, process, Pid, Reason} -> {crashed, Reason}
+     after 60000 ->
+             ct:fail({mac_collect, timeout, Pid})
+     end
+     || {Pid, Ref} <- Procs].
 
 %%--------------------------------------------------------------------
 %% Internal functions ------------------------------------------------
