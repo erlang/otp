@@ -733,6 +733,21 @@ t_string_to_integer(Config) when is_list(Config) ->
                       ?assertError(badarg, list_to_integer(Value))
 		  end,["1.0"," 1"," -1","","+"]),
 
+    %% Only bytes are characters: no other integer may pass for the
+    %% character in its low byte, as 305 (16#131) would for $1.
+    lists:foreach(fun({Value,Base}) ->
+                      ?assertError(badarg, list_to_integer(Value, Base))
+		  end,
+                  [{[$1 + 256],10}, {[$0 + 256, $5],10}, {[$1, $1 - 256],10},
+                   {[$1, $0 + 256],10}, {[$1 + 1024],10}, {[$f + 256],16},
+                   {[$z - 256],36}, {[$1 + (1 bsl 40)],10}]),
+    lists:foreach(fun(Value) ->
+                      ?assertError(badarg, list_to_integer(Value))
+		  end,
+                  [[$1 + 256], [$0 + 256, $5], [$1, $1 - 256], [$-, $1 + 256]]),
+    {1,[$1 + 256]} = string:list_to_integer([$1, $1 + 256]),
+    {error,no_integer} = string:list_to_integer([$1 + 256]),
+
     %% Custom base error cases
     lists:foreach(fun({Value,Base}) ->
                       ?assertError(badarg, binary_to_integer(list_to_binary(Value), Base)),
