@@ -45,7 +45,7 @@
 
 -include("beam_ssa_opt.hrl").
 
--import(lists, [all/2,append/1,droplast/1,duplicate/2,flatten/1,foldl/3,
+-import(lists, [all/2,any/2,append/1,droplast/1,duplicate/2,flatten/1,foldl/3,
                 keyfind/3,last/1,mapfoldl/3,member/2,
                 partition/2,reverse/1,reverse/2,
                 splitwith/2,sort/1,takewhile/2,unzip/1]).
@@ -2076,7 +2076,9 @@ ssa_opt_bsm({#opt_st{ssa=Linear0}=St, FuncDb}) ->
     Extracted0 = bsm_extracted(Linear0),
     Extracted = sets:from_list(Extracted0),
     Linear1 = bsm_skip(Linear0, Extracted),
-    Linear = bsm_coalesce_skips(Linear1, #{}),
+    Blocks1 = maps:from_list(Linear1),
+    Uses = bs_match_uses(maps:keys(Blocks1), Blocks1),
+    Linear = bsm_coalesce_skips(Linear1, Uses),
     {St#opt_st{ssa=Linear}, FuncDb}.
 
 bsm_skip([{L,#b_blk{is=Is0}=Blk}|Bs0], Extracted) ->
@@ -2115,31 +2117,31 @@ bsm_extracted([{_,#b_blk{is=Is}}|Bs]) ->
     end;
 bsm_extracted([]) -> [].
 
-bsm_coalesce_skips([{L,Blk0}|Bs0], Renames0) ->
-    case coalesce_skips({L,Blk0}, Bs0, Renames0) of
+bsm_coalesce_skips([{L,Blk0}|Bs0], Uses) ->
+    case coalesce_skips({L,Blk0}, Bs0, Uses) of
         not_possible ->
-            [{L,Blk0}|bsm_coalesce_skips(Bs0, Renames0)];
-        {Bs,Renames} ->
-            bsm_coalesce_skips(Bs, Renames)
+            [{L,Blk0}|bsm_coalesce_skips(Bs0, Uses)];
+        Bs ->
+            bsm_coalesce_skips(Bs, Uses)
     end;
-bsm_coalesce_skips([], _Renames) -> [].
+bsm_coalesce_skips([], _Uses) -> [].
 
 coalesce_skips({L,#b_blk{is=[#b_set{op=bs_extract}=Extract|Is0],
-                         last=Last0}=Blk0}, Bs0, Renames0) ->
-    case coalesce_skips_is(Is0, Last0, Bs0, Renames0) of
+                         last=Last0}=Blk0}, Bs0, Uses) ->
+    case coalesce_skips_is(Is0, Last0, Bs0, Uses) of
         not_possible ->
             not_possible;
-        {Is,Last,Bs,Renames} ->
+        {Is,Last,Bs} ->
             Blk = Blk0#b_blk{is=[Extract|Is],last=Last},
-            {[{L,Blk}|Bs],Renames}
+            [{L,Blk}|Bs]
     end;
-coalesce_skips({L,#b_blk{is=Is0,last=Last0}=Blk0}, Bs0, Renames0) ->
-    case coalesce_skips_is(Is0, Last0, Bs0, Renames0) of
+coalesce_skips({L,#b_blk{is=Is0,last=Last0}=Blk0}, Bs0, Uses) ->
+    case coalesce_skips_is(Is0, Last0, Bs0, Uses) of
         not_possible ->
             not_possible;
-        {Is,Last,Bs,Renames} ->
+        {Is,Last,Bs} ->
             Blk = Blk0#b_blk{is=Is,last=Last},
-            {[{L,Blk}|Bs],Renames}
+            [{L,Blk}|Bs]
     end.
 
 coalesce_skips_is([#b_set{op=bs_match,
@@ -2151,7 +2153,8 @@ coalesce_skips_is([#b_set{op=bs_match,
                    #b_set{op={succeeded,guard}}],
                   #b_br{succ=L2,fail=Fail}=Br0,
                   Bs0,
-                  Renames0) when is_integer(Size0) ->
+                  Uses) when is_integer(Size0),
+                             length(map_get(PrevCtx, Uses)) =:= 2 ->
     case Bs0 of
         [{L2,#b_blk{is=[#b_set{op=bs_match,
                                dst=SkipDst,
@@ -2160,27 +2163,23 @@ coalesce_skips_is([#b_set{op=bs_match,
                                      #b_literal{val=Unit1}]},
                         #b_set{op={succeeded,guard}}=Succeeded],
                     last=#b_br{fail=Fail}=Br}}|Bs] when is_integer(Size1) ->
-            OldCtx = maps:get(Ctx0, Renames0, Ctx0),
             SkipBits = Size0 * Unit0 + Size1 * Unit1,
             Skip = Skip0#b_set{dst=SkipDst,
-                               args=[#b_literal{val=skip},OldCtx,
+                               args=[#b_literal{val=skip},Ctx0,
                                      Type,Flags,
                                      #b_literal{val=SkipBits},
                                      #b_literal{val=1}]},
             Is = [Skip,Succeeded],
-            Renames = Renames0#{PrevCtx => Ctx0},
-            {Is,Br,Bs,Renames};
+            {Is,Br,Bs};
         [{L2,#b_blk{is=[#b_set{op=bs_test_tail,
                                args=[PrevCtx,#b_literal{val=TailSkip}]}],
                     last=#b_br{succ=NextSucc,fail=Fail}}}|Bs] ->
-            OldCtx = maps:get(Ctx0, Renames0, Ctx0),
             SkipBits = Size0 * Unit0,
             TestTail = Skip0#b_set{op=bs_test_tail,
-                                   args=[OldCtx,#b_literal{val=SkipBits+TailSkip}]},
+                                   args=[Ctx0,#b_literal{val=SkipBits+TailSkip}]},
             Br = Br0#b_br{bool=TestTail#b_set.dst,succ=NextSucc},
             Is = [TestTail],
-            Renames = Renames0#{PrevCtx => Ctx0},
-            {Is,Br,Bs,Renames};
+            {Is,Br,Bs};
         _ ->
             not_possible
     end;
@@ -3662,48 +3661,78 @@ ssa_opt_bs_ensure({#opt_st{ssa=Blocks0,cnt=Count0,anno=Anno0}=St, FuncDb})
   when is_map(Blocks0) ->
     RPO = beam_ssa:rpo(Blocks0),
     Seen = sets:new([{version,2}]),
-    {Blocks,Count} = ssa_opt_bs_ensure(RPO, Seen, Count0, Blocks0),
+    Uses = bs_match_uses(RPO, Blocks0),
+    {Blocks,Count} = ssa_opt_bs_ensure(RPO, Seen, Uses, Count0, Blocks0),
     Anno = Anno0#{bs_ensure_opt => true},
     {St#opt_st{ssa=Blocks,cnt=Count,anno=Anno}, FuncDb}.
 
-ssa_opt_bs_ensure([L|Ls], Seen0, Count0, Blocks0) ->
+ssa_opt_bs_ensure([L|Ls], Seen0, Uses, Count0, Blocks0) ->
     case sets:is_element(L, Seen0) of
         true ->
             %% This block is already covered by a `bs_ensure`
             %% instruction.
-            ssa_opt_bs_ensure(Ls, Seen0, Count0, Blocks0);
+            ssa_opt_bs_ensure(Ls, Seen0, Uses, Count0, Blocks0);
         false ->
             case is_bs_match_blk(L, Blocks0) of
                 no ->
-                    ssa_opt_bs_ensure(Ls, Seen0, Count0, Blocks0);
+                    ssa_opt_bs_ensure(Ls, Seen0, Uses, Count0, Blocks0);
                 {yes,Size0,#b_br{succ=Succ,fail=Fail}} ->
                     {Size,Blocks1,Seen} =
-                        ssa_opt_bs_ensure_collect(Succ, Fail,
+                        ssa_opt_bs_ensure_collect(Succ, L, Fail, Uses,
                                                   Blocks0, Seen0, Size0),
                     Blocks2 = annotate_match(L, Blocks1),
                     {Blocks,Count} = build_bs_ensure_match(L, Size, Count0, Blocks2),
-                    ssa_opt_bs_ensure(Ls, Seen, Count, Blocks)
+                    ssa_opt_bs_ensure(Ls, Seen, Uses, Count, Blocks)
             end
     end;
-ssa_opt_bs_ensure([], _Seen, Count, Blocks) ->
+ssa_opt_bs_ensure([], _Seen, _Uses, Count, Blocks) ->
     {Blocks,Count}.
 
-ssa_opt_bs_ensure_collect(L, Fail, Blocks0, Seen0, Acc0) ->
+ssa_opt_bs_ensure_collect(L, PrevL, Fail, Uses, Blocks0, Seen0, Acc0) ->
     case is_bs_match_blk(L, Blocks0) of
         no ->
             {Acc0,Blocks0,Seen0};
-        {yes,Size,#b_br{succ=Succ,fail=Fail}} ->
+        {yes,{{Ctx,_},_,_}=Size,#b_br{succ=Succ,fail=Fail}} ->
             case update_size(Size, Acc0) of
                 no ->
                     {Acc0,Blocks0,Seen0};
                 Acc ->
-                    Seen = sets:add_element(L, Seen0),
-                    Blocks = annotate_match(L, Blocks0),
-                    ssa_opt_bs_ensure_collect(Succ, Fail, Blocks, Seen, Acc)
+                    case is_used_only_in(Ctx, [PrevL,L], Uses) orelse
+                        is_skip_all(L, Blocks0) of
+                        true ->
+                            Seen = sets:add_element(L, Seen0),
+                            Blocks = annotate_match(L, Blocks0),
+                            ssa_opt_bs_ensure_collect(Succ, L, Fail, Uses,
+                                                      Blocks, Seen, Acc);
+                        false ->
+                            {Acc0,Blocks0,Seen0}
+                    end
             end;
         {yes,_,_} ->
             {Acc0,Blocks0,Seen0}
     end.
+
+bs_match_uses(Labels, Blocks) ->
+    HasMatch = fun(L) ->
+                       #b_blk{is=Is} = map_get(L, Blocks),
+                       any(fun(#b_set{op=Op}) -> Op =:= bs_match end, Is)
+               end,
+    case any(HasMatch, Labels) of
+        true -> beam_ssa:uses(Labels, Blocks);
+        false -> #{}
+    end.
+
+is_used_only_in(Var, Labels, Uses) ->
+    all(fun({L, _}) -> member(L, Labels) end, map_get(Var, Uses)).
+
+is_skip_all(L, Blocks) ->
+    #b_blk{is=Is} = map_get(L, Blocks),
+    any(fun(#b_set{op=bs_match,
+                   args=[#b_literal{val=skip},_,_,_,#b_literal{val=all},_]}) ->
+                true;
+           (#b_set{}) ->
+                false
+        end, Is).
 
 annotate_match(L, Blocks) ->
     #b_blk{is=Is0} = Blk0 = map_get(L, Blocks),
