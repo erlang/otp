@@ -85,7 +85,7 @@ typedef struct {
     Uint32 links;           /* Number of links to file. */
     Uint32 major_device;    /* Major device or file system. */
     Uint32 minor_device;    /* Minor device (for devices). */
-    Uint32 inode;           /* Inode number. */
+    Uint64 inode;           /* Inode number. */
     Uint32 uid;             /* User id of owner. */
     Uint32 gid;             /* Group id of owner. */
     Sint64 a_time;          /* Last time the file was accessed. */
