@@ -3425,6 +3425,10 @@ is_integer_3_guard(_Config) ->
     false = is_integer_3_guard_8(id(0), id(12), id(20)),
     true = is_integer_3_guard_8(id(5), id(1), id(20)),
 
+    1 = is_integer_3_guard_9(id(1), id(0)),
+    5 = is_integer_3_guard_9(id(5), id(100)),
+    9 = is_integer_3_guard_9(id(9), id(0)),
+
     ok.
 
 is_integer_3_guard_1(X, LB, UB) when is_integer(X, LB, UB) ->
@@ -3476,6 +3480,19 @@ is_integer_3_guard_8(X, LB, UB) ->
     is_integer(X, LB, UB).
 
 is_integer_3_guard_8_id(I) -> I.
+
+is_integer_3_guard_9(S, T) when is_integer(S, 1, (1 bsl 57) - 1),
+                                is_integer(T, 0, 55) ->
+    ones(S);
+is_integer_3_guard_9(S, _T) when is_integer(S, 1, (1 bsl 57) - 1) ->
+    ones(S).
+
+ones(Bits) when is_integer(Bits, 1, (1 bsl 57)-1) ->
+    ones(Bits, 0).
+
+ones(0, Ones) -> Ones;
+ones(Bits, Ones) ->
+    ones(Bits - 1, Ones + 1).
 
 %% Call this function to turn off constant propagation.
 id(I) -> I.
