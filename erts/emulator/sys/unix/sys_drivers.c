@@ -114,6 +114,7 @@ typedef struct driver_data {
     int alive;
     int status;
     int terminating;
+    int write_error;  /* errno of a failed write held until exit status */
     ErtsSysBlocking *blocking;
     int busy;
     ErlDrvSizeT high_watermark;
@@ -213,6 +214,7 @@ static void fd_flush(ErlDrvData);
 static void stop(ErlDrvData);
 static void ready_input(ErlDrvData, ErlDrvEvent);
 static void ready_output(ErlDrvData, ErlDrvEvent);
+static void port_out_failure(ErtsSysDriverData *, int);
 static void output(ErlDrvData, char*, ErlDrvSizeT);
 static void outputv(ErlDrvData, ErlIOVec*);
 static void stop_select(ErlDrvEvent, void*);
@@ -371,6 +373,7 @@ create_driver_data(ErlDrvPort port_num,
     driver_data->alive = exit_status ? 1 : 0;
     driver_data->status = 0;
     driver_data->terminating = 0;
+    driver_data->write_error = 0;
     driver_data->blocking = NULL;
 
     if (read_write & DO_READ) {
@@ -1156,6 +1159,10 @@ static void output(ErlDrvData e, char* buf, ErlDrvSizeT len)
 	driver_failure_posix(ix, EINVAL);
 	return; /* -1; */
     }
+    if (dd->write_error) {
+        /* The program cannot read anymore, see port_out_failure() */
+        return;
+    }
     put_int32(len, lb);
     lbp = lb + (4-pb);
 
@@ -1179,7 +1186,7 @@ static void output(ErlDrvData e, char* buf, ErlDrvSizeT len)
 	    return; /* 0; */
 	if (n < 0) {
 	    if ((errno != EINTR) && (errno != ERRNO_BLOCK)) {
-		driver_failure_posix(ix, errno);
+		port_out_failure(dd, errno);
 		return; /* -1; */
 	    }
 	    n = 0;
@@ -1249,7 +1256,10 @@ static int port_inp_failure(ErtsSysDriverData *dd, int res)
                 status = WEXITSTATUS(status);
             driver_report_exit(dd->port_num, status);
         }
-       driver_failure_eof(dd->port_num);
+        if (dd->write_error)
+            driver_failure_posix(dd->port_num, dd->write_error);
+        else
+            driver_failure_eof(dd->port_num);
     } else if (dd->ifd) {
         if (dd->alive == -1)
             errno = dd->status;
@@ -1485,11 +1495,38 @@ static void ready_output(ErlDrvData e, ErlDrvEvent ready_fd)
 	else {
 	    int res = errno;
 	    driver_select(ix, ready_fd, ERL_DRV_WRITE, 0);
-	    driver_failure_posix(ix, res);
+	    port_out_failure(dd, res);
 	    return; /* -1; */
 	}
     }
     return; /* 0; */
+}
+
+/*
+ * A write to the program failed. If the exit status of the program is
+ * to be reported, the failure most likely means that the program has
+ * exited or closed its standard input. Closing the port now would lose
+ * the exit status, so we instead drop all pending and future output and
+ * let port_inp_failure() close the port with the write error once the
+ * exit status has been reported. That requires that the port reads the
+ * output of the program; otherwise the port is closed at once.
+ */
+static void port_out_failure(ErtsSysDriverData *dd, int err)
+{
+    ErlDrvPort ix = dd->port_num;
+    ErlDrvSizeT qsz;
+
+    if (dd->alive == 0 || !dd->ifd || dd->blocking) {
+        driver_failure_posix(ix, err);
+        return;
+    }
+
+    dd->write_error = err;
+    qsz = driver_sizeq(ix);
+    if (qsz > 0 && qsz != (ErlDrvSizeT) -1)
+        driver_deq(ix, qsz);
+    if (dd->busy)
+        set_busy_port(ix, (dd->busy = 0));
 }
 
 static void stop_select(ErlDrvEvent fd, void* _)

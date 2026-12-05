@@ -92,6 +92,7 @@
     eof/1,
     exit_status/1,
     exit_status_multi_scheduling_block/1,
+    exit_status_write_error/1,
     huge_env/1,
     pipe_limit_env/1,
     input_only/1,
@@ -176,7 +177,7 @@ all() ->
      {group, multiple_packets}, parallell, dying_port, dropped_commands,
      port_program_with_path, name1, env, huge_env, bad_env, cd,
      cd_relative, pipe_limit_env, bad_args, badarg_port_with_atom,
-     exit_status, iter_max_ports, count_fds, t_exit, {group, tps}, line,
+     exit_status, exit_status_write_error, iter_max_ports, count_fds, t_exit, {group, tps}, line,
      stderr_to_stdout, otp_3906, otp_4389, win_massive,
      mix_up_ports, otp_5112, otp_5119,
      exit_status_multi_scheduling_block, ports, spawn_driver,
@@ -1535,6 +1536,46 @@ exit_status(Config)  when is_list(Config) ->
     port_expect(Config,
                 [{"x", [{exit_status, 5}]}],
                 1, "", [exit_status]),
+    ok.
+
+%% Test that the exit status is sent when a write to the port fails
+%% because the program has closed its standard input or exited (GH-12233)
+exit_status_write_error(Config) when is_list(Config) ->
+    case os:type() of
+        {unix, _} -> exit_status_write_error_test();
+        _ -> {skip, "Unix only"}
+    end.
+
+exit_status_write_error_test() ->
+    ct:timetrap({minutes, 1}),
+    process_flag(trap_exit, true),
+
+    %% The program closes its standard input and then runs on for a
+    %% while, so the write fails before the exit status has arrived.
+    Closed = open_port({spawn_executable, "/bin/sh"},
+                       [exit_status,
+                        {args, ["-c", "exec 0<&-; echo; sleep 1; exit 3"]}]),
+    receive {Closed, {data, _}} -> ok end,
+    true = port_command(Closed, "x"),
+    receive {Closed, {exit_status, 3}} -> ok end,
+    receive {'EXIT', Closed, epipe} -> ok end,
+
+    %% The program exits right after its output, so the write races with
+    %% its exit.
+    Round = fun() ->
+                    P = open_port({spawn_executable, "/bin/sh"},
+                                  [exit_status,
+                                   {args, ["-c", "echo; exit 3"]}]),
+                    receive {P, {data, _}} -> ok end,
+                    true = port_command(P, "x"),
+                    receive {P, {exit_status, 3}} -> ok end,
+                    receive
+                        {'EXIT', P, Reason} when Reason =:= normal;
+                                                 Reason =:= epipe ->
+                            ok
+                    end
+            end,
+    _ = [Round() || _ <- lists:seq(1, 100)],
     ok.
 
 %% Test spawning a driver specifically
