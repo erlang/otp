@@ -45,20 +45,20 @@ jobs:
             wsl_packages: make autoconf unzip
             wx_nmake_args: TARGET_CPU=amd64 DIR_SUFFIX_CPU=
             openssl_installer: Win64OpenSSL
-            openssl_sha256: 5fe338c81d62515df7292f16542a0eef2a29db3efc023cd5a8c08ec3c97027ae
+            openssl_sha256: 82b2733923963de7082a91d81500f9554b9eb892d80a31a2d7e5cb82ba5dbbdc
             artifact: otp_win32_installer
           - arch: arm64
             runs-on: windows-11-arm
             wsl_packages: make unzip wget
             wx_nmake_args: TARGET_CPU=ARM64
             openssl_installer: Win64ARMOpenSSL
-            openssl_sha256: 9c22cbd16c9f3238e4a0a7cad93c4d4e796f2f778193ef462f7ef70a4b52d31d
+            openssl_sha256: 3ee69b727920a093bb77bb5d4159bd15c8107244e7bf1c29c46d16b4ead2cb6d
             artifact: otp_win_arm64_installer
     defaults:
       run:
         shell: wsl-bash {0}
     env:
-      OPENSSL_VERSION: 3.5.9
+      OPENSSL_VERSION: 3.5.10
       WXWIDGETS_VERSION: 3.2.6
       UBUNTU_ROOTFS_URL: https://cloud-images.ubuntu.com/wsl/releases/noble/current/ubuntu-noble-wsl-arm64-wsl.rootfs.tar.gz
     name: Build Erlang/OTP (Windows ${{ matrix.arch }})
@@ -111,6 +111,17 @@ jobs:
       # package install can leave headers and static libraries from different
       # versions in C:\OpenSSL-Win64. Downloading the upstream installer lets
       # us verify its checksum and install into a clean, predictable directory.
+      #
+      # The installer is cached so that every PR does not download it from
+      # slproweb.com, which also removes old versions when new ones are
+      # released. The key contains the expected hash, and the hash is verified
+      # below regardless of whether the file came from the cache or not.
+      - name: Cache OpenSSL installer
+        uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: openssl-installer
+          key: openssl-installer-${{ env.OPENSSL_VERSION }}-${{ matrix.arch }}-${{ matrix.openssl_sha256 }}
+
       - name: Install OpenSSL
         shell: powershell
         env:
@@ -119,11 +130,19 @@ jobs:
         run: |
           $version = $env:OPENSSL_VERSION.Replace('.', '_')
           $file = "$($env:OPENSSL_INSTALLER)-$version.exe"
-          $installer = Join-Path $env:RUNNER_TEMP $file
-          $ProgressPreference = 'SilentlyContinue'
-          Invoke-WebRequest `
-              "https://slproweb.com/download/$file" `
-              -OutFile $installer
+          $dir = Join-Path $env:GITHUB_WORKSPACE 'openssl-installer'
+          $installer = Join-Path $dir $file
+          # actions/cache on Windows does not always set cache-hit reliably,
+          # so check for the file instead.
+          if (Test-Path $installer) {
+              Write-Host "Using cached $file"
+          } else {
+              New-Item -ItemType Directory -Force -Path $dir | Out-Null
+              $ProgressPreference = 'SilentlyContinue'
+              Invoke-WebRequest `
+                  "https://slproweb.com/download/$file" `
+                  -OutFile $installer
+          }
           $actualHash = (Get-FileHash $installer -Algorithm SHA256).Hash
           $actualHash = $actualHash.ToLowerInvariant()
           if ($actualHash -ne $env:OPENSSL_SHA256) {
