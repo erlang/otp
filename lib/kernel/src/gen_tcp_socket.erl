@@ -1491,6 +1491,9 @@ server_opts() ->
 -compile({inline, [meta/1]}).
 meta(D) -> maps:with(maps:keys(server_write_opts()), D).
 
+-compile({inline, [listen_meta/1]}).
+listen_meta(D) -> maps:with(maps:keys(server_opts()), D).
+
 -compile({inline, [meta_opts/0]}).
 meta_opts() -> maps:keys(server_write_opts()).
 
@@ -1782,7 +1785,7 @@ handle_event(Type, Content, #accept{} = State, P_D) ->
 
 
 handle_event({call, From}, get_server_opts, _State, {_P, D}) ->
-    ServerData = maps:with(maps:keys(server_opts()), D),
+    ServerData = listen_meta(D),
     {keep_state_and_data,
      [{reply, From, {ok, ServerData}}]};
 
@@ -1938,10 +1941,16 @@ handle_event({call, From}, {setopts, Opts}, State, {P, D_0}) ->
         call_setopts(P, maps:with(MinKeys, D_0), State, Opts),
     %% Merge the changes
     D = maps:merge(maps:without(MinKeys, D_0), D_1),
-    is_map_keys(meta_opts(), D_1) andalso
-        begin % Metadata option change - update by overwrite
-            ok = socket:setopt(P#params.socket, {otp,meta}, meta(D))
-        end,
+    case D of
+        #{type := listen} ->
+            %% Any server option may have changed - update by overwrite
+            ok = socket:setopt(P#params.socket, {otp,meta}, listen_meta(D));
+        #{} ->
+            is_map_keys(meta_opts(), D_1) andalso
+                begin % Metadata option change - update by overwrite
+                    ok = socket:setopt(P#params.socket, {otp,meta}, meta(D))
+                end
+    end,
     handle_active(P, D, State, reverse(ActionsR, [{reply, From, Result}]));
 
 handle_event({call, From}, {setopt_active, Active}, State, {P, D_0}) ->
@@ -1950,6 +1959,12 @@ handle_event({call, From}, {setopt_active, Active}, State, {P, D_0}) ->
     %% for the diminished D map dance above
     %%
     {Result, D, ActionsR} = call_setopts_active(P, D_0, State, [], Active),
+    case D of
+        #{type := listen} ->
+            ok = socket:setopt(P#params.socket, {otp,meta}, listen_meta(D));
+        #{} ->
+            ok
+    end,
     handle_active(P, D, State, reverse(ActionsR, [{reply, From, Result}]));
 
 handle_event({call, From}, {close, Caller}, State, {P, D}) ->
@@ -1996,14 +2011,17 @@ handle_event(
   {call, From}, {listen, Backlog} = _LISTEN,
   _State, {#params{socket = Socket} = P, D}) ->
     %% ?DBG({handle_event, call, _LISTEN, _State}),
-    Result =
-        case socket:listen(Socket, Backlog) of
-            ok -> {ok, Socket};
-            {error, _} = Error -> Error
-        end,
-    %% ?DBG({listen_result, Result}),
-    {keep_state, {P, D#{type => listen}},
-     [{reply, From, Result}]};
+    case socket:listen(Socket, Backlog) of
+        ok ->
+            %% Publish all server options for accepting servers
+            ok = socket:setopt(Socket, {otp, meta}, listen_meta(D)),
+            {keep_state, {P, D#{type => listen}},
+             [{reply, From, {ok, Socket}}]};
+        {error, _} = Error ->
+            %% ?DBG({listen_result, Error}),
+            {keep_state_and_data,
+             [{reply, From, Error}]}
+    end;
 
 %% -------
 %% State: 'connect'
@@ -2348,15 +2366,23 @@ handle_accept(P, D, From, ListenSocket, _Timeout, {ok, Socket}) ->
 handle_accept(P, D, From, _ListenSocket, _Timeout, {error, _Reason} = Error) ->
     handle_accept_failure(P, D, From, Error).
 
-handle_accept_success(P, D, From, ListenSocket, AccSocket) ->
+handle_accept_success(P, D_0, From, ListenSocket, AccSocket) ->
     %% ?DBG([{acc_socket, AccSocket}]),
-    ok = socket:setopt(AccSocket, {otp,iow}, true),
-    ok = socket:setopt(AccSocket, {otp,meta}, meta(D)),
-    ok = socket_copy_opts(ListenSocket, AccSocket, socket_inherit_opts()),
-    handle_connected(
-      P#params{socket = AccSocket}, D#{type => accept},
-      [{{timeout, accept}, cancel},
-       {reply, From, {ok, AccSocket}}]).
+    case socket:getopt(ListenSocket, {otp,meta}) of
+        {ok, #{} = ListenMeta} ->
+            D = maps:merge(D_0, ListenMeta),
+            ok = socket:setopt(AccSocket, {otp,iow}, true),
+            ok = socket:setopt(AccSocket, {otp,meta}, meta(D)),
+            ok = socket_copy_opts(
+                   ListenSocket, AccSocket, socket_inherit_opts()),
+            handle_connected(
+              P#params{socket = AccSocket}, D#{type => accept},
+              [{{timeout, accept}, cancel},
+               {reply, From, {ok, AccSocket}}]);
+        _ ->
+            _ = socket:close(AccSocket),
+            handle_accept_failure(P, D_0, From, {error, closed})
+    end.
 
 handle_accept_failure(P, D, From, Error) ->
     %% ?DBG([{error, Error}]),

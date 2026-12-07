@@ -90,6 +90,7 @@
          killing_multi_acceptors/1,
          killing_multi_acceptors2/1,
 	 several_accepts_in_one_go/1, accept_system_limit/1,
+         accept_inherit_opts_at_accept/1,
 	 active_once_closed/1,
          send_timeout_basic_wo_autoclose/1,
          send_timeout_basic_w_autoclose/1,
@@ -349,7 +350,8 @@ accept_cases() ->
      killing_multi_acceptors,
      killing_multi_acceptors2,
      several_accepts_in_one_go,
-     accept_system_limit
+     accept_system_limit,
+     accept_inherit_opts_at_accept
     ].
 
 send_timeout_cases() ->
@@ -5985,6 +5987,93 @@ wait_until_accepting(Proc,N) ->
             end
     end.
 
+
+%% Check that the accepted socket inherits the options that the
+%% listen socket has when a connection actually is accepted,
+%% not the options it had when gen_tcp:accept/1,2 was called.
+accept_inherit_opts_at_accept(Config) when is_list(Config) ->
+    Cond = fun() -> ok end,
+    Pre  = fun() -> case ?WHICH_LOCAL_ADDR(inet) of
+                        {ok, Addr} ->
+                            Addr;
+                        {error, Reason} ->
+                            throw({skip, Reason})
+                    end
+           end,
+    TC   = fun(Addr) -> do_accept_inherit_opts_at_accept(Config, Addr) end,
+    Post = fun(_) -> ok end,
+    ?TC_TRY(?FUNCTION_NAME, Cond, Pre, TC, Post).
+
+do_accept_inherit_opts_at_accept(Config, Addr) ->
+    InitOpts =
+        [list, {packet, 0}, {active, false}, {header, 0},
+         {packet_size, 0}, {send_timeout, infinity},
+         {show_econnreset, false}, {exit_on_close, true},
+         {nodelay, false}, {keepalive, false}],
+    NewOpts =
+        [binary, {packet, 2}, {active, once}, {header, 1},
+         {packet_size, 1234}, {send_timeout, 4711},
+         {show_econnreset, true}, {exit_on_close, false},
+         {nodelay, true}, {keepalive, true}],
+    OptNames = [mode | [Name || {Name, _} <- tl(NewOpts)]],
+    ?P("create listen socket"),
+    LS = case ?LISTEN(Config, 0, [{ip, Addr} | InitOpts]) of
+             {ok, LSocket} ->
+                 LSocket;
+             {error, LReason} ->
+                 ?SKIPT(listen_failed_str(LReason))
+         end,
+    {ok, PortNo} = inet:port(LS),
+    Parent = self(),
+    ?P("start acceptor"),
+    {Acceptor, MRef} =
+        spawn_monitor(
+          fun() ->
+                  {ok, S} = gen_tcp:accept(LS, 5000),
+                  Parent ! {accepted, self(), S},
+                  receive stop -> ok end
+          end),
+    wait_until_accepting(Acceptor, 500),
+    %% The socket backend makes more than one call before accepting;
+    %% make sure the acceptor really waits for a connection
+    ct:sleep(100),
+    ?P("change listen socket options"),
+    ok = inet:setopts(LS, NewOpts),
+    ?P("connect"),
+    C = case ?CONNECT(Config, Addr, PortNo,
+                      [{ip, Addr}, binary, {active, false}]) of
+            {ok, CSock} ->
+                CSock;
+            {error, eaddrnotavail = CReason} ->
+                ?SKIPT(connect_failed_str(CReason))
+        end,
+    S = receive
+            {accepted, Acceptor, ASock} ->
+                ASock;
+            {'DOWN', MRef, process, Acceptor, DownReason} ->
+                ct:fail({acceptor_died, DownReason})
+        after 5000 ->
+                ct:fail(accept_timeout)
+        end,
+    ?P("get accepted socket options"),
+    {ok, Got} = inet:getopts(S, OptNames),
+    Expected = [{mode, binary} | tl(NewOpts)],
+    ?P("accepted socket options:"
+       "~n   Expected: ~p"
+       "~n   Got:      ~p", [Expected, Got]),
+    _ = gen_tcp:close(C),
+    Acceptor ! stop,
+    _ = gen_tcp:close(LS),
+    case lists:sort(Got) =:= lists:sort(Expected) of
+        true ->
+            ok;
+        false ->
+            ct:fail({unexpected_options,
+                     [{Name, {expected, ExpVal}, {got, GotVal}} ||
+                         {Name, ExpVal} <- Expected,
+                         {_, GotVal} <- [lists:keyfind(Name, 1, Got)],
+                         GotVal =/= ExpVal]})
+    end.
 
 %% Check that accept returns {error, system_limit}
 %% (and not {error, enfile}) when running out of ports.
