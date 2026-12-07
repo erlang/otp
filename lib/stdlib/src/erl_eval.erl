@@ -440,7 +440,7 @@ expr({nil, _}, Bs, _Lf, _Ef, RBs, _FUVs) ->
 expr({cons,Anno,H0,T0}, Bs0, Lf, Ef, RBs, FUVs) ->
     {value,H,Bs1} = expr(H0, Bs0, Lf, Ef, none, FUVs),
     {value,T,Bs2} = expr(T0, Bs0, Lf, Ef, none, FUVs),
-    ret_expr([H|T], merge_bindings(Bs1, Bs2, Anno, Ef), RBs);
+    ret_expr([H|T], merge_bindings(Bs1, Bs2, Bs0, Anno, Ef), RBs);
 expr({lc,_,E,Qs}, Bs, Lf, Ef, RBs, FUVs) ->
     eval_lc(E, Qs, Bs, Lf, Ef, RBs, FUVs);
 expr({bc,_,E,Qs}, Bs, Lf, Ef, RBs, FUVs) ->
@@ -593,7 +593,7 @@ expr({map,Anno,Binding,Es}, Bs0, Lf, Ef, RBs, FUVs) ->
 			   ({map_exact,K,V}, Mi) ->
 			       maps:update(K, V, Mi)
 		       end, Map0, Vs),
-    ret_expr(Map1, merge_bindings(Bs2, Bs1, Anno, Ef), RBs);
+    ret_expr(Map1, merge_bindings(Bs2, Bs1, Bs0, Anno, Ef), RBs);
 expr({map,_,Es}, Bs0, Lf, Ef, RBs, FUVs) ->
     {Vs,Bs} = eval_map_fields(Es, Bs0, Lf, Ef, FUVs),
     ret_expr(lists:foldl(fun
@@ -751,7 +751,7 @@ expr({call,A1,{remote,A2,{record_field,_,{atom,_,''},{atom,_,qlc}=Mod},
 expr({call,Anno,{remote,_,Mod,Func},As0}, Bs0, Lf, Ef, RBs, FUVs) ->
     {value,M,Bs1} = expr(Mod, Bs0, Lf, Ef, none, FUVs),
     {value,F,Bs2} = expr(Func, Bs0, Lf, Ef, none, FUVs),
-    {As,Bs3} = expr_list(As0, merge_bindings(Bs1, Bs2, Anno, Ef), Lf, Ef, FUVs),
+    {As,Bs3} = expr_list(As0, merge_bindings(Bs1, Bs2, Bs0, Anno, Ef), Lf, Ef, FUVs),
     %% M could be a parameterized module (not an atom).
     case is_atom(M) andalso erl_internal:bif(M, F, length(As)) of
         true ->
@@ -836,7 +836,7 @@ expr({op,Anno,'orelse',L0,R0}, Bs0, Lf, Ef, RBs, FUVs) ->
 expr({op,Anno,Op,L0,R0}, Bs0, Lf, Ef, RBs, FUVs) ->
     {value,L,Bs1} = expr(L0, Bs0, Lf, Ef, none, FUVs),
     {value,R,Bs2} = expr(R0, Bs0, Lf, Ef, none, FUVs),
-    eval_op(Op, L, R, Anno, merge_bindings(Bs1, Bs2, Anno, Ef), Ef, RBs);
+    eval_op(Op, L, R, Anno, merge_bindings(Bs1, Bs2, Bs0, Anno, Ef), Ef, RBs);
 expr({bin,_,Fs}, Bs0, Lf, Ef, RBs, FUVs) ->
     EvalFun = fun(E, B) -> expr(E, B, Lf, Ef, none, FUVs) end,
     ErrorFun = fun(A, R, S) -> apply_error(R, S, A, Bs0, Ef, RBs) end,
@@ -1662,7 +1662,15 @@ expr_list(Es, Bs, Lf, Ef, FUVs) ->
 
 expr_list([E|Es], Vs, BsOrig, Bs0, Lf, Ef, FUVs) ->
     {value,V,Bs1} = expr(E, BsOrig, Lf, Ef, none, FUVs),
-    expr_list(Es, [V|Vs], BsOrig, merge_bindings(Bs1, Bs0, element(2, E), Ef), Lf, Ef, FUVs);
+    Bs2 = case Bs1 of
+              %% E bound nothing (e.g. a literal) and Bs0 already
+              %% includes BsOrig, so skip the O(N) merge. Comparing
+              %% against BsOrig is cheap: bindings only grow, so Bs1 is
+              %% either the same term or larger.
+              BsOrig -> Bs0;
+              _ -> merge_bindings(Bs1, Bs0, element(2, E), Ef)
+          end,
+    expr_list(Es, [V|Vs], BsOrig, Bs2, Lf, Ef, FUVs);
 expr_list([], Vs, _, Bs, _Lf, _Ef, _FUVs) ->
     {Vs,Bs}.
 
@@ -2134,6 +2142,16 @@ add_bindings(Bs1, Bs2) when is_map(Bs1), is_map(Bs2) ->
 add_bindings(Bs1, Bs2) ->
     foldl(fun ({Name,Val}, Bs) -> orddict:store(Name, Val, Bs) end,
 	  Bs2, orddict:to_list(Bs1)).
+
+%% Merges the bindings of two sibling expressions, both evaluated
+%% from Bs0. If neither bound anything (e.g. literals), skip the
+%% O(N) merge. Comparing against Bs0 is cheap, see expr_list/7.
+%% Note we must not compare Bs1 and Bs2 to each other: as siblings,
+%% they may bind different variables and be of the same size.
+merge_bindings(Bs0, Bs0, Bs0, _Anno, _Ef) ->
+    Bs0;
+merge_bindings(Bs1, Bs2, _Bs0, Anno, Ef) ->
+    merge_bindings(Bs1, Bs2, Anno, Ef).
 
 merge_bindings(Bs1, Bs2, Anno, Ef) when is_map(Bs1), is_map(Bs2) ->
     maps:merge_with(fun
