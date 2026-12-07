@@ -3078,9 +3078,9 @@ BIF_RETTYPE ets_delete_1(BIF_ALIST_1)
 	 * emulator if this BIF is call traced.
 	 */
 #if HALFWORD_HEAP
-	Eterm *hp = HAlloc(BIF_P, 3);
-	hp[0] = make_pos_bignum_header(2);
-	*((UWord *) (UWord) (hp+1)) = (UWord) tb;
+        Eterm *hp = HAlloc(BIF_P, 3);
+        hp[0] = make_pos_bignum_header(2);
+        *((UWord *) (UWord) (hp+1)) = (UWord) tb;
 #else
 	Eterm *hp = HAlloc(BIF_P, 2);
 	hp[0] = make_pos_bignum_header(1);

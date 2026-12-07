@@ -401,7 +401,7 @@ static ERTS_INLINE int cache_bless_segment(MemKind *mk, void *seg, UWord size, U
 
 	/* We have free slots, use one to cache the segment */
 
-	c = erts_circleq_head(&(mk->cache_free));
+        c = erts_circleq_head(&(mk->cache_free));
 	erts_circleq_remove(c);
 
 	c->seg  = seg;
@@ -416,29 +416,29 @@ static ERTS_INLINE int cache_bless_segment(MemKind *mk, void *seg, UWord size, U
 	    ASSERT(ix < CACHE_AREAS);
 	    ASSERT((1 << (ix + MSEG_ALIGN_BITS)) == size);
 
-	    erts_circleq_push_head(&(mk->cache_powered_node[ix]), c);
+            erts_circleq_push_head(&(mk->cache_powered_node[ix]), c);
 
 	} else
-	    erts_circleq_push_head(&(mk->cache_unpowered_node), c);
+            erts_circleq_push_head(&(mk->cache_unpowered_node), c);
 
-	mk->cache_size++;
-	ASSERT(mk->cache_size <= mk->ma->max_cache_size);
+        mk->cache_size++;
+        ASSERT(mk->cache_size <= mk->ma->max_cache_size);
 
 	return 1;
     } else if (!MSEG_FLG_IS_2POW(flags) && !erts_circleq_is_empty(&(mk->cache_unpowered_node))) {
 	/* No free slots.
 	 * Evict oldest slot from unpowered cache so we can cache an unpowered (sbc) segment  */
 
-	c = erts_circleq_tail(&(mk->cache_unpowered_node));
+        c = erts_circleq_tail(&(mk->cache_unpowered_node));
 	erts_circleq_remove(c);
 
-	mseg_destroy(mk->ma, ERTS_MSEG_FLG_NONE, mk, c->seg, c->size);
+        mseg_destroy(mk->ma, ERTS_MSEG_FLG_NONE, mk, c->seg, c->size);
 	mseg_cache_clear_node(c);
 
 	c->seg  = seg;
 	c->size = size;
 
-	erts_circleq_push_head(&(mk->cache_unpowered_node), c);
+        erts_circleq_push_head(&(mk->cache_unpowered_node), c);
 
 	return 1;
     } else if (!MSEG_FLG_IS_2POW(flags)) {
@@ -452,20 +452,20 @@ static ERTS_INLINE int cache_bless_segment(MemKind *mk, void *seg, UWord size, U
 	int i;
 
 	for( i = 0; i < CACHE_AREAS; i++) {
-	    if (erts_circleq_is_empty(&(mk->cache_powered_node[i])))
+            if (erts_circleq_is_empty(&(mk->cache_powered_node[i])))
 		continue;
 
-	    c = erts_circleq_tail(&(mk->cache_powered_node[i]));
+            c = erts_circleq_tail(&(mk->cache_powered_node[i]));
 	    erts_circleq_remove(c);
 
-	    mseg_destroy(mk->ma, ERTS_MSEG_FLG_2POW, mk, c->seg, c->size);
+            mseg_destroy(mk->ma, ERTS_MSEG_FLG_2POW, mk, c->seg, c->size);
 
 	    mseg_cache_clear_node(c);
 
 	    c->seg  = seg;
 	    c->size = size;
 
-	    erts_circleq_push_head(&(mk->cache_unpowered_node), c);
+            erts_circleq_push_head(&(mk->cache_unpowered_node), c);
 
 	    return 1;
 	}
@@ -494,10 +494,10 @@ static ERTS_INLINE void *cache_get_segment(MemKind *mk, size_t *size_p, Uint fla
 
 	for( i = ix; i < CACHE_AREAS; i++) {
 
-	    if (erts_circleq_is_empty(&(mk->cache_powered_node[i])))
+            if (erts_circleq_is_empty(&(mk->cache_powered_node[i])))
 		continue;
 
-	    c = erts_circleq_head(&(mk->cache_powered_node[i]));
+            c = erts_circleq_head(&(mk->cache_powered_node[i]));
 	    erts_circleq_remove(c);
 
 	    ASSERT(IS_2POW(c->size));
@@ -506,17 +506,17 @@ static ERTS_INLINE void *cache_get_segment(MemKind *mk, size_t *size_p, Uint fla
 	    csize = c->size;
 	    seg   = (char*) c->seg;
 
-	    mk->cache_size--;
-	    mk->cache_hits++;
+            mk->cache_size--;
+            mk->cache_hits++;
 
 	    /* link to free cache list */
 	    mseg_cache_clear_node(c);
-	    erts_circleq_push_head(&(mk->cache_free), c);
+            erts_circleq_push_head(&(mk->cache_free), c);
 
-	    ASSERT(!(mk->cache_size < 0));
+            ASSERT(!(mk->cache_size < 0));
 
 	    if (csize != size)
-		mseg_destroy(mk->ma, ERTS_MSEG_FLG_2POW, mk, seg + size, csize - size);
+                mseg_destroy(mk->ma, ERTS_MSEG_FLG_2POW, mk, seg + size, csize - size);
 
 	    return seg;
 	}
@@ -527,23 +527,23 @@ static ERTS_INLINE void *cache_get_segment(MemKind *mk, size_t *size_p, Uint fla
 	cache_t *best = NULL;
 	UWord bdiff = 0;
 	UWord csize;
-	UWord bad_max_abs = mk->ma->abs_max_cache_bad_fit;
-	UWord bad_max_rel = mk->ma->rel_max_cache_bad_fit;
+        UWord bad_max_abs = mk->ma->abs_max_cache_bad_fit;
+        UWord bad_max_rel = mk->ma->rel_max_cache_bad_fit;
 
-	erts_circleq_foreach(c, &(mk->cache_unpowered_node)) {
+        erts_circleq_foreach(c, &(mk->cache_unpowered_node)) {
 	    csize = c->size;
-	    if (csize >= size) {
+            if (csize >= size) {
 		if (((csize - size)*100 < bad_max_rel*size) && (csize - size) < bad_max_abs ) {
 
 		    seg = c->seg;
 
 		    erts_circleq_remove(c);
 
-		    mk->cache_size--;
-		    mk->cache_hits++;
+                    mk->cache_size--;
+                    mk->cache_hits++;
 
 		    mseg_cache_clear_node(c);
-		    erts_circleq_push_head(&(mk->cache_free), c);
+                    erts_circleq_push_head(&(mk->cache_free), c);
 
 		    *size_p = csize;
 
@@ -566,7 +566,7 @@ static ERTS_INLINE void *cache_get_segment(MemKind *mk, size_t *size_p, Uint fla
 	    ASSERT(best->seg);
 	    ASSERT(best->size > 0);
 
-	    mk->cache_hits++;
+            mk->cache_hits++;
 
 	    /* Use current cache placement for remaining segment space */
 
@@ -616,13 +616,13 @@ static ERTS_INLINE Uint mseg_drop_memkind_cache_size(MemKind *mk, Uint flags, ca
 	c = erts_circleq_tail(head);
 	erts_circleq_remove(c);
 
-	mseg_destroy(mk->ma, flags, mk, c->seg, c->size);
+        mseg_destroy(mk->ma, flags, mk, c->seg, c->size);
 
 	mseg_cache_clear_node(c);
-	erts_circleq_push_head(&(mk->cache_free), c);
+        erts_circleq_push_head(&(mk->cache_free), c);
 
-	mk->segments.current.watermark--;
-	mk->cache_size--;
+        mk->segments.current.watermark--;
+        mk->cache_size--;
 
     }
 
@@ -643,12 +643,12 @@ static Uint mseg_check_memkind_cache(MemKind *mk) {
     ERTS_DBG_MK_CHK_THR_ACCESS(mk);
 
     for (i = 0; i < CACHE_AREAS; i++) {
-	if (!erts_circleq_is_empty(&(mk->cache_powered_node[i])))
-	    return mseg_drop_one_memkind_cache_size(mk, ERTS_MSEG_FLG_2POW, &(mk->cache_powered_node[i]));
+        if (!erts_circleq_is_empty(&(mk->cache_powered_node[i])))
+            return mseg_drop_one_memkind_cache_size(mk, ERTS_MSEG_FLG_2POW, &(mk->cache_powered_node[i]));
     }
 
     if (!erts_circleq_is_empty(&(mk->cache_unpowered_node)))
-	return mseg_drop_one_memkind_cache_size(mk, ERTS_MSEG_FLG_NONE, &(mk->cache_unpowered_node));
+        return mseg_drop_one_memkind_cache_size(mk, ERTS_MSEG_FLG_NONE, &(mk->cache_unpowered_node));
 
     return 0;
 }
@@ -665,7 +665,7 @@ static void mseg_cache_check(ErtsMsegAllctr_t *ma) {
     ERTS_MSEG_LOCK(ma);
 
     for (mk = ma->mk_list; mk; mk = mk->next) {
-	if (mseg_check_memkind_cache(mk))
+        if (mseg_check_memkind_cache(mk))
             empty_cache = false;
     }
 
@@ -704,15 +704,15 @@ static void mseg_clear_memkind_cache(MemKind *mk) {
 
     /* drop pow2 caches */
     for (i = 0; i < CACHE_AREAS; i++) {
-	if (erts_circleq_is_empty(&(mk->cache_powered_node[i])))
+        if (erts_circleq_is_empty(&(mk->cache_powered_node[i])))
 	    continue;
 
-	mseg_drop_memkind_cache_size(mk, ERTS_MSEG_FLG_2POW, &(mk->cache_powered_node[i]));
-	ASSERT(erts_circleq_is_empty(&(mk->cache_powered_node[i])));
+        mseg_drop_memkind_cache_size(mk, ERTS_MSEG_FLG_2POW, &(mk->cache_powered_node[i]));
+        ASSERT(erts_circleq_is_empty(&(mk->cache_powered_node[i])));
     }
     /* drop varied caches */
     if (!erts_circleq_is_empty(&(mk->cache_unpowered_node)))
-	mseg_drop_memkind_cache_size(mk, ERTS_MSEG_FLG_NONE, &(mk->cache_unpowered_node));
+        mseg_drop_memkind_cache_size(mk, ERTS_MSEG_FLG_NONE, &(mk->cache_unpowered_node));
 
     ASSERT(erts_circleq_is_empty(&(mk->cache_unpowered_node)));
     ASSERT(mk->cache_size == 0);
@@ -726,7 +726,7 @@ static void mseg_clear_cache(ErtsMsegAllctr_t *ma) {
 
 
     for (mk = ma->mk_list; mk; mk = mk->next) {
-	mseg_clear_memkind_cache(mk);
+        mseg_clear_memkind_cache(mk);
     }
 
     INC_CC(ma, clear_cache);
@@ -742,7 +742,7 @@ void erts_mseg_clear_cache(void) {
 
 
 static ERTS_INLINE MemKind* memkind(ErtsMsegAllctr_t *ma,
-				    const ErtsMsegOpt_t *opt)
+                                    const ErtsMsegOpt_t *opt)
 {
 #if HALFWORD_HEAP
     return opt->low_mem ? &ma->low_mem : &ma->hi_mem;
@@ -782,7 +782,7 @@ mseg_alloc(ErtsMsegAllctr_t *ma, ErtsAlcType_t atype, size_t *size_p,
 done:
 	*size_p = size;
 
-	ERTS_MSEG_ALLOC_STAT(mk,size);
+        ERTS_MSEG_ALLOC_STAT(mk,size);
     }
 
     return seg;
@@ -847,7 +847,7 @@ mseg_realloc(ErtsMsegAllctr_t *ma, ErtsAlcType_t atype, void *seg,
 
     if (new_size > old_size) {
 	if (opt->preserv) {
-	    new_seg = mseg_recreate(ma, flags, mk, (void *) seg, old_size, &new_size);
+            new_seg = mseg_recreate(ma, flags, mk, (void *) seg, old_size, &new_size);
 	    if (!new_seg)
 		new_size = old_size;
 	}
@@ -867,7 +867,7 @@ mseg_realloc(ErtsMsegAllctr_t *ma, ErtsAlcType_t atype, void *seg,
 	    new_size = old_size;
 	}
 	else {
-	    new_seg = mseg_recreate(ma, flags, mk, (void *) seg, old_size, &new_size);
+            new_seg = mseg_recreate(ma, flags, mk, (void *) seg, old_size, &new_size);
 	    if (!new_seg)
 		new_size = old_size;
 	}
@@ -1162,9 +1162,9 @@ info_status(ErtsMsegAllctr_t *ma, MemKind* mk, fmtfn_t *print_to_p, void *print_
     Eterm res = THE_NON_VALUE;
     
     if (mk->segments.max_ever.no < mk->segments.max.no)
-	mk->segments.max_ever.no = mk->segments.max.no;
+        mk->segments.max_ever.no = mk->segments.max.no;
     if (mk->segments.max_ever.sz < mk->segments.max.sz)
-	mk->segments.max_ever.sz = mk->segments.max.sz;
+        mk->segments.max_ever.sz = mk->segments.max.sz;
 
     if (print_to_p) {
 	fmtfn_t to = *print_to_p;
@@ -1179,7 +1179,7 @@ info_status(ErtsMsegAllctr_t *ma, MemKind* mk, fmtfn_t *print_to_p, void *print_
                        mk->segments.current.watermark);
         }
         erts_print(to, arg, "segments_size: %beu %beu %beu\n",
-		   mk->segments.current.sz, mk->segments.max.sz, mk->segments.max_ever.sz);
+                   mk->segments.current.sz, mk->segments.max.sz, mk->segments.max_ever.sz);
     }
 
     if (hpp || szp) {
@@ -1208,8 +1208,8 @@ info_status(ErtsMsegAllctr_t *ma, MemKind* mk, fmtfn_t *print_to_p, void *print_
     }
 
     if (begin_new_max_period) {
-	mk->segments.max.no = mk->segments.current.no;
-	mk->segments.max.sz = mk->segments.current.sz;
+        mk->segments.max.no = mk->segments.current.no;
+        mk->segments.max.sz = mk->segments.current.sz;
     }
 
     return res;
@@ -1401,7 +1401,7 @@ erts_mseg_no(const ErtsMsegOpt_t *opt)
     ERTS_MSEG_LOCK(ma);
     ERTS_DBG_MA_CHK_THR_ACCESS(ma);
     for (mk=ma->mk_list; mk; mk=mk->next) {
-	n += mk->segments.current.no;
+        n += mk->segments.current.no;
     }
     ERTS_MSEG_UNLOCK(ma);
     return n;
@@ -1423,7 +1423,7 @@ static void mem_kind_init(ErtsMsegAllctr_t *ma, MemKind* mk, const char* name)
     mseg_cache_clear_node(&(mk->cache_unpowered_node));
 
     for (i = 0; i < CACHE_AREAS; i++) {
-	mseg_cache_clear_node(&(mk->cache_powered_node[i]));
+        mseg_cache_clear_node(&(mk->cache_powered_node[i]));
     }
 
     /* Populate cache free list */
@@ -1431,8 +1431,8 @@ static void mem_kind_init(ErtsMsegAllctr_t *ma, MemKind* mk, const char* name)
     ASSERT(ma->max_cache_size <= MAX_CACHE_SIZE);
 
     for (i = 0; i < ma->max_cache_size; i++) {
-	mseg_cache_clear_node(&(mk->cache[i]));
-	erts_circleq_push_head(&(mk->cache_free), &(mk->cache[i]));
+        mseg_cache_clear_node(&(mk->cache[i]));
+        erts_circleq_push_head(&(mk->cache_free), &(mk->cache[i]));
     }
 
     mk->cache_size = 0;
@@ -1519,13 +1519,13 @@ erts_mseg_init(ErtsMsegInit_t *init)
 	if (ma->max_cache_size > MAX_CACHE_SIZE)
 	    ma->max_cache_size = MAX_CACHE_SIZE;
 
-	ma->mk_list = NULL;
+        ma->mk_list = NULL;
 
 #if HALFWORD_HEAP
         mem_kind_init(ma, &ma->low_mem, "low memory");
         mem_kind_init(ma, &ma->hi_mem, "high memory");
 #else
-	mem_kind_init(ma, &ma->the_mem, "all memory");
+        mem_kind_init(ma, &ma->the_mem, "all memory");
 #endif
 
 	sys_memzero((void *) &ma->calls, sizeof(ErtsMsegCalls));
@@ -1539,7 +1539,7 @@ static ERTS_INLINE Uint tot_cache_size(ErtsMsegAllctr_t *ma)
     Uint sz = 0;
     ERTS_DBG_MA_CHK_THR_ACCESS(ma);
     for (mk=ma->mk_list; mk; mk=mk->next) {
-	sz += mk->cache_size;
+        sz += mk->cache_size;
     }
     return sz;
 }

@@ -2312,34 +2312,34 @@ alcu_is_low(ErtsAlcType_t ai)
     ASSERT(erts_allctrs_info[ai].alloc_util);
 
     if (!erts_allctrs_info[ai].thr_spec) {
-	Allctr_t *allctr = erts_allctrs_info[ai].extra;
-	is_low = allctr->mseg_opt.low_mem;
+        Allctr_t *allctr = erts_allctrs_info[ai].extra;
+        is_low = allctr->mseg_opt.low_mem;
     }
     else {
-	ErtsAllocatorThrSpec_t *tspec = &erts_allctr_thr_spec[ai];
-	int i;
+        ErtsAllocatorThrSpec_t *tspec = &erts_allctr_thr_spec[ai];
+        int i;
 # ifdef DEBUG
-	int found_one = 0;
+        int found_one = 0;
 # endif
 
-	ASSERT(tspec->enabled);
+        ASSERT(tspec->enabled);
 
-	for (i = tspec->size - 1; i >= 0; i--) {
-	    Allctr_t *allctr = tspec->allctr[i];
-	    if (allctr) {
+        for (i = tspec->size - 1; i >= 0; i--) {
+            Allctr_t *allctr = tspec->allctr[i];
+            if (allctr) {
 # ifdef DEBUG
-		if (!found_one) {
-		    is_low = allctr->mseg_opt.low_mem;
-		    found_one = 1;
-		}
-		else ASSERT(is_low == allctr->mseg_opt.low_mem);
+                if (!found_one) {
+                    is_low = allctr->mseg_opt.low_mem;
+                    found_one = 1;
+                }
+                else ASSERT(is_low == allctr->mseg_opt.low_mem);
 # else
-		is_low = allctr->mseg_opt.low_mem;
-		break;
+                is_low = allctr->mseg_opt.low_mem;
+                break;
 # endif
-	    }
-	}
-	ASSERT(found_one);
+            }
+        }
+        ASSERT(found_one);
     }
     return is_low;
 }
@@ -2530,7 +2530,7 @@ erts_memory(fmtfn_t *print_to_p, void *print_to_arg, void *proc, Eterm earg)
 #if HALFWORD_HEAP
             case am_low:
                 if (!want.low) {
-		    want.low = 1;
+                    want.low = 1;
                     atoms[length] = am_low;
                     uintps[length++] = &size.low;
                 }
@@ -2617,7 +2617,7 @@ erts_memory(fmtfn_t *print_to_p, void *print_to_arg, void *proc, Eterm earg)
 		    *save = asz;
 		size.total += asz;
 #if HALFWORD_HEAP
-		if (alcu_is_low(ai)) {
+                if (alcu_is_low(ai)) {
                     size.low += asz;
                 }
 #endif
