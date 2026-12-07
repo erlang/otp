@@ -1466,12 +1466,12 @@ erts_is_count_break(ErtsTraceSession *session, const ErtsCodeInfo *ci,
 
 bool erts_is_time_break(ErtsTraceSession *session, const ErtsCodeInfo *ci)
 {
-    return get_time_break(session, ci);
+    return get_time_break(session, ci) != NULL;
 }
 
 bool erts_is_memory_break(ErtsTraceSession *session, const ErtsCodeInfo *ci)
 {
-    return get_memory_break(session, ci);
+    return get_memory_break(session, ci) != NULL;
 }
 
 /*

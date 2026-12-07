@@ -2422,7 +2422,7 @@ tailrecur_ne:
 		    j = erts_float_comp(f1.fd, f2.fd);
 		}
 	    } else {
-                const Uint big_buf_sz = BIG_NEED_SIZE(BIG_ARITY_FLOAT_MAX);
+                enum { big_buf_sz = BIG_NEED_SIZE(BIG_ARITY_FLOAT_MAX) };
                 DeclareUseTmpHeap(big_buf, big_buf_sz);
                 Eterm big = double_to_big(f2.fd, big_buf, big_buf_sz);
 		j = big_comp(aw, big);
