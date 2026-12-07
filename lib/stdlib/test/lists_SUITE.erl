@@ -278,6 +278,14 @@ keymember(Config) when is_list(Config) ->
     true = lists:keymember(1.0, 2, Long),
     true = lists:keymember(2.0, 2, Long),
     true = lists:keymember(100006, 2, Long),
+
+    %% A small integer key must be == to a float element, which it is
+    %% not merely because it rounds to the float (GH-12070).
+    Exact = 1 bsl 53,
+    true = lists:keymember(Exact, 1, [{float(Exact)}]),
+    false = lists:keymember(Exact + 1, 1, [{float(Exact)}]),
+    false = lists:keymember(-(Exact + 1), 1, [{-float(Exact)}]),
+    false = lists:keymember((1 bsl 59) - 1, 1, [{float(1 bsl 59)}]),
     ok.
 
 keysearch_keyfind(Config) when is_list(Config) ->
@@ -316,6 +324,17 @@ keysearch_keyfind(Config) when is_list(Config) ->
     {value,{_,2.0}} = key_search_find(2.0, 2, Long),
     {value,{_,33988.0}} = key_search_find(33988, 2, Long),
     {value,{_,33988.0}} = key_search_find(33988.0, 2, Long),
+
+    %% A small integer key must be == to a float element, which it is
+    %% not merely because it rounds to the float (GH-12070).
+    Exact = 1 bsl 53,
+    ExactFloat = {float(Exact)},
+    {value,ExactFloat} = key_search_find(Exact, 1, [ExactFloat]),
+    false = key_search_find(Exact + 1, 1, [ExactFloat]),
+    false = key_search_find(-(Exact + 1), 1, [{-float(Exact)}]),
+    false = key_search_find((1 bsl 59) - 1, 1, [{float(1 bsl 59)}]),
+    {value,{+0.0}} = key_search_find(0, 1, [{+0.0}]),
+    {value,{-0.0}} = key_search_find(0, 1, [{-0.0}]),
     ok.
 
 %% Test both lists:keysearch/3 and lists:keyfind/3. The only
