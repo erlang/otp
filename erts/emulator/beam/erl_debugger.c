@@ -813,7 +813,7 @@ erl_debugger_stack_frames_2(BIF_ALIST_2)
                 maybe_skip_fp(&sp);
             }
 
-            addr = erts_make_integer((Uint) code_ptr, BIF_P);
+            addr = erts_make_uword((UWord) code_ptr, BIF_P);
 
             frame_info_map_sz = MAP2_SZ;
             hp = HAlloc(BIF_P,
