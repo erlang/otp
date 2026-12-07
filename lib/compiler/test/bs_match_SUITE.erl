@@ -2534,6 +2534,9 @@ empty_matches(Config) when is_list(Config) ->
 
     ok = em_5(),
 
+    <<>> = em_6(<<>>),
+    ?assertError(function_clause, em_6(<<0>>)),
+
     ok.
 
 em_1(Bytes) ->
@@ -2629,6 +2632,10 @@ em_5_coverage_4(Rest, TailBits) ->
         <<_:TailBits/bits>> -> ok;
         <<>> -> error
     end.
+
+%% GH-12257
+em_6(<<>> = <<Z/binary>>) ->
+    Z.
 
 %% beam_trim would sometimes crash when bs_start_match4 had {atom,resume} as
 %% its fail label.
