@@ -1883,20 +1883,22 @@ case_opt_data_1([{[P0|Ps0],C,PsAcc,Bs0}|Cs], TypeSig) ->
 case_opt_data_1([], _) -> [].
 
 case_opt_data_2(P, TypeSig, Bs0) ->
+    {Type,Arity} = TypeSig,
+    case ?IS_FUNC_ARITY(Arity) of
+        true -> ok;
+        false -> throw(impossible)
+    end,
     case case_analyze_pat(P) of
 	{[],Pat} when Pat =/= none ->
 	    DataEs = cerl:data_es(P),
 	    {DataEs,Bs0};
 	{[V|Vs],none} ->
-	    {Type,Arity} = TypeSig,
 	    Ann = [compiler_generated],
-            true = ?IS_FUNC_ARITY(Arity),
 	    Vars = make_vars(Ann, Arity),
 	    Data = cerl:ann_make_data(Ann, Type, Vars),
 	    Bs = [{V,Data} | [{Var,V} || Var <- Vs] ++ Bs0],
 	    {Vars,Bs};
 	{[V|Vs],Pat} when Pat =/= none ->
-	    {Type,_} = TypeSig,
 	    DataEs = cerl:data_es(Pat),
 	    Vars = pat_to_expr_list(DataEs),
 	    Ann = [compiler_generated],
@@ -2351,8 +2353,8 @@ matches_data([#c_var{name=V}], #c_case{arg=#c_var{name=V},
     end;
 matches_data(_, _) -> no.
 
-delay_build(Core, TypeSig) ->
-    case cerl:is_data(Core) of
+delay_build(Core, {_,Arity}=TypeSig) ->
+    case cerl:is_data(Core) orelse not (?IS_FUNC_ARITY(Arity)) of
 	true -> no;
 	false -> delay_build_1(Core, TypeSig)
     end.
@@ -2362,7 +2364,6 @@ delay_build_1(Core0, TypeSig) ->
 	Core ->
 	    {Type,Arity} = TypeSig,
 	    Ann = [compiler_generated],
-            true = ?IS_FUNC_ARITY(Arity),
 	    Vars = make_vars(Ann, Arity),
 	    Data = cerl:ann_make_data(Ann, Type, Vars),
 	    {yes,Vars,Core,Data}
