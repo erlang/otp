@@ -52,7 +52,7 @@
          many_delay_halt/1,
          many_on_halt/1]).
 
--export([load_nif/2, whereis_from_stop/0]).
+-export([load_nif/2]).
 
 -nifs([lib_loaded/0,
        call_dirty_nif/3,

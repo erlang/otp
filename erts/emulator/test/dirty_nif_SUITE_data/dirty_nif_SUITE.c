@@ -124,7 +124,7 @@ static int load(ErlNifEnv* env, void** priv_data, ERL_NIF_TERM load_info)
 #ifndef __WIN32__
     whereis_stop_resource_type = enif_open_resource_type_x(
         env, "dirty_nif_SUITE.whereis_stop", &whereis_stop_resource_init,
-        ERL_NIF_RT_CREATE, NULL);
+        ERL_NIF_RT_CREATE | ERL_NIF_RT_TAKEOVER, NULL);
     if (!whereis_stop_resource_type)
         return __LINE__;
 #endif
