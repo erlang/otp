@@ -614,9 +614,9 @@ fail_binary_to_atom(Bin) ->
 	
 
 %% Atoms are looked up without the atom table lock. Create and look up the
-%% same names from several processes while the table grows through a few
-%% rehashes, and with a hash chain longer than the lock-free walk handles,
-%% and check that every call returns the atom for its name.
+%% same names from several processes while the hash table is replaced by
+%% larger ones, and with many names that share one hash value, and check
+%% that every call returns the atom for its name.
 atom_concurrent_lookup(Config) when is_list(Config) ->
     {ok, Peer, Node} = ?CT_PEER(["+S", "8"]),
     try
@@ -640,16 +640,18 @@ atom_concurrent_lookup_do(Procs, N, Rounds) ->
       end, lists:seq(1, Rounds)).
 
 %% hashpjw gives "aQ" and "bA" the same value (97*16+81 = 98*16+65), so all
-%% 2^K concatenations of K such blocks share one hash value and one chain.
+%% 2^K concatenations of K such blocks share one hash value and one probe
+%% sequence.
 atom_colliding_lookup_do(Procs, K) ->
     Names = lists:foldl(fun(_, Acc) -> [<<X/binary, B/binary>> || X <- Acc, B <- [<<"aQ">>, <<"bA">>]] end,
                         [<<"atom_collide_">>], lists:seq(1, K)),
     atom_lookup_round(list_to_tuple(Names), Procs).
 
 %% Readers look up existing atoms while writers make the table grow. A
-%% growth relinks the hash chains while lock-free readers may be walking
-%% them, so a reader can miss; the miss must then be confirmed under the
-%% lock and never reported as a missing atom.
+%% reader may be probing a hash table that has been replaced, or one that
+%% is being added to. An atom that existed before the lookup started must
+%% always be found, since a lookup that fails is not confirmed under the
+%% lock.
 atom_growth_lookup_do(Readers, Writers, PerWriter) ->
     Names = list_to_tuple([<<"atom_known_", (integer_to_binary(I))/binary>>
                            || I <- lists:seq(1, 20000)]),

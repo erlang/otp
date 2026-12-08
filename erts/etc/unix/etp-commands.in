@@ -705,16 +705,18 @@ define etp-string-to-atom
     set $etp_i++
   end
 
-  # hash_get_slot
-  set $etp_h ^= $etp_h >> erts_atom_table.htable.shift
+  # atom_hash_first_slot
+  set $etp_tab = *(AtomHashTable**)&atom_hash_tab.current
+  set $etp_h ^= $etp_h >> $etp_tab->shift
   if $etp_arch64
-    set $etp_h = (11400714819323198485UL * $etp_h) >> erts_atom_table.htable.shift
+    set $etp_h = (11400714819323198485UL * $etp_h) >> $etp_tab->shift
   else
-    set $etp_h = (2654435769UL * $etp_h) >> erts_atom_table.htable.shift
+    set $etp_h = (2654435769UL * $etp_h) >> $etp_tab->shift
   end
-  set $etp_p = (Atom*)erts_atom_table.htable.bucket[$etp_h]
+  set $etp_step = 0
+  set $etp_p = *(Atom**)&$etp_tab->slot[$etp_h]
 
-  # search hash bucket list
+  # follow the probe sequence
   while $etp_p
     set $etp_i = 0
     etp-bitstring-data-1 ($etp_p)->u.bin
@@ -728,7 +730,9 @@ define etp-string-to-atom
     if $etp_i == $etp_p->len && ($arg0)[$etp_i] == 0
       loop_break
     end
-    set $etp_p = (Atom*)$etp_p->slot.bucket.next
+    set $etp_step++
+    set $etp_h = ($etp_h + $etp_step) & ($etp_tab->size - 1)
+    set $etp_p = *(Atom**)&$etp_tab->slot[$etp_h]
   end
   if $etp_p
     print ($etp_p->slot.index << 6) | (2 << 2) | 3

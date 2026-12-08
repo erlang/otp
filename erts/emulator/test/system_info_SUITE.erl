@@ -575,15 +575,15 @@ atom_count(Config) when is_list(Config) ->
 atom_table_initial_size(Config) when is_list(Config) ->
     {ok, Peer, Node} = ?CT_PEER(["+zatis", "1000000"]),
     Slots = rpc:call(Node, ?MODULE, atom_hash_slots, []),
-    %% The table grows at 160% load.
-    true = Slots * 8 div 5 >= 1000000,
+    %% The table grows when more than 3/4 of its slots are in use.
+    true = Slots * 3 div 4 >= 1000000,
     ok = rpc:call(Node, ?MODULE, create_atoms, [500000]),
     Slots = rpc:call(Node, ?MODULE, atom_hash_slots, []),
     peer:stop(Peer),
 
     {ok, LPeer, LNode} = ?CT_PEER(["+t", "100000", "+zatis", "1000000"]),
     LSlots = rpc:call(LNode, ?MODULE, atom_hash_slots, []),
-    true = LSlots * 8 div 5 >= 100000,
+    true = LSlots * 3 div 4 >= 100000,
     true = LSlots < Slots,
     peer:stop(LPeer),
     ok.

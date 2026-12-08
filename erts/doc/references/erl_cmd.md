@@ -1483,14 +1483,14 @@ behavior of earlier flags.
 
   - **`+zatis count`{: #+zatis }** - Sizes the atom table at startup for
     `count` atoms, so that it does not have to grow until the runtime system
-    holds that many. Growing rehashes the whole table while the atom table
-    lock is held for writing, which blocks atom creation and some lookups
-    on all schedulers; with millions of atoms each growth step takes tens
-    of milliseconds. Useful for nodes known to create many atoms, such as
+    holds that many. Growing rebuilds the table's hash table while the atom
+    table lock is held for writing, which blocks atom creation on all
+    schedulers; with millions of atoms each growth step takes tens of
+    milliseconds. Useful for nodes known to create many atoms, such as
     language servers and build tools that scan large code bases. Valid
     range is `[1, 134217728]`. A value above the atom limit
     ([`+t`](#+t_size)) is reduced to that limit. By default the table starts
-    small and grows on demand. The table costs 6 to 12 bytes per atom of
+    small and grows on demand. The table costs 11 to 22 bytes per atom of
     `count` on 64-bit systems, allocated at startup and included in
     [`erlang:memory(atom)`](`erlang:memory/0`).
 

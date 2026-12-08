@@ -30,8 +30,7 @@
 #define MAX_ATOM_SZ_FROM_LATIN1 (2*MAX_ATOM_CHARACTERS)
 #define MAX_ATOM_SZ_LIMIT (4*MAX_ATOM_CHARACTERS) /* theoretical byte limit */
 #define ATOM_LIMIT (1024*1024)
-/* Upper bound for +zatis. It keeps the initial bucket vector (at most
- * 2^27 slots) and the hash thresholds within int arithmetic. */
+/* Upper bound for +zatis. It limits the initial hash table to 2^28 slots. */
 #define MAX_ATOM_TABLE_INITIAL_SIZE (1 << 27)
 #define MIN_ATOM_TABLE_SIZE 8192
 #define ATOM_BAD_ENCODING_ERROR -1
@@ -61,7 +60,18 @@ typedef struct atom {
     } u;
 } Atom;
 
-extern IndexTable erts_atom_table;
+/*
+ * The atom table maps an atom index to its Atom. The mapping from a name
+ * to its atom is a hash table private to atom.c.
+ */
+typedef struct {
+    Atom ***seg_table;  /* Mapping index -> atom, in pages */
+    int size;           /* Allocated size */
+    int limit;          /* Max size */
+    int entries;        /* Number of entries */
+} ErtsAtomTable;
+
+extern ErtsAtomTable erts_atom_table;
 
 ERTS_GLB_INLINE Atom* atom_tab(Uint i);
 ERTS_GLB_INLINE int erts_is_atom_utf8_bytes(byte *text, size_t len, Eterm term);
@@ -74,7 +84,8 @@ const byte *erts_atom_get_name(const Atom *atom);
 ERTS_GLB_INLINE Atom*
 atom_tab(Uint i)
 {
-    return (Atom *) erts_index_lookup(&erts_atom_table, i);
+    Atom **page = erts_atom_table.seg_table[i >> INDEX_PAGE_SHIFT];
+    return page[i & INDEX_PAGE_MASK];
 }
 
 ERTS_GLB_INLINE int erts_is_atom_utf8_bytes(byte *text, size_t len, Eterm term)
