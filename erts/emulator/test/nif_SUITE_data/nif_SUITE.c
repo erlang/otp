@@ -3681,7 +3681,9 @@ static ERL_NIF_TERM ioq(ErlNifEnv* env, int argc, const ERL_NIF_TERM argv[])
             enif_ioq_destroy(ioq->q);
             ioq->q = NULL;
             return enif_make_atom(env, "false");
-        } else if (argc >= 4 && enif_is_identical(argv[0], enif_make_atom(env, "enqv"))) {
+        } else if (argc >= 4
+                   && (enif_is_identical(argv[0], enif_make_atom(env, "enqv"))
+                       || enif_is_identical(argv[0], enif_make_atom(env, "enqv_twice")))) {
             ErlNifIOVec vec, *iovec = &vec;
             ERL_NIF_TERM tail;
 
@@ -3690,6 +3692,9 @@ static ERL_NIF_TERM ioq(ErlNifEnv* env, int argc, const ERL_NIF_TERM argv[])
             if (!enif_inspect_iovec(env, ~0ul, argv[2], &tail, &iovec))
                 return enif_make_badarg(env);
             if (!enif_ioq_enqv(ioq->q, iovec, skip))
+                return enif_make_badarg(env);
+            if (enif_is_identical(argv[0], enif_make_atom(env, "enqv_twice"))
+                && !enif_ioq_enqv(ioq->q, iovec, 0))
                 return enif_make_badarg(env);
 
             return enif_make_atom(env, "true");

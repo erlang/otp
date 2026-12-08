@@ -193,10 +193,9 @@ static int expandq(ErtsIOQueue *q, int n, int tail)
 static
 int skip(ErtsIOVec* vec, Uint skipbytes,
          SysIOVec **iovp, ErtsIOQBinary ***binvp,
-         Uint *lenp)
+         Uint *offsetp)
 {
     int n;
-    Uint len;
     SysIOVec* iov;
     ErtsIOQBinary** binv;
 
@@ -208,23 +207,20 @@ int skip(ErtsIOVec* vec, Uint skipbytes,
     n = vec->common.vsize;
     /* we use do here to strip iov_len=0 from beginning */
     do {
-	len = iov->iov_len;
-	if (len <= skipbytes) {
-	    skipbytes -= len;
+	if (iov->iov_len <= skipbytes) {
+	    skipbytes -= iov->iov_len;
 	    iov++;
 	    binv++;
 	    n--;
 	}
 	else {
-	    iov->iov_base = ((char *)(iov->iov_base)) + skipbytes;
-	    iov->iov_len -= skipbytes;
-	    skipbytes = 0;
+	    break;
 	}
     } while(skipbytes > 0);
 
     *binvp = binv;
     *iovp = iov;
-    *lenp = len;
+    *offsetp = skipbytes;
 
     return n;
 }
@@ -234,8 +230,9 @@ int erts_ioq_enqv(ErtsIOQueue *q, ErtsIOVec *eiov, Uint skipbytes)
 {
     int n;
     Uint len;
-    Uint size = eiov->common.size - skipbytes;
+    Uint offset;
     SysIOVec *iov;
+    SysIOVec entry;
     ErtsIOQBinary** binv;
     ErtsIOQBinary*  b;
 
@@ -246,7 +243,7 @@ int erts_ioq_enqv(ErtsIOQueue *q, ErtsIOVec *eiov, Uint skipbytes)
     if (eiov->common.size <= skipbytes)
 	return 0;
 
-    n = skip(eiov, skipbytes, &iov, &binv, &len);
+    n = skip(eiov, skipbytes, &iov, &binv, &offset);
 
     if (n < 0)
         return n;
@@ -257,9 +254,15 @@ int erts_ioq_enqv(ErtsIOQueue *q, ErtsIOVec *eiov, Uint skipbytes)
 
     /* Queue and reference all binaries (remove zero length items) */
     while(n--) {
-	if ((len = iov->iov_len) > 0) {
+	entry = *iov;
+	if (offset) {
+	    entry.iov_base = (char *)entry.iov_base + offset;
+	    entry.iov_len -= offset;
+	    offset = 0;
+	}
+	if ((len = entry.iov_len) > 0) {
 	    if ((b = *binv) == NULL) { /* special case create binary ! */
-		b = alloc_binary(len, iov->iov_base, (void**)&q->v_tail->iov_base,
+		b = alloc_binary(len, entry.iov_base, (void**)&q->v_tail->iov_base,
                                  q->driver);
                 if (!b) return -1;
 		*q->b_tail++ = b;
@@ -272,13 +275,13 @@ int erts_ioq_enqv(ErtsIOQueue *q, ErtsIOVec *eiov, Uint skipbytes)
                 else
                     erts_refc_inc(&b->nif.intern.refc, 1);
 		*q->b_tail++ = b;
-		*q->v_tail++ = *iov;
+		*q->v_tail++ = entry;
 	    }
+	    q->size += len;
 	}
 	iov++;
 	binv++;
     }
-    q->size += size;      /* update total size in queue */
     return 0;
 }
 
@@ -287,8 +290,9 @@ int erts_ioq_pushqv(ErtsIOQueue *q, ErtsIOVec* vec, Uint skipbytes)
 {
     int n;
     Uint len;
-    Uint size = vec->common.size - skipbytes;
+    Uint offset;
     SysIOVec* iov;
+    SysIOVec entry;
     ErtsIOQBinary** binv;
     ErtsIOQBinary* b;
 
@@ -299,7 +303,7 @@ int erts_ioq_pushqv(ErtsIOQueue *q, ErtsIOVec* vec, Uint skipbytes)
     if (vec->common.size <= skipbytes)
 	return 0;
 
-    n = skip(vec, skipbytes, &iov, &binv, &len);
+    n = skip(vec, skipbytes, &iov, &binv, &offset);
 
     if (n < 0)
         return n;
@@ -312,12 +316,17 @@ int erts_ioq_pushqv(ErtsIOQueue *q, ErtsIOVec* vec, Uint skipbytes)
     iov += (n-1);  /* move to end */
     binv += (n-1); /* move to end */
     while(n--) {
-	if ((len = iov->iov_len) > 0) {
+	entry = *iov;
+	if (n == 0 && offset) {
+	    entry.iov_base = (char *)entry.iov_base + offset;
+	    entry.iov_len -= offset;
+	}
+	if ((len = entry.iov_len) > 0) {
 	    if ((b = *binv) == NULL) { /* special case create binary ! */
                 if (q->driver) {
                     ErlDrvBinary *bin = driver_alloc_binary(len);
                     if (!bin) return -1;
-                    sys_memcpy(bin->orig_bytes, iov->iov_base, len);
+                    sys_memcpy(bin->orig_bytes, entry.iov_base, len);
                     b = (ErtsIOQBinary *)bin;
                     q->v_head->iov_base = bin->orig_bytes;
                 }
@@ -331,13 +340,13 @@ int erts_ioq_pushqv(ErtsIOQueue *q, ErtsIOVec* vec, Uint skipbytes)
                 else
                     erts_refc_inc(&b->nif.intern.refc, 1);
 		*--q->b_head = b;
-		*--q->v_head = *iov;
+		*--q->v_head = entry;
 	    }
+	    q->size += len;
 	}
 	iov--;
 	binv--;
     }
-    q->size += size;      /* update total size in queue */
     return 0;
 }
 

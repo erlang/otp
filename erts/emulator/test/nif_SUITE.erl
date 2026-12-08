@@ -4329,6 +4329,24 @@ nif_ioq(Config) ->
 
     nif_ioq_run(Script),
 
+    %% A partial enqueue must leave the iovec intact for reuse.
+    ReuseQ = ioq_nif(create),
+    true = ioq_nif(enqv_twice, ReuseQ, [<<"abc">>], 1),
+    5 = ioq_nif(size, ReuseQ),
+    {true, <<"bc">>} = ioq_nif(peek_head, ReuseQ),
+    3 = ioq_nif(deq, ReuseQ, 2),
+    {true, <<"abc">>} = ioq_nif(peek_head, ReuseQ),
+    0 = ioq_nif(deq, ReuseQ, 3),
+    false = ioq_nif(peek_head, ReuseQ),
+    ioq_nif(destroy, ReuseQ),
+
+    MultiQ = ioq_nif(create),
+    true = ioq_nif(enqv_twice, MultiQ, [<<"ab">>, <<"cd">>], 1),
+    7 = ioq_nif(size, MultiQ),
+    <<"bcdabcd">> = iolist_to_binary(ioq_nif(peek, MultiQ, 7)),
+    0 = ioq_nif(deq, MultiQ, 7),
+    ioq_nif(destroy, MultiQ),
+
     %% Test that only enif_inspect_as_vec works
     Payload = nif_ioq_payload(5),
     PayloadBin = iolist_to_binary(Payload),
