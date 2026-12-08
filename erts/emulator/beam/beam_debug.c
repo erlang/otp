@@ -101,20 +101,20 @@ BIF_RETTYPE
 erts_debug_unaligned_bitstring_2(BIF_ALIST_2)
 {
     Eterm bitstring;
-    UWord offset;
+    Uint offset;
 
     byte *source_bytes;
-    UWord source_offset;
-    UWord source_size;
+    Uint source_offset;
+    Uint source_size;
 
     byte *target_bytes;
-    UWord target_size;
+    Eterm target_size;
 
     Eterm *hp;
     Eterm refc_binary;
     ErlSubBits *sb;
 
-    UWord inner_offset, inner_size;
+    Uint inner_offset, inner_size;
     Eterm br_flags;
     BinRef *br;
     const byte *base;

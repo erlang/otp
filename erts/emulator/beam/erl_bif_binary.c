@@ -1221,7 +1221,7 @@ static int do_binary_match_compile(Eterm argument, Eterm *tag, Binary **binp)
     ASSERT(words > 0);
 
     if (words == 1) {
-        ERTS_DECLARE_DUMMY(UWord dummy);
+        ERTS_DECLARE_DUMMY(Uint dummy);
         const byte *temp_alloc = NULL, *bytes;
         MyAllocator my;
         Binary *bin;
@@ -1245,7 +1245,7 @@ static int do_binary_match_compile(Eterm argument, Eterm *tag, Binary **binp)
 	t = comp_term;
 	while (is_list(t)) {
             const byte *temp_alloc = NULL, *bytes;
-            UWord size;
+            Uint size;
 
             b = CAR(list_val(t));
             t = CDR(list_val(t));
@@ -1621,7 +1621,7 @@ static BFReturn do_binary_find(Process *p, Eterm subject, BinaryFindContext **ct
     switch (ctx->state) {
     case BFSearch: {
         const byte *temp_alloc = NULL, *bytes;
-        ERTS_DECLARE_DUMMY(UWord size);
+        ERTS_DECLARE_DUMMY(Uint size);
 
         bytes = erts_get_aligned_binary_bytes(subject, &size, &temp_alloc);
         if (bytes == NULL) {
@@ -1925,7 +1925,7 @@ static Eterm do_split_single_result(Process *p, Eterm subject, BinaryFindContext
     Sint pos, len;
     Eterm ret;
 
-    UWord subject_offset, subject_size;
+    Uint subject_offset, subject_size;
     Eterm first, rest;
     const byte *base;
     Eterm br_flags;
@@ -2008,13 +2008,13 @@ static Eterm do_split_global_result(Process *p, Eterm subject, BinaryFindContext
     Eterm br_flags;
     BinRef *br;
     size_t orig_size;
-    UWord extracted_offset;
-    UWord extracted_size;
+    Uint extracted_offset;
+    Uint extracted_size;
     Eterm extracted;
     Eterm empty_extracted = THE_NON_VALUE;
     Uint do_trim;
     Sint i;
-    UWord offset, size;
+    Uint offset, size;
     byte *base;
     register Uint reds = ctx->reds;
 
@@ -2136,9 +2136,9 @@ static BIF_RETTYPE binary_find_trap(BIF_ALIST_3)
 
 BIF_RETTYPE erts_binary_part(Process *p, Eterm binary, Eterm epos, Eterm elen)
 {
-    UWord pos;
+    Uint pos;
     Sint len;
-    UWord offset, size;
+    Uint offset, size;
     byte *base;
     Eterm br_flags;
     BinRef *br;
@@ -2146,7 +2146,7 @@ BIF_RETTYPE erts_binary_part(Process *p, Eterm binary, Eterm epos, Eterm elen)
     Eterm result;
 
     if (is_not_bitstring(binary) ||
-        !term_to_UWord(epos, &pos) ||
+        !term_to_Uint(epos, &pos) ||
         !term_to_Sint(elen, &len)) {
         BIF_ERROR(p, BADARG);
     }
@@ -2232,7 +2232,7 @@ longest_common_copy_bits(int direction,
                          byte *scratchpad,
                          Uint position,
                          Uint stride) {
-    UWord offset, size;
+    Uint offset, size;
     const byte *base;
 
     ERTS_GET_BITSTRING(binary, base, offset, size);
@@ -2470,7 +2470,7 @@ BIF_RETTYPE binary_longest_common_suffix_1(BIF_ALIST_1)
 BIF_RETTYPE binary_first_1(BIF_ALIST_1)
 {
     if (is_bitstring(BIF_ARG_1)) {
-        UWord offset, size;
+        Uint offset, size;
         const byte *base;
 
         ERTS_GET_BITSTRING(BIF_ARG_1, base, offset, size);
@@ -2494,7 +2494,7 @@ BIF_RETTYPE binary_first_1(BIF_ALIST_1)
 BIF_RETTYPE binary_last_1(BIF_ALIST_1)
 {
     if (is_bitstring(BIF_ARG_1)) {
-        UWord offset, size;
+        Uint offset, size;
         const byte *base;
 
         ERTS_GET_BITSTRING(BIF_ARG_1, base, offset, size);
@@ -2518,11 +2518,11 @@ BIF_RETTYPE binary_last_1(BIF_ALIST_1)
 BIF_RETTYPE binary_at_2(BIF_ALIST_2)
 {
     if (is_bitstring(BIF_ARG_1)) {
-        UWord index;
+        Uint index;
 
-        if (term_to_UWord(BIF_ARG_2, &index) &&
+        if (term_to_Uint(BIF_ARG_2, &index) &&
             index < (ERTS_UINT_MAX / 8)) {
-            UWord offset, size;
+            Uint offset, size;
             const byte *base;
 
             ERTS_GET_BITSTRING(BIF_ARG_1, base, offset, size);
@@ -2547,22 +2547,22 @@ BIF_RETTYPE binary_at_2(BIF_ALIST_2)
 
 typedef struct {
     byte *source_bytes;
-    UWord source_offset;
-    UWord source_size;
+    Uint source_offset;
+    Uint source_size;
 
     byte *target_bytes;
-    UWord target_size;
+    Uint target_size;
 
-    UWord copied_bits;
+    Uint copied_bits;
 } CopyBinState;
 
 /* Number of bits to copy per reduction. */
 #define BITSTRING_COPY_LOOP_FACTOR (ERTS_CACHE_LINE_SIZE * 8)
 
 static ERTS_FORCE_INLINE void
-binary_copy_loop(CopyBinState *cbs, UWord trap_offset) {
+binary_copy_loop(CopyBinState *cbs, Uint trap_offset) {
     while (cbs->copied_bits < trap_offset) {
-        UWord copy_offset, copy_stride;
+        Uint copy_offset, copy_stride;
 
         copy_offset = cbs->copied_bits % cbs->source_size;
         copy_stride = MIN(trap_offset - cbs->copied_bits,
@@ -2582,11 +2582,11 @@ binary_copy_loop(CopyBinState *cbs, UWord trap_offset) {
 
 static BIF_RETTYPE do_binary_copy(Process *p, Eterm bin, Eterm en)
 {
-    UWord duplicate_count, max_copy_bits;
+    Uint duplicate_count, max_copy_bits;
     Eterm result = THE_NON_VALUE;
     CopyBinState cbs;
 
-    if (is_not_bitstring(bin) || !term_to_UWord(en, &duplicate_count)) {
+    if (is_not_bitstring(bin) || !term_to_Uint(en, &duplicate_count)) {
         BIF_ERROR(p, BADARG);
     }
 
@@ -2603,7 +2603,7 @@ static BIF_RETTYPE do_binary_copy(Process *p, Eterm bin, Eterm en)
         BIF_RET(erts_new_bitstring_from_data(p, 0, (byte*)""));
     }
 
-    if (duplicate_count >= (ERTS_UWORD_MAX / cbs.source_size)) {
+    if (duplicate_count >= (ERTS_UINT_MAX / cbs.source_size)) {
         BIF_ERROR(p, SYSTEM_LIMIT);
     }
 
@@ -2632,8 +2632,8 @@ static BIF_RETTYPE do_binary_copy(Process *p, Eterm bin, Eterm en)
 
 static BIF_RETTYPE binary_copy_trap(BIF_ALIST_3)
 {
-    UWord initial_target_offset, trap_offset, max_copy_bits, bits_copied;
-    ERTS_DECLARE_DUMMY(UWord target_offset);
+    Uint initial_target_offset, trap_offset, max_copy_bits, bits_copied;
+    ERTS_DECLARE_DUMMY(Uint target_offset);
     CopyBinState cbs;
 
     ERTS_GET_BITSTRING(BIF_ARG_1,
@@ -2648,7 +2648,7 @@ static BIF_RETTYPE binary_copy_trap(BIF_ALIST_3)
                        cbs.target_size);
     ASSERT(target_offset == 0);
 
-    ERTS_ASSERT(term_to_UWord(BIF_ARG_3, &cbs.copied_bits));
+    ERTS_ASSERT(term_to_Uint(BIF_ARG_3, &cbs.copied_bits));
 
     max_copy_bits = get_reds(BIF_P, BITSTRING_COPY_LOOP_FACTOR);
     initial_target_offset = cbs.copied_bits;
@@ -2684,7 +2684,7 @@ BIF_RETTYPE binary_copy_2(BIF_ALIST_2)
 BIF_RETTYPE binary_referenced_byte_size_1(BIF_ALIST_1)
 {
     ERTS_DECLARE_DUMMY(const byte *base);
-    ERTS_DECLARE_DUMMY(UWord offset);
+    ERTS_DECLARE_DUMMY(Uint offset);
     ERTS_DECLARE_DUMMY(Eterm br_flags);
     const BinRef *br;
     UWord size;
@@ -2824,7 +2824,7 @@ static BIF_RETTYPE do_encode_unsigned(Process *p, Eterm uns, Eterm endianess)
 
 static BIF_RETTYPE do_decode_unsigned(Process *p, Eterm uns, Eterm endianess)
 {
-    UWord offset, size;
+    Uint offset, size;
     Uint bitoffs;
     byte *bytes;
     Eterm res;
