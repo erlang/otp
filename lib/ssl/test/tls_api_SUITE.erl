@@ -118,6 +118,8 @@
          signature_algs/1,
          tls_reject_unoffered_cipher_suite/0,
          tls_reject_unoffered_cipher_suite/1,
+         tls_reject_unoffered_signature_algorithm/0,
+         tls_reject_unoffered_signature_algorithm/1,
          tls_reject_unoffered_alpn/0,
          tls_reject_unoffered_alpn/1,
          tls13_reject_missing_key_share/0,
@@ -234,6 +236,7 @@ api_tests() ->
 
 rogue_server_tests() ->
     [tls_reject_unoffered_cipher_suite,
+     tls_reject_unoffered_signature_algorithm,
      tls_reject_unoffered_alpn,
      tls_reject_unsolicited_alpn,
      tls_reject_non_null_compression].
@@ -843,6 +846,45 @@ tls_reject_unoffered_cipher_suite(Config) when is_list(Config) ->
     rogue_server_illegal_parameter(cipher_suite, ClientOpts).
 
 %%--------------------------------------------------------------------
+tls_reject_unoffered_signature_algorithm() ->
+    [{doc, "An on-path attacker, or a server that ignores the client's "
+      "signature_algorithms, signs the TLS-1.2 ServerKeyExchange with a "
+      "hash/signature algorithm the client never offered (MD5 or SHA-1 "
+      "with RSA, neither of which is in the default signature_algs). RFC "
+      "5246 7.4.1.4.1 and RFC 9155 sec 5: the client must abort with a "
+      "fatal illegal_parameter alert, and must do so before it verifies the "
+      "signature. Regression test for the pre TLS-1.3 client ServerKeyExchange "
+      "signature algorithm check."}].
+tls_reject_unoffered_signature_algorithm(Config) when is_list(Config) ->
+    %% The attacker sends a Certificate the client trusts and an offered
+    %% ECDHE_RSA suite, so the ServerKeyExchange signature algorithm is the
+    %% only thing that can cause the rejection. The signature itself is
+    %% random: a client without the check would instead fail later with
+    %% decrypt_error, so the expected alert tells the two apart.
+    ClientOpts = [{ciphers, [?ALPN_TEST_SUITE_MAP]}
+                  | ssl_test_lib:ssl_options(client_rsa_verify_opts, Config)],
+    ServerOpts = ssl_test_lib:ssl_options(server_rsa_opts, Config),
+    %% Send the full chain (peer and intermediate) as a real server would.
+    Pem = fun(Key) ->
+                  [Der || {'Certificate', Der, _} <-
+                              ssl_test_lib:pem_to_der(proplists:get_value(Key, ServerOpts))]
+          end,
+    CertDers = Pem(certfile) ++ Pem(cacertfile),
+    %% Check every variant before failing, so all accepted variants are reported.
+    Failures = [Reason || HashSign <- [{?MD5, ?RSA}, {?SHA, ?RSA}],
+                          Reason <- try rogue_server_alert({ecdhe_rsa_signature_algorithm,
+                                                            HashSign, CertDers},
+                                                           ClientOpts, illegal_parameter) of
+                                        ok -> []
+                                    catch
+                                        exit:{test_case_failed, R} -> [R]
+                                    end],
+    case Failures of
+        [] -> ok;
+        _ -> ct:fail(Failures)
+    end.
+
+%%--------------------------------------------------------------------
 tls_reject_unoffered_alpn() ->
     [{doc, "An on-path attacker forges a TLS-1.2 ServerHello whose ALPN "
       "extension selects a protocol the client never advertised. A correct "
@@ -964,7 +1006,31 @@ rogue_server_flight(compression) ->
     %% ServerHello echoing an *offered* cipher suite but with a non-null
     %% legacy_compression_method (1). Must be rejected with illegal_parameter.
     SH = rogue_server_hello_bad_compression(?ALPN_TEST_SUITE_BIN),
-    rogue_record(?HANDSHAKE, SH).
+    rogue_record(?HANDSHAKE, SH);
+rogue_server_flight({ecdhe_rsa_signature_algorithm, {Hash, Sign}, CertDers}) ->
+    %% ServerHello echoing the offered ECDHE_RSA suite, a Certificate the
+    %% client trusts, and a ServerKeyExchange whose SignatureAndHashAlgorithm
+    %% names an algorithm the client did not offer. The signature itself is
+    %% random: a client that checks the algorithm first aborts with
+    %% illegal_parameter, one that goes on to verify the signature aborts
+    %% with decrypt_error instead.
+    rogue_ecdhe_flight(rogue_certificate(CertDers),
+                       <<Hash, Sign, 256:16, (crypto:strong_rand_bytes(256))/binary>>).
+
+rogue_ecdhe_flight(CertificateMsg, SignaturePart) ->
+    SH = rogue_server_hello(?ALPN_TEST_SUITE_BIN, <<>>),
+    {Pub, _Priv} = crypto:generate_key(ecdh, x25519),
+    %% ECParameters: curve_type = named_curve (3), namedcurve = x25519;
+    %% followed by the ECPoint (opaque<1..2^8-1>).
+    Params = <<?NAMED_CURVE, ?TLS13_GROUP_X25519:16, (byte_size(Pub)), Pub/binary>>,
+    SKE = rogue_handshake(?SERVER_KEY_EXCHANGE, <<Params/binary, SignaturePart/binary>>),
+    SHD = rogue_handshake(?SERVER_HELLO_DONE, <<>>),
+    rogue_record(?HANDSHAKE, <<SH/binary, CertificateMsg/binary, SKE/binary, SHD/binary>>).
+
+%% Certificate handshake message holding the given DER certificates.
+rogue_certificate(CertDers) ->
+    Certs = << <<(byte_size(Der)):24, Der/binary>> || Der <- CertDers >>,
+    rogue_handshake(?CERTIFICATE, <<(byte_size(Certs)):24, Certs/binary>>).
 
 rogue_observe(Sock) ->
     case rogue_read_record(Sock) of
