@@ -139,6 +139,16 @@
          pkix_extensionreq/1,
          pkix_path_validation_bad_date/0,
          pkix_path_validation_bad_date/1,
+         pkix_ip_subject_alt_name_critical/0,
+         pkix_ip_subject_alt_name_critical/1,
+         pkix_ip_name_constraints/0,
+         pkix_ip_name_constraints/1,
+         pkix_name_constraints_intersection/0,
+         pkix_name_constraints_intersection/1,
+         pkix_name_constraints_per_ca/0,
+         pkix_name_constraints_per_ca/1,
+         pkix_empty_subject_dirname_constraints/0,
+         pkix_empty_subject_dirname_constraints/1,
          pkix_verify_hostname_cn/1,
          pkix_verify_hostname_subjAltName/1,
          pkix_verify_hostname_options/1,
@@ -183,7 +193,7 @@
 %%-define('EXPLICIT_EC_PARAMS', true).
 
 -ifdef('EXPLICIT_EC_PARAMS').
--export([ec_pem2/0,
+-export([nc_chain_validate/2, ec_pem2/0,
          ec_pem2/1,
          gen_ec_param_prime_field/0,
          gen_ec_param_prime_field/1,
@@ -191,7 +201,7 @@
          gen_ec_param_char_2_field/1]).
 -endif.
 
--export([list_cacerts/0]).  % debug exports
+-export([nc_chain_validate/2, list_cacerts/0]).  % debug exports
 
 
 -define(TIMEOUT, 120000). % 2 min
@@ -227,6 +237,11 @@ all() ->
      pkix_ext_key_usage,
      pkix_ext_key_usage_any,
      pkix_path_validation_bad_date,
+     pkix_ip_subject_alt_name_critical,
+     pkix_ip_name_constraints,
+     pkix_name_constraints_intersection,
+     pkix_name_constraints_per_ca,
+     pkix_empty_subject_dirname_constraints,
      pkix_iso_rsa_oid,
      pkix_iso_dsa_oid,
      pkix_rsa_md2_oid,
@@ -1702,6 +1717,275 @@ pkix_cmp(Config) when is_list(Config) ->
     #'PKIMessage'{} = public_key:der_decode('PKIMessage', Der),
 
     ok.
+
+%%--------------------------------------------------------------------
+pkix_ip_subject_alt_name_critical() ->
+    [{doc, "A critical subjectAltName holding an iPAddress is validated "
+      "without crashing"}].
+pkix_ip_subject_alt_name_critical(Config) when is_list(Config) ->
+    %% Well-formed IPv4/IPv6 accepted; a bad length rejected, not crash.
+    {ok, _} = ip_critical_san_validate(<<10,1,2,3>>),
+    {ok, _} = ip_critical_san_validate(<<16#2001:16,16#db8:16,0:88,1>>),
+    {error, {bad_cert, unknown_critical_extension}} =
+        ip_critical_san_validate(<<10,1,2>>),
+    ok.
+
+ip_critical_san_validate(Address) ->
+    Key = [{key, hardcode_rsa_key(1)}],
+    SubjAltName = #'Extension'{extnID = ?'id-ce-subjectAltName', critical = true,
+                               extnValue = [{iPAddress, Address}]},
+    Data = public_key:pkix_test_data(
+             #{root => Key,
+               intermediates => [],
+               peer => [{extensions, [SubjAltName]} | Key]}),
+    Peer = proplists:get_value(cert, Data),
+    [Root | _] = proplists:get_value(cacerts, Data),
+    public_key:pkix_path_validation(Root, [Peer], []).
+
+%%--------------------------------------------------------------------
+pkix_ip_name_constraints() ->
+    [{doc, "iPAddress name constraints of two intermediate CAs are intersected "
+      "(RFC 5280 6.1.4 (g)), not only accepted when identical"}].
+pkix_ip_name_constraints(Config) when is_list(Config) ->
+    Net8 = ip4_range({10,0,0,0}, 8),
+    Net16 = ip4_range({10,1,0,0}, 16),
+    Other16 = ip4_range({10,2,0,0}, 16),
+    V6Net = <<16#2001:16, 16#db8:16, 0:96, ((1 bsl 32 - 1) bsl 96):128>>,
+    Inside = <<10,1,2,3>>,
+    Outside = <<10,2,0,1>>,
+    %% Nested subnets, in both orders
+    ok = ip_constraints_validate(Net8, Net16, Inside),
+    {error, {bad_cert, name_not_permitted}} = ip_constraints_validate(Net8, Net16, Outside),
+    ok = ip_constraints_validate(Net16, Net8, Inside),
+    {error, {bad_cert, name_not_permitted}} = ip_constraints_validate(Net16, Net8, Outside),
+    %% Identical and disjoint subnets
+    ok = ip_constraints_validate(Net16, Net16, Inside),
+    {error, {bad_cert, name_not_permitted}} = ip_constraints_validate(Net16, Other16, Inside),
+    %% IPv4 constraint followed by an IPv6 constraint permits no IPv4 address
+    {error, {bad_cert, name_not_permitted}} = ip_constraints_validate(Net16, V6Net, Inside),
+    ok.
+
+pkix_name_constraints_intersection() ->
+    [{doc, "permittedSubtrees name constraints are intersected across the "
+      "chain (RFC 5280 6.1.4 (g)(1)). When a CA permits several subtrees of a "
+      "name type and a subordinate CA narrows the set, a name only in the "
+      "dropped subtree must be rejected, while a name in the narrowed set is "
+      "still accepted."}].
+pkix_name_constraints_intersection(Config) when is_list(Config) ->
+    %% dNSName: CA1 permits a.example and b.example, CA2 narrows to
+    %% a.example. A leaf under b.example must now be rejected.
+    ok =
+        nc_validate([{dNSName, "a.example"}, {dNSName, "b.example"}],
+                    [{dNSName, "a.example"}],
+                    [{dNSName, "host.a.example"}]),
+    {error, {bad_cert, name_not_permitted}} =
+        nc_validate([{dNSName, "a.example"}, {dNSName, "b.example"}],
+                    [{dNSName, "a.example"}],
+                    [{dNSName, "host.b.example"}]),
+    %% Same, with the constraints in the reverse chain order.
+    {error, {bad_cert, name_not_permitted}} =
+        nc_validate([{dNSName, "a.example"}],
+                    [{dNSName, "a.example"}, {dNSName, "b.example"}],
+                    [{dNSName, "host.b.example"}]),
+    %% A legitimately narrowing chain must still be accepted: CA1 permits
+    %% example, CA2 narrows to a.example, leaf is host.a.example.
+    ok =
+        nc_validate([{dNSName, "example"}],
+                    [{dNSName, "a.example"}],
+                    [{dNSName, "host.a.example"}]),
+    %% uniformResourceIdentifier: a leaf in the subtree the subordinate
+    %% CA dropped must be rejected (the intersection bypass).
+    {error, {bad_cert, name_not_permitted}} =
+        nc_validate([{uniformResourceIdentifier, "a.example"},
+                     {uniformResourceIdentifier, "b.example"}],
+                    [{uniformResourceIdentifier, "a.example"}],
+                    [{uniformResourceIdentifier, "https://host.b.example"}]),
+    %% A three-CA chain narrowing at each level: CA1 {a,b,c}, CA2 {a,b},
+    %% CA3 {a}. Only a leaf under a is accepted; b (dropped by CA3) and
+    %% c (dropped by CA2) must be rejected.
+    ok =
+        nc_validate([[{dNSName, "a.example"}, {dNSName, "b.example"},
+                      {dNSName, "c.example"}],
+                     [{dNSName, "a.example"}, {dNSName, "b.example"}],
+                     [{dNSName, "a.example"}]],
+                    [{dNSName, "host.a.example"}]),
+    {error, {bad_cert, name_not_permitted}} =
+        nc_validate([[{dNSName, "a.example"}, {dNSName, "b.example"},
+                      {dNSName, "c.example"}],
+                     [{dNSName, "a.example"}, {dNSName, "b.example"}],
+                     [{dNSName, "a.example"}]],
+                    [{dNSName, "host.b.example"}]),
+    {error, {bad_cert, name_not_permitted}} =
+        nc_validate([[{dNSName, "a.example"}, {dNSName, "b.example"},
+                      {dNSName, "c.example"}],
+                     [{dNSName, "a.example"}, {dNSName, "b.example"}],
+                     [{dNSName, "a.example"}]],
+                    [{dNSName, "host.c.example"}]),
+    ok.
+
+pkix_name_constraints_per_ca() ->
+    [{doc, "Name constraints of different CAs in a chain are combined as "
+      "RFC 5280 6.1.4 requires: permitted subtrees are intersected per CA, "
+      "excluded subtrees are a union, and a name type that only some CAs "
+      "constrain is only restricted by those CAs"}].
+pkix_name_constraints_per_ca(Config) when is_list(Config) ->
+    Rejected = {error, {bad_cert, name_not_permitted}},
+    Net16 = {iPAddress, ip4_range({10,1,0,0}, 16)},
+    Net192 = {iPAddress, ip4_range({192,168,0,0}, 16)},
+    %% iPAddress, dropped subtree: CA1 permits two networks, CA2 only one
+    %% of them. An address in the dropped network must be rejected.
+    ok = nc_chain_validate([{[Net16, Net192], []}, {[Net16], []}],
+                           [{iPAddress, <<10,1,2,3>>}]),
+    Rejected = nc_chain_validate([{[Net16, Net192], []}, {[Net16], []}],
+                                 [{iPAddress, <<192,168,0,1>>}]),
+    %% Permit at one CA, exclude at another, in both chain orders
+    Permit = {[{dNSName, "a.example"}], []},
+    Exclude = {[], [{dNSName, "bad.a.example"}]},
+    ok = nc_chain_validate([Permit, Exclude], [{dNSName, "host.a.example"}]),
+    Rejected = nc_chain_validate([Permit, Exclude],
+                                 [{dNSName, "host.bad.a.example"}]),
+    ok = nc_chain_validate([Exclude, Permit], [{dNSName, "host.a.example"}]),
+    Rejected = nc_chain_validate([Exclude, Permit],
+                                 [{dNSName, "host.bad.a.example"}]),
+    %% Different name types at different CAs: each CA only restricts the
+    %% type it names. Both types must be inside their own CA's subtree.
+    DnsCA = {[{dNSName, "a.example"}], []},
+    IpCA = {[Net16], []},
+    ok = nc_chain_validate([DnsCA, IpCA],
+                           [{dNSName, "host.a.example"}, {iPAddress, <<10,1,2,3>>}]),
+    Rejected = nc_chain_validate([DnsCA, IpCA],
+                                 [{dNSName, "host.a.example"}, {iPAddress, <<10,2,0,1>>}]),
+    Rejected = nc_chain_validate([DnsCA, IpCA],
+                                 [{dNSName, "host.b.example"}, {iPAddress, <<10,1,2,3>>}]),
+    ok = nc_chain_validate([DnsCA, IpCA], [{dNSName, "host.a.example"}]),
+    %% rfc822Name, dropped subtree: CA2 narrows {a.example, b.example}
+    %% to {a.example}. The subject of the peer made by pkix_test_data/1
+    %% carries an emailAddress in example.org, which is also checked
+    %% against rfc822Name constraints, so both CAs permit example.org.
+    Mail = [{[{rfc822Name, "a.example"}, {rfc822Name, "b.example"},
+              {rfc822Name, "example.org"}], []},
+            {[{rfc822Name, "a.example"}, {rfc822Name, "example.org"}], []}],
+    ok = nc_chain_validate(Mail, [{rfc822Name, "user@a.example"}]),
+    Rejected = nc_chain_validate(Mail, [{rfc822Name, "user@b.example"}]),
+    %% and with the CAs in reverse order
+    Rejected = nc_chain_validate(lists:reverse(Mail),
+                                 [{rfc822Name, "user@b.example"}]),
+    ok.
+
+%% root -> CA permitting Perm1 -> CA permitting Perm2 -> peer with the
+%% given subjectAltName entries. Returns ok or the path-validation error.
+nc_validate(Perm1, Perm2, PeerSan) ->
+    nc_validate([Perm1, Perm2], PeerSan).
+
+%% One intermediate CA per permitted set.
+nc_validate(Perms, PeerSan) ->
+    nc_chain_validate([{P, []} || P <- Perms], PeerSan).
+
+%% root -> one intermediate CA per {Permitted, Excluded} pair, in order
+%% -> peer with the given subjectAltName entries. An empty list leaves
+%% that kind of subtree out of the CA's nameConstraints.
+nc_chain_validate(CAs, PeerSan) ->
+    Key = [{key, hardcode_rsa_key(1)}],
+    Subtrees = fun([]) -> asn1_NOVALUE;
+                  (Bases) -> [#'GeneralSubtree'{base = B} || B <- Bases]
+               end,
+    NC = fun({Permitted, Excluded}) ->
+                 #'Extension'{extnID = ?'id-ce-nameConstraints', critical = true,
+                              extnValue = #'NameConstraints'{
+                                             permittedSubtrees = Subtrees(Permitted),
+                                             excludedSubtrees = Subtrees(Excluded)}}
+         end,
+    San = #'Extension'{extnID = ?'id-ce-subjectAltName', critical = false,
+                       extnValue = PeerSan},
+    Intermediates = [[{extensions, [NC(CA)]} | Key] || CA <- CAs],
+    Data = public_key:pkix_test_data(
+             #{root => Key,
+               intermediates => Intermediates,
+               peer => [{extensions, [San]} | Key]}),
+    Peer = proplists:get_value(cert, Data),
+    [Root | _] = CACerts = proplists:get_value(cacerts, Data),
+    Chain = lists:reverse([C || C <- CACerts, not public_key:pkix_is_self_signed(C)]),
+    case public_key:pkix_path_validation(Root, Chain ++ [Peer], []) of
+        {ok, _} -> ok;
+        Error -> Error
+    end.
+
+%%--------------------------------------------------------------------
+pkix_empty_subject_dirname_constraints() ->
+    [{doc, "An empty subject is not checked against directoryName name "
+      "constraints (RFC 5280 4.2.1.10), but subjectAltName entries and a "
+      "non-empty subject still are"}].
+pkix_empty_subject_dirname_constraints(Config) when is_list(Config) ->
+    Permitted = nc_org_dn("Permitted"),
+    Other = nc_org_dn("Other"),
+    Empty = {rdnSequence, []},
+    ok = nc_dirname_validate(Permitted, Empty, Permitted),
+    {error, {bad_cert, name_not_permitted}} =
+        nc_dirname_validate(Permitted, Empty, Other),
+    {error, {bad_cert, distinguished_name_not_permitted}} =
+        nc_dirname_validate(Permitted, Other, Permitted),
+    ok = nc_dirname_validate(Permitted, Permitted, Permitted),
+    ok.
+
+nc_org_dn(Org) ->
+    {rdnSequence, [[#'AttributeTypeAndValue'{type = ?'id-at-organizationName',
+                                              value = {printableString, Org}}]]}.
+
+%% root -> CA permitting PermittedDN -> peer with Subject and a
+%% directoryName subjectAltName. The generated peer is re-signed with
+%% the replaced subject, as pkix_test_data has no subject option.
+nc_dirname_validate(PermittedDN, Subject, SanDN) ->
+    Key = [{key, hardcode_rsa_key(1)}],
+    NC = #'Extension'{extnID = ?'id-ce-nameConstraints', critical = true,
+                      extnValue = #'NameConstraints'{
+                                     permittedSubtrees =
+                                         [#'GeneralSubtree'{base = {directoryName, PermittedDN}}]}},
+    San = #'Extension'{extnID = ?'id-ce-subjectAltName', critical = false,
+                       extnValue = [{directoryName, SanDN}]},
+    Data = public_key:pkix_test_data(
+             #{root => Key,
+               intermediates => [[{extensions, [NC]} | Key]],
+               peer => [{extensions, [San]} | Key]}),
+    #'OTPCertificate'{tbsCertificate = TBS} =
+        public_key:pkix_decode_cert(proplists:get_value(cert, Data), otp),
+    Peer = public_key:pkix_sign(TBS#'OTPTBSCertificate'{subject = Subject},
+                                hardcode_rsa_key(1)),
+    [Root | _] = CACerts = proplists:get_value(cacerts, Data),
+    Chain = lists:reverse([C || C <- CACerts, not public_key:pkix_is_self_signed(C)]),
+    case public_key:pkix_path_validation(Root, Chain ++ [Peer], []) of
+        {ok, _} -> ok;
+        Error -> Error
+    end.
+
+ip4_range({A,B,C,D}, Prefix) ->
+    Mask = (16#FFFFFFFF bsl (32 - Prefix)) band 16#FFFFFFFF,
+    <<A,B,C,D, Mask:32>>.
+
+%% root -> CA permitting Range1 -> CA permitting Range2 -> peer with IP subjAltName
+ip_constraints_validate(Range1, Range2, Address) ->
+    Key = [{key, hardcode_rsa_key(1)}],
+    NameConstraints =
+        fun(Range) ->
+                #'Extension'{extnID = ?'id-ce-nameConstraints', critical = true,
+                             extnValue = #'NameConstraints'{
+                                            permittedSubtrees =
+                                                [#'GeneralSubtree'{base = {iPAddress, Range}}]}}
+        end,
+    SubjAltName = #'Extension'{extnID = ?'id-ce-subjectAltName', critical = false,
+                               extnValue = [{iPAddress, Address}]},
+    Data = public_key:pkix_test_data(
+             #{root => Key,
+               intermediates => [[{extensions, [NameConstraints(Range1)]} | Key],
+                                 [{extensions, [NameConstraints(Range2)]} | Key]],
+               peer => [{extensions, [SubjAltName]} | Key]}),
+    Peer = proplists:get_value(cert, Data),
+    [Root | _] = CACerts = proplists:get_value(cacerts, Data),
+    %% cacerts holds the root and the intermediates, peer issuer first
+    Chain = lists:reverse([C || C <- CACerts, not public_key:pkix_is_self_signed(C)]),
+    case public_key:pkix_path_validation(Root, Chain ++ [Peer], []) of
+        {ok, _} -> ok;
+        Error -> Error
+    end.
 
 %%--------------------------------------------------------------------
 %% To generate the PEM file contents:
