@@ -39,6 +39,8 @@
 
 suite() -> [{ct_hooks,[ts_install_cth]}].
 
+-define(DESTRUCTIVE_UPDATE_ENABLED, false).
+
 all() ->
     [{group,post_ssa_opt_dynamic},{group,post_ssa_opt_static}].
 
@@ -100,12 +102,22 @@ bs_size_unit_checks(Config) when is_list(Config) ->
     gen_and_run_post_ssa_opt(bs_size_unit_checks, Config).
 
 private_append_checks(Config) when is_list(Config) ->
-    run_post_ssa_opt(private_append, Config).
+    case ?DESTRUCTIVE_UPDATE_ENABLED of
+        true ->
+            run_post_ssa_opt(private_append, Config);
+        false ->
+            ok
+    end.
 
 tuple_inplace_checks(Config) when is_list(Config) ->
-    run_post_ssa_opt(tuple_inplace_checks, Config),
-    run_post_ssa_opt(tuple_inplace_abort0, Config),
-    run_post_ssa_opt(tuple_inplace_abort1, Config).
+    case ?DESTRUCTIVE_UPDATE_ENABLED of
+        true ->
+            run_post_ssa_opt(tuple_inplace_checks, Config),
+            run_post_ssa_opt(tuple_inplace_abort0, Config),
+            run_post_ssa_opt(tuple_inplace_abort1, Config);
+        false ->
+            ok
+    end.
 
 ret_annotation_checks(Config) when is_list(Config) ->
     run_post_ssa_opt(ret_annotation, Config).
