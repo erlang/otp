@@ -1166,8 +1166,7 @@ handle_msg(#ssh_msg_channel_request{recipient_channel = ChannelId,
     Reply =
         case session_started(Channel) of
             false ->
-                case start_subsystem(SsName, Connection, Channel,
-                                     {subsystem, ChannelId, WantReply, binary_to_list(SsName)}) of
+                case start_subsystem(SsName, Connection, Channel) of
                     {ok, Pid} ->
                         erlang:monitor(process, Pid),
                         ssh_client_channel:cache_update(Cache, Channel#channel{user=Pid,sys="subsystem"}),
@@ -1181,7 +1180,10 @@ handle_msg(#ssh_msg_channel_request{recipient_channel = ChannelId,
                 %% subsystem must fail. See RFC 4254 6.5
                 channel_failure_msg(RemoteId)
         end,
-    {[{connection_reply,Reply}], Connection};
+    case WantReply of
+        true -> {[{connection_reply, Reply}], Connection};
+        false -> {[], Connection}
+    end;
 
 handle_msg(#ssh_msg_channel_request{request_type = "subsystem"},
 	   Connection, client, _SSH) ->
@@ -1530,7 +1532,7 @@ start_cli(#connection{cli_spec = CliSpec,
 
 start_subsystem(BinName, #connection{options = Options,
                                      connection_supervisor = ConnectionSup},
-	       #channel{local_id = ChannelId}, _ReplyMsg) ->
+                #channel{local_id = ChannelId}) ->
     Name = binary_to_list(BinName),
     case check_subsystem(Name, Options) of
 	{Callback, Opts} when is_atom(Callback), Callback =/= none ->
@@ -1894,9 +1896,13 @@ handle_cli_msg(C0, ChId, Reply0) ->
                     Ch = Ch0#channel{user = Pid, sys = NewSys},
                     ssh_client_channel:cache_update(Cache, Ch),
                     reply_msg(Ch, C0, Reply0);
-                {error, _Error} ->
+                %% Reply0 is {pty|shell|exec|env, ChId, WantReply, ...}
+                {error, _Error} when element(3, Reply0) =:= true ->
                     Reply = {connection_reply, channel_failure_msg(Ch0#channel.remote_id)},
-                    {[Reply], C0}
+                    {[Reply], C0};
+                {error, _Error} ->
+                    %% RFC 4254 5.4: no response when 'want reply' is FALSE
+                    {[], C0}
             end;
         _ ->
             Ch = Ch0#channel{sys = NewSys},
