@@ -441,8 +441,10 @@ wait_for_locks(Process *p,
 	    int res;
 	    erts_tse_reset(wtr);
 
-	    if (erts_atomic32_read_nob(&wtr->uaflgs) == 0)
-		break;
+            if (erts_atomic32_read_nob(&wtr->uaflgs) == 0) {
+                ETHR_MEMBAR(ETHR_LoadLoad|ETHR_LoadStore);
+                break;
+            }
 
 	    /*
 	     * Wait for needed locks. When we are woken all needed locks have
