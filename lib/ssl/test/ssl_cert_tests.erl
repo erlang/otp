@@ -705,7 +705,7 @@ invalid_signature_client(Config) when is_list(Config) ->
     [{'Certificate', ClientDerCert, _}] = ssl_test_lib:pem_to_der(ClientCertFile),
     ClientOTPCert = public_key:pkix_decode_cert(ClientDerCert, otp),
     ClientOTPTbsCert = ClientOTPCert#'OTPCertificate'.tbsCertificate,
-    NewClientDerCert = public_key:pkix_sign(ClientOTPTbsCert, Key),
+    NewClientDerCert = public_key:pkix_sign(own_key_tbs(ClientOTPTbsCert, Key), Key),
     ssl_test_lib:der_to_pem(NewClientCertFile, [{'Certificate', NewClientDerCert, not_encrypted}]),
     ClientOpts = [{certfile, NewClientCertFile} | proplists:delete(certfile, ClientOpts0)],
     ServerOpts = [{verify, verify_peer}, {fail_if_no_peer_cert, true} | ServerOpts0],
@@ -729,11 +729,27 @@ invalid_signature_server(Config) when is_list(Config) ->
     [{'Certificate', ServerDerCert, _}] = ssl_test_lib:pem_to_der(ServerCertFile),
     ServerOTPCert = public_key:pkix_decode_cert(ServerDerCert, otp),
     ServerOTPTbsCert = ServerOTPCert#'OTPCertificate'.tbsCertificate,
-    NewServerDerCert = public_key:pkix_sign(ServerOTPTbsCert, Key),
+    NewServerDerCert = public_key:pkix_sign(own_key_tbs(ServerOTPTbsCert, Key), Key),
     ssl_test_lib:der_to_pem(NewServerCertFile, [{'Certificate', NewServerDerCert, not_encrypted}]),
     ServerOpts = [{certfile, NewServerCertFile} | proplists:delete(certfile, ServerOpts0)],
     ClientOpts = [{verify, verify_peer} | ClientOpts0],
     ssl_test_lib:basic_alert(ClientOpts, ServerOpts, Config, unknown_ca).
+
+%% Re-signing a certificate with its own key gives an invalid signature for
+%% the real issuer. The signature algorithm must still fit the signing key,
+%% which for ML-DSA and SLH-DSA means naming the key's own parameter set.
+own_key_tbs(TBS, #'ML-DSAPrivateKey'{algorithm = Algo}) ->
+    TBS#'OTPTBSCertificate'{
+      signature = #'SignatureAlgorithm'{
+                     algorithm = pubkey_cert_records:mldsa_algo_to_oid(Algo),
+                     parameters = asn1_NOVALUE}};
+own_key_tbs(TBS, #'SLH-DSAPrivateKey'{algorithm = Algo}) ->
+    TBS#'OTPTBSCertificate'{
+      signature = #'SignatureAlgorithm'{
+                     algorithm = pubkey_cert_records:slh_dsa_algo_to_oid(Algo),
+                     parameters = asn1_NOVALUE}};
+own_key_tbs(TBS, _) ->
+    TBS.
 
 %%--------------------------------------------------------------------
 %% TLS 1.3 Test Cases --------------------------------------------------------
