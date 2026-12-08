@@ -398,8 +398,9 @@ certify(Certs, CertDbHandle, CertDbRef,
     ServerName = server_name(SSlOptions, Host, Role),
     [PeerCert | _ChainCerts ] = Certs,
     try
-	PathsAndAnchors  =
-	    ssl_certificate:trusted_cert_and_paths(Certs, CertDbHandle, CertDbRef, PartialChain),
+        PathsAndAnchors  =
+            ssl_certificate:trusted_cert_and_paths(Certs, CertDbHandle, CertDbRef, PartialChain,
+                                                   maps:get(depth, SSlOptions, ?DEFAULT_DEPTH)),
 
 	case path_validate(PathsAndAnchors, ServerName, Role, CertDbHandle, CertDbRef, CRLDbHandle,
                            Version, SSlOptions, ExtInfo) of
