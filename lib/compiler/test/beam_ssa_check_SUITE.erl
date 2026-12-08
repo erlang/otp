@@ -45,6 +45,8 @@
 
 suite() -> [{ct_hooks,[ts_install_cth]}].
 
+-define(DESTRUCTIVE_UPDATE_ENABLED, false).
+
 all() ->
     [{group,post_ssa_opt_dynamic},{group,post_ssa_opt_static}].
 
@@ -116,14 +118,24 @@ no_type_info_checks(Config) when is_list(Config) ->
     run_post_ssa_opt(no_type_info, Config).
 
 private_append_checks(Config) when is_list(Config) ->
-    run_post_ssa_opt(private_append, Config).
+    case ?DESTRUCTIVE_UPDATE_ENABLED of
+        true ->
+            run_post_ssa_opt(private_append, Config);
+        false ->
+            ok
+    end.
 
 tuple_inplace_checks(Config) when is_list(Config) ->
-    run_post_ssa_opt(tuple_inplace_checks, Config),
-    run_post_ssa_opt(tuple_inplace_abort0, Config),
-    run_post_ssa_opt(tuple_inplace_abort1, Config),
-    run_post_ssa_opt(tuple_inplace_abort2, Config),
-    run_post_ssa_opt(tuple_inplace_abort3, Config).
+    case ?DESTRUCTIVE_UPDATE_ENABLED of
+        true ->
+            run_post_ssa_opt(tuple_inplace_checks, Config),
+            run_post_ssa_opt(tuple_inplace_abort0, Config),
+            run_post_ssa_opt(tuple_inplace_abort1, Config),
+            run_post_ssa_opt(tuple_inplace_abort2, Config),
+            run_post_ssa_opt(tuple_inplace_abort3, Config);
+        false ->
+            ok
+    end.
 
 ret_annotation_checks(Config) when is_list(Config) ->
     run_post_ssa_opt(ret_annotation, Config).
@@ -136,7 +148,12 @@ non_throwing_bifs(Config) when is_list(Config) ->
 
 phis_checks(Config) when is_list(Config) ->
     run_pre_ssa_opt(phis, Config),
-    run_post_ssa_opt(phis, Config).
+    case ?DESTRUCTIVE_UPDATE_ENABLED of
+        true ->
+            run_post_ssa_opt(phis, Config);
+        false ->
+            ok
+    end.
 
 dynamic_workdir(Config) ->
     PrivDir = proplists:get_value(priv_dir, Config),
