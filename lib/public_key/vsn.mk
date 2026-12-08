@@ -1,4 +1,4 @@
-PUBLIC_KEY_VSN = 1.20.3.7
+PUBLIC_KEY_VSN = 1.20.3.8
 
 # %CopyrightBegin%
 #

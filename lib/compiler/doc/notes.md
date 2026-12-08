@@ -23,6 +23,17 @@ limitations under the License.
 
 This document describes the changes made to the Compiler application.
 
+## Compiler 9.0.6.5
+
+### Fixed Bugs and Malfunctions
+
+- The destructive update pass in the compiler has been disabled by default due to security risks.
+
+  Own Id: OTP-20589 Aux Id: [CVE-2026-133560], GHSA-75q3-ppwc-2ghp, [PR-20589]
+
+[CVE-2026-133560]: https://nvd.nist.gov/vuln/detail/2026-133560
+[PR-20589]: https://github.com/erlang/otp/pull/20589
+
 ## Compiler 9.0.6.4
 
 ### Fixed Bugs and Malfunctions
