@@ -58,6 +58,7 @@
          t_bif_map_values/1,
          t_bif_map_to_list/1,
          t_bif_map_from_list/1,
+         t_bif_map_from_list_trap_badarg/1,
          t_bif_map_next/1,
 
          %% erlang
@@ -144,6 +145,7 @@ groups() ->
        t_bif_map_update,
        t_bif_map_values,
        t_bif_map_to_list, t_bif_map_from_list,
+       t_bif_map_from_list_trap_badarg,
        t_bif_map_next,
 
        %% erlang
@@ -2712,6 +2714,50 @@ t_bif_map_from_list(Config) when is_list(Config) ->
     {'EXIT', {badarg,_}} = (catch maps:from_list(id(a))),
     {'EXIT', {badarg,_}} = (catch maps:from_list(id(42))),
     ok.
+
+%% maps:from_list/1 and maps:from_keys/2 used to trap forever instead of
+%% raising badarg when they found a bad element after having trapped.
+%% Start the call at every reduction offset over two time slices, so that
+%% it traps just before reaching the bad element at some offset.
+t_bif_map_from_list_trap_badarg(Config) when is_list(Config) ->
+    _ = [begin
+             Keys = lists:seq(1, N),
+             Pairs = [{K,K} || K <- Keys],
+             from_list_trap_badarg(from_list, [Pairs ++ [{a,b,c}]], N),
+             from_list_trap_badarg(from_list, [Pairs ++ [{a,b} | c]], N),
+             from_list_trap_badarg(from_keys, [Keys ++ c, v], N)
+         end || N <- [33, 40, 100, 1000]],
+    ok.
+
+from_list_trap_badarg(F, Args, N) ->
+    from_list_trap_badarg(F, Args, N, 0).
+
+from_list_trap_badarg(_F, _Args, _N, 8001) ->
+    ok;
+from_list_trap_badarg(F, Args, N, Offset) ->
+    Parent = self(),
+    Pid = spawn(fun() ->
+                        burn_reductions(Offset),
+                        Res = try apply(maps, F, Args) of
+                                  Map -> {returned, Map}
+                              catch
+                                  Class:Reason:Stk -> {Class, Reason, Stk}
+                              end,
+                        Parent ! {self(), Res}
+                end),
+    receive
+        {Pid, {error, badarg, [{maps, F, Args, Info} | _]}} ->
+            {error_info, #{}} = lists:keyfind(error_info, 1, Info),
+            from_list_trap_badarg(F, Args, N, Offset + 1);
+        {Pid, Res} ->
+            ct:fail({unexpected_result, F, N, Offset, Res})
+    after 10000 ->
+            exit(Pid, kill),
+            ct:fail({no_return, F, N, Offset})
+    end.
+
+burn_reductions(0) -> ok;
+burn_reductions(N) -> burn_reductions(N - 1).
 
 t_bif_map_next(Config) when is_list(Config) ->
 

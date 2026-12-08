@@ -307,7 +307,8 @@ static BIF_RETTYPE maps_from_keys_2_helper(Process* p, Eterm* bif_args) {
 
 error:
 
-    BIF_ERROR(p, BADARG);
+    p->freason = BADARG;
+    return THE_NON_VALUE;
 }
 #endif /* INCLUDE_YCF_TRANSFORMED_ONLY_FUNCTIONS */
 
@@ -359,7 +360,8 @@ static BIF_RETTYPE maps_from_list_1_helper(Process* p, Eterm* bif_args) {
 
 error:
 
-    BIF_ERROR(p, BADARG);
+    p->freason = BADARG;
+    return THE_NON_VALUE;
 }
 #endif /* INCLUDE_YCF_TRANSFORMED_ONLY_FUNCTIONS */
 
