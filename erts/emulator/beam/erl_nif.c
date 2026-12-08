@@ -5026,7 +5026,7 @@ Eterm erts_load_nif(Process *c_p, ErtsCodePtr I, Eterm filename, Eterm args)
                 erase_hashed_stubs(lib->finish);
                 erts_free(ERTS_ALC_T_NIF, lib->finish);
             }
-	    erts_mtx_destroy(&lib->load_mtx);
+            erts_mtx_destroy(&lib->load_mtx);
 	    erts_free(ERTS_ALC_T_NIF, lib);
 	}
 	if (handle != NULL) {
