@@ -256,39 +256,50 @@ int packet_get_length(enum PacketParseType htype,
 
     switch (htype) {
     case TCP_PB_RAW:
-        if (n == 0) goto more;
+        if (n == 0) {
+            goto more;
+        }
         else {
-            DEBUGF((" => nothing remain packet=%d\r\n", n));        
-            return n;
+            DEBUGF((" => nothing remain packet=%u\r\n", n));
+            plen = n;
+            goto done;
         }
 
     case TCP_PB_1:
         /* TCP_PB_1:    [L0 | Data] */
         hlen = 1;
-        if (n < hlen) goto more;
+        if (n < hlen) {
+            goto more;
+        }
         plen = get_int8(ptr);
         goto remain;
 
     case TCP_PB_2:
         /* TCP_PB_2:    [L1,L0 | Data] */
         hlen = 2;
-        if (n < hlen) goto more;
+        if (n < hlen) {
+            goto more;
+        }
         plen = get_int16(ptr);
         goto remain;
 
     case TCP_PB_4:
         /* TCP_PB_4:    [L3,L2,L1,L0 | Data] */
         hlen = 4;
-        if (n < hlen) goto more;
+        if (n < hlen) {
+            goto more;
+        }
         plen = get_int32(ptr);
         goto remain;
 
     case TCP_PB_RM:
-        /* TCP_PB_RM:    [L3,L2,L1,L0 | Data] 
+        /* TCP_PB_RM:    [L3,L2,L1,L0 | Data]
         ** where MSB (bit) is used to signal end of record
         */
         hlen = 4;
-        if (n < hlen) goto more;
+        if (n < hlen) {
+            goto more;
+        }
         plen = get_int32(ptr) & 0x7fffffff;
         goto remain;
 
@@ -296,62 +307,70 @@ int packet_get_length(enum PacketParseType htype,
         /* TCP_PB_LINE_LF:  [Data ... Delimiter]  */
         const char* ptr2;
         if ((ptr2 = sys_memchr(ptr, delimiter, n)) == NULL) {
-            if (n > max_plen && max_plen != 0) { /* packet full */
-                DEBUGF((" => packet full (no NL)=%d\r\n", n));
-                goto error;
-            }
-            else if (n >= trunc_len && trunc_len!=0) { /* buffer full */
-                DEBUGF((" => line buffer full (no NL)=%d\r\n", n));
-                return trunc_len;
+            if (trunc_len && n >= trunc_len) { /* buffer full */
+                DEBUGF((" => line buffer full (no NL)=%u\r\n", n));
+                plen = trunc_len;
+                goto done;
             }
             goto more;
         }
         else {
-            int len = (ptr2 - ptr) + 1; /* including newline */
-            if (len > max_plen && max_plen!=0) {
-                DEBUGF((" => packet_size %d exceeded\r\n", max_plen));
+            unsigned len = (ptr2 - ptr);
+            if (len >= INT_MAX) {
+                DEBUGF((" => packet_size %u exceeded INT_MAX\r\n", n));
                 goto error;
             }
-            if (len > trunc_len && trunc_len!=0) {
-                DEBUGF((" => truncated line=%d\r\n", trunc_len));
-                return trunc_len;
+
+            if (trunc_len && len >= trunc_len) {
+                DEBUGF((" => truncated line=%u\r\n", trunc_len));
+                plen = trunc_len;
+                goto done;
             }
-            DEBUGF((" => nothing remain packet=%d\r\n", len));
-            return len;
+            plen = len + 1; /* including newline */
+            DEBUGF((" => nothing remain packet=%u\r\n", plen));
+            goto done;
         }
     }
 
     case TCP_PB_ASN1: {
         /* TCP_PB_ASN1: handles long (4 bytes) or short length format */
         const char* tptr = ptr;
-        int length;
-        int nn = n;
-        
-        if (n < 2) goto more;
+        unsigned length;
+        unsigned nn = n;
+
+        if (n < 2) {
+            goto more;
+        }
         nn--;
         if ((*tptr++ & 0x1f) == 0x1f) { /* Long tag format */
             while (nn && ((*tptr & 0x80) == 0x80)) {
                 tptr++;
                 nn--;
             }
-            if (nn < 2) goto more;
+            if (nn < 2) {
+                goto more;
+            }
             tptr++;
             nn--;
         }
-        
+
         /* tptr now point to length field and nn characters remain */
         length = *tptr & 0x7f;
         if ((*tptr & 0x80) == 0x80) {   /* Long length format */
             tptr++;
             nn--;
-            if (nn < length) goto more;
+            if (nn < length) {
+                goto more;
+            }
             switch (length) {
             case 0: plen = 0; break;
             case 1: plen = get_int8(tptr);  tptr += 1; break;
             case 2: plen = get_int16(tptr); tptr += 2; break;
             case 3: plen = get_int24(tptr); tptr += 3; break;
             case 4: plen = get_int32(tptr); tptr += 4; break;
-            default: goto error; /* error */
+            default:
+                DEBUGF((" => packet_size long length field %u\r\n", length));
+                goto error;
             }
         }
         else {
@@ -360,29 +379,37 @@ int packet_get_length(enum PacketParseType htype,
         }
         hlen = (tptr-ptr);
         goto remain;
-    }    
-    
+    }
+
     case TCP_PB_CDR: {
         const struct cdr_head* hp;
         hlen = sizeof(struct cdr_head);
-        if (n < hlen) goto more;
+        if (n < hlen) {
+            goto more;
+        }
         hp = (struct cdr_head*) ptr;
-        if (sys_memcmp(hp->magic, CDR_MAGIC, 4) != 0)
+        if (sys_memcmp(hp->magic, CDR_MAGIC, 4) != 0) {
+            DEBUGF((" => packet_size bad CDR magic\r\n"));
             goto error;
+        }
         if (hp->flags & 0x01) /* Byte ordering flag */
             plen = get_little_int32(hp->message_size);
         else
             plen = get_int32(hp->message_size);
         goto remain;
     }
-    
+
     case TCP_PB_FCGI: {
         const struct fcgi_head* hp;
         hlen = sizeof(struct fcgi_head);
-        if (n < hlen) goto more;
+        if (n < hlen) {
+            goto more;
+        }
         hp = (struct fcgi_head*) ptr;
-        if (hp->version != FCGI_VERSION_1)
-                goto error;
+        if (hp->version != FCGI_VERSION_1) {
+            DEBUGF((" => packet_size bad FCGI version %d\r\n", hp->version));
+            goto error;
+        }
         plen = ((hp->contentLengthB1 << 8) | hp->contentLengthB0)
                + hp->paddingLength;
         goto remain;
@@ -395,106 +422,127 @@ int packet_get_length(enum PacketParseType htype,
     case TCP_PB_HTTP_BIN:
         /* TCP_PB_HTTP:  data \r\n(SP data\r\n)*  */
         plen = n;
-        if (((plen == 1) && NL(ptr)) || ((plen == 2) && CRNL(ptr)))
+        if (plen == 0) {
+            goto more;
+        }
+        if (((plen == 1) && NL(ptr)) || ((plen == 2) && CRNL(ptr))) {
             goto done;
+        }
         else {
-            const char* ptr1 = ptr;
-            int   len = plen;
-            
-	    if (!max_plen) {
-		/* This is for backward compatibility with old user of decode_packet
-		 * that might use option 'line_length' to limit accepted length of
-		 * http lines.
+            const char *ptr1 = ptr;
+            unsigned    len  = plen;
+
+	    if (! max_plen) {
+		/* This is for backward compatibility with old usage
+                 * of decode_packet that might use option 'line_length'
+                 * to limit accepted length of http lines.
 		 */
 		max_plen = trunc_len;
 	    }
 
+            /* search for the newline that ends the header line */
             while (1) {
                 const char* ptr2 = sys_memchr(ptr1, '\n', len);
-                
-                if (ptr2 == NULL) {
-                    if (max_plen != 0) {
-                        if (n >= max_plen) /* packet full */
-                            goto error;
-                    }
+
+                if (ptr2 == NULL) { /* no newline */
                     goto more;
                 }
-                else {
-                    plen = (ptr2 - ptr) + 1;
 
-                    if (*statep == 0) {
-                        if (max_plen != 0 && plen > max_plen)
-                            goto error;
-                        goto done;
-                    }
+                plen = (ptr2 - ptr);
+                ASSERT( plen < n ); /* ptr2 can at most point at the last byte */
+                plen++;             /* including newline */
 
-                    if (plen < n) {
-                        if (SP(ptr2+1) && plen>2) {
-                            /* header field value continue on next line */
-                            ptr1 = ptr2+1;
-                            len = n - plen;
-                        }
-                        else {
-                            if (max_plen != 0 && plen > max_plen)
-                                goto error;
-                            goto done;
-                        }
-                    }
-                    else {
-                        if (max_plen != 0 && plen > max_plen)
-                            goto error;
-                        goto more;
-                    }
+                if (*statep == 0) {
+                    /* start-line, cannot have a continuation */
+                    goto done;
                 }
+
+                /* look for header line continuation
+                 */
+                if (plen == n) {/* newline in the last byte */
+                    goto more;
+                }
+                if (2 >= plen || (! SP(ptr2 + 1))) {
+                    goto done;
+                }
+
+                /* continuation: next line starts with space|tab */
+                ptr1 = ptr2 + 1;
+                len = n - plen;
+                /* search for the next newline */
             }
         }
     case TCP_PB_TPKT: {
         const struct tpkt_head* hp;
         hlen = sizeof(struct tpkt_head);
-        if (n < hlen)
+        if (n < hlen) {
             goto more;
+        }
         hp = (struct tpkt_head*) ptr;
         if (hp->vrsn == TPKT_VRSN) {
-            plen = get_int16(hp->packet_length) - hlen;
+            plen = get_int16(hp->packet_length);
+            if (plen < hlen) {
+                DEBUGF((" => packet_size %u shorter than header\r\n", plen));
+                goto error;
+            }
+            plen -= hlen;
         } else {
+            DEBUGF((" => packet_size bad version %d\r\n", hp->vrsn));
             goto error;
 	}
         goto remain;
     }
-    
+
     case TCP_PB_SSL_TLS:
         hlen = 5;
-        if (n < hlen) goto more;        
+        if (n < hlen) {
+            goto more;
+        }
         if ((ptr[0] & 0x80) && ptr[2] == 1) {
             /* Ssl-v2 Client hello <<1:1, Len:15, 1:8, Version:16>>  */
-            plen = (get_int16(&ptr[0]) & 0x7fff) - 3;
-        } 
+            plen = (get_int16(&ptr[0]) & 0x7fff);
+            if (plen < 3) {
+                DEBUGF((" => packet_size %u shorter than header\r\n", plen));
+                goto error;
+            }
+            plen -= 3;
+        }
         else {
             /* <<ContentType:8, Version:16, Length:16>> */
             plen = get_int16(&ptr[3]);
         }
         goto remain;
-    
+
     default:
         DEBUGF((" => case error\r\n"));
-        return -1;
+        goto error;
     }
 
 more:
+    if (n >= INT_MAX) {
+        DEBUGF((" => packet_size %u header exceeded INT_MAX\r\n", n));
+        return -1;
+    }
+    if (max_plen && n >= max_plen) {
+        DEBUGF((" => packet_size %u header exceeded max_plen\r\n", n));
+        return -1;
+    }
     return 0;
 
-remain:
+ done:
+    hlen = 0;
+ remain:
     ASSERT(INT_MAX >= hlen);
-    if (max_plen == 0) {
-        max_plen = INT_MAX - hlen;
+    if (plen > INT_MAX - hlen) {
+        DEBUGF((" => packet_size %u+%u exceeded INT_MAX\r\n", hlen, plen));
+        return -1;
     }
-    if (plen > max_plen) {
+    if (max_plen && plen > max_plen) {
+        DEBUGF((" => packet_size %u exceeded max_plen\r\n", plen));
         return -1;
     }
     return hlen + plen;
 
-done:
-    return plen;
 
 error:
     return -1;
