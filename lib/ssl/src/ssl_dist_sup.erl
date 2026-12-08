@@ -118,20 +118,10 @@ consult_string(String) ->
     end.
 
 consult_tokens(Tokens) ->
-    case erl_parse:parse_exprs(Tokens) of
-        {error, Info} ->
-            error({bad_ssl_dist_optfile, {parse_error, Info}});
-        {ok, [Expr]} ->
-            consult_expr(Expr);
-        {ok, Other} ->
+    case erl_parse:parse_term(Tokens) of
+        {ok, Term} ->
+            Term;
+        {error, Other} ->
             error({bad_ssl_dist_optfile, {parse_error, Other}})
     end.
 
-consult_expr(Expr) ->
-    {value, Value, Bs} = erl_eval:expr(Expr, erl_eval:new_bindings()),
-    case erl_eval:bindings(Bs) of
-        [] ->
-            Value;
-        Other ->
-            error({bad_ssl_dist_optfile, {bindings, Other}})
-    end.
