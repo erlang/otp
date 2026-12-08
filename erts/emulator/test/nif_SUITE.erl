@@ -1703,8 +1703,8 @@ dynamic_resource_call_do(Config, NifModBin) ->
     {module,nif_mod} = erlang:load_module(nif_mod,NifModBin),
 
     ok = nif_mod:load_nif_lib(Config, 1,
-			      [{resource_type, 0, ?RT_CREATE, "with_dyncall",
-				resource_dtor_A, ?RT_CREATE, resource_dyncall},
+                              [{resource_type, 0, ?RT_CREATE, "with_dyncall",
+                                resource_dtor_A, ?RT_CREATE, resource_dyncall},
                                {resource_type, 1, ?RT_CREATE, "add_dyncall",
                                 null, ?RT_CREATE}]),
 
@@ -1724,7 +1724,7 @@ dynamic_resource_call_do(Config, NifModBin) ->
     {module,nif_mod} = erlang:load_module(nif_mod,NifModBin),
     ok = nif_mod:load_nif_lib(Config, 2,
                               [{resource_type, 0, ?RT_TAKEOVER, "with_dyncall",
-				resource_dtor_A, ?RT_TAKEOVER, resource_dyncall},
+                                resource_dtor_A, ?RT_TAKEOVER, resource_dyncall},
                                {resource_type, 1, ?RT_TAKEOVER, "add_dyncall",
                                 null, ?RT_TAKEOVER}]),
     [{upgrade,2,1,201}] = nif_mod_call_history(),
@@ -1739,7 +1739,7 @@ dynamic_resource_call_do(Config, NifModBin) ->
     {module,nif_mod} = erlang:load_module(nif_mod,NifModBin),
     ok = nif_mod:load_nif_lib(Config, 1,
                               [{resource_type, 0, ?RT_TAKEOVER, "with_dyncall",
-				resource_dtor_A, ?RT_TAKEOVER, null},
+                                resource_dtor_A, ?RT_TAKEOVER, null},
                                {resource_type, 1, ?RT_TAKEOVER, "add_dyncall",
                                 null, ?RT_TAKEOVER, resource_dyncall}]),
     [{upgrade,1,1,101}] = nif_mod_call_history(),
