@@ -1951,6 +1951,43 @@ rules for the protocol in the argument.
 > certificates (recommended from a security perspective) or otherwise customize
 > the hostname match the default match function used by ssl application will be
 > sufficient.
+
+The `https` fun applies to DNS names (`dns_id` reference identifiers matched
+against `dNSName` certificate identifiers). Other identifier types are left to
+the default match function. DNS names are compared case-insensitively. A
+wildcard in the certificate name is accepted under the following rules:
+
+- The wildcard `*` is only allowed in the leftmost label, and only one is
+  allowed. It can be the whole label (`*.example.com`), or the start or end of
+  the label (`f*.example.com`, `*o.example.com`). A wildcard in the middle of
+  a label (`f*o.example.com`) never matches.
+- The wildcard matches exactly one label of the host name, never across a
+  `.`, and the whole-label wildcard does not match an empty label. So
+  `*.example.com` matches `foo.example.com`, but neither `example.com` nor
+  `a.b.example.com`.
+- The wildcard label must be followed by at least two labels, and none of
+  them may be empty. So `*.com`, `*.com.`, `*..com` and `*.example.com.`
+  never match.
+- The part of the host name label covered by the wildcard may only contain
+  letters, digits, `-` and `_`.
+- A wildcard that is only part of a label (`f*`, `*o`) does not match
+  internationalized labels (starting with `xn--`), and a wildcard is not
+  accepted inside such a label in the certificate name. A whole-label
+  wildcard does match an `xn--` label.
+
+A host name with a trailing dot (an absolute name, `foo.example.com.`) only
+matches a certificate name that also has a trailing dot, and never matches a
+wildcard. Remove the trailing dot before the match if that is not wanted.
+
+The rules follow RFC 6125 section 6.4.3, which is the one HTTP refers to
+(RFC 9110 section 4.3.4). A wildcard is only matched against the leftmost
+label, and a wildcard that is only part of a label (`f*`, `*o`) is accepted as
+RFC 6125 allows, but not for internationalized labels. The requirements of
+at least two labels after the wildcard and of the characters covered by the
+wildcard are restrictions on top of that, to avoid matching names such as
+`*.com` or labels that are not valid in a host name. Note that RFC 9525, which
+obsoletes RFC 6125, only allows a wildcard that is the complete leftmost
+label, but it does not apply to HTTP.
 """.
 -doc(#{title => <<"Certificate API">>,
        since => <<"OTP 21.0">>}).
@@ -2844,8 +2881,22 @@ verify_hostname_match_default0(_, _) ->
 verify_hostname_match_wildcard(FQDN, Name) ->
     [F1|Fs] = string:split(to_lower_ascii(FQDN), "."),
     [N1|Ns] = string:split(to_lower_ascii(Name), "."),
-    match_wild(F1,N1) andalso Fs==Ns.
+    Fs == Ns andalso
+        (not lists:member($*, N1) orelse wildcard_domain(Ns)) andalso
+        match_wild(F1, N1).
 
+%% A wildcard is only allowed in the leftmost label and the rest of the
+%% name must have at least two non-empty labels, so no *.com, *.com.,
+%% *..com or bare *.
+wildcard_domain([Domain]) ->
+    case string:split(Domain, ".", all) of
+        [_, _ | _] = Labels ->
+            not lists:member([], Labels);
+        _ ->
+            false
+    end;
+wildcard_domain(_) ->
+    false.
 
 ok({ok,X}) -> X.
 
@@ -2853,20 +2904,56 @@ l16_to_tup(L) -> list_to_tuple(l16_to_tup(L, [])).
 %%
 l16_to_tup([A,B|T], Acc) -> l16_to_tup(T, [(A bsl 8) bor B | Acc]);
 l16_to_tup([], Acc) -> lists:reverse(Acc).
-    
-match_wild(A,     [$*|B]) -> match_wild_suffixes(A, B);
-match_wild([C|A], [ C|B]) -> match_wild(A, B);
-match_wild([],        []) -> true;
-match_wild(_,          _) -> false.
 
-%% Match the parts after the only wildcard by comparing them from the end
-match_wild_suffixes(A, B) -> match_wild_sfx(lists:reverse(A), lists:reverse(B)).
+%% Match the leftmost label of the presented name against the
+%% reference label, following RFC 6125 6.4.3 (the rules HTTP refers to,
+%% RFC 9110 4.3.4):
+%%  - "*" matches any non-empty label
+%%  - "prefix*" or "*suffix" matches a label with that prefix or
+%%    suffix (rule 3, MAY), but not an IDNA (xn--) label (rule 3,
+%%    SHOULD NOT)
+%%  - a wildcard in the middle of the label ("f*o"), more than one
+%%    wildcard or a wildcard in an IDNA label never matches
+%%  - the part of the reference label covered by the wildcard may only
+%%    contain letters, digits, "-" and "_", which excludes U-labels
+%%    (non-ASCII), spaces and other special characters. This is a
+%%    restriction on top of the RFC; "_" is accepted as it is used in
+%%    host names in private deployments.
+match_wild(F, N) ->
+    case lists:member($*, F) of
+        true ->
+            false; %% Bad reference name (no wildcards allowed)
+        false ->
+            case string:split(N, "*", all) of
+                [N] ->
+                    F == N;
+                [[], []] ->
+                    F =/= [] andalso lists:all(fun is_wild_char/1, F);
+                [Prefix, Suffix] when Prefix == []; Suffix == [] ->
+                    not is_idna_label(N) andalso
+                        not is_idna_label(F) andalso
+                        length(F) >= length(Prefix) + length(Suffix) andalso
+                        lists:prefix(Prefix, F) andalso
+                        lists:suffix(Suffix, F) andalso
+                        lists:all(fun is_wild_char/1,
+                                  wild_covered(F, Prefix, Suffix));
+                _ ->
+                    false
+            end
+    end.
 
-match_wild_sfx([$*|_],      _) -> false; % Bad name (no wildcards allowed)
-match_wild_sfx(_,      [$*|_]) -> false; % Bad pattern (no more wildcards allowed)
-match_wild_sfx([A|Ar], [A|Br]) -> match_wild_sfx(Ar, Br);
-match_wild_sfx(Ar,         []) -> not lists:member($*, Ar); % Chk for bad name (= wildcards)
-match_wild_sfx(_,           _) -> false.
+%% The part of the label F covered by the wildcard
+wild_covered(F, Prefix, Suffix) ->
+    Start = length(Prefix) + 1,
+    lists:sublist(F, Start, length(F) - length(Prefix) - length(Suffix)).
+
+is_wild_char(C) when $a =< C, C =< $z; $0 =< C, C =< $9; C =:= $-; C =:= $_ ->
+    true;
+is_wild_char(_) ->
+    false.
+
+is_idna_label("xn--" ++ _) -> true;
+is_idna_label(_) -> false.
     
 
 verify_hostname_match_loop(Refs0, Pres0, undefined, FailCB, Cert) ->
