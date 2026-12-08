@@ -1485,8 +1485,8 @@ void erts_copy_utf8_to_utf16_little(byte *target,
 int erts_analyze_utf8(const byte *source, Uint size,
                       const byte **err_pos, Uint *num_chars, int *left);
 int erts_analyze_utf8_x(const byte *source, Uint size,
-			const byte **err_pos, Uint *num_chars, int *left,
-			Sint *num_latin1_chars, Uint max_chars);
+                        const byte **err_pos, Uint *num_chars,
+                        Sint *num_latin1_chars, Uint max_chars);
 char *erts_convert_filename_to_native(Eterm name, char *statbuf, 
 				      size_t statbuf_size, 
 				      ErtsAlcType_t alloc_type, 
@@ -1517,6 +1517,15 @@ int erts_utf8_to_latin1(byte* dest, const byte* source, int slen);
 #define ERTS_UTF8_ERROR 2
 #define ERTS_UTF8_ANALYZE_MORE 3
 #define ERTS_UTF8_OK_MAX_CHARS 4
+
+/* Shift-based UTF-8 DFA from "A Better UTF-8 Automaton"
+ * (https://orlp.net/blog/utf8-dfa/), see erl_unicode.c. The next state is
+ * erts_utf8_dfa[Byte] >> (State % 32), starting from and returning to
+ * ERTS_UTF8_DFA_ACCEPT for each sequence. A state is valid if its bit is
+ * set in ERTS_UTF8_DFA_VALID. */
+#define ERTS_UTF8_DFA_ACCEPT 2
+#define ERTS_UTF8_DFA_VALID 0x4459a285u
+extern const Uint32 erts_utf8_dfa[256];
 
 void bin_write(fmtfn_t, void*, byte*, size_t);
 Sint intlist_to_buf(Eterm, char*, Sint); /* most callers pass plain char*'s */
