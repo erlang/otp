@@ -35,7 +35,8 @@
          dash_run/1, dash_s/1,
 	 find_system_processes/0,
          boot_module_load/1,
-         stop_flush/1
+         stop_flush/1,
+         prim_load_batches/1
          ]).
 -export([boot1/1, boot2/1]).
 -export([test_dash_S/1, test_dash_s/1, test_dash_extra/0,
@@ -59,7 +60,8 @@ all() ->
      get_plain_arguments, init_group_history_deadlock,
      restart, stop_status, stop_flush, get_status, script_id,
      dot_erlang, unknown_module, {group, boot},
-     dash_S, dash_extra, dash_run, dash_s, boot_module_load].
+     dash_S, dash_extra, dash_run, dash_s, boot_module_load,
+     prim_load_batches].
 
 groups() -> 
     [{boot, [], [boot1, boot2]}].
@@ -1244,3 +1246,68 @@ create_script(Config) ->
     file:close(Fd),
     {filename:dirname(Name), filename:basename(Name),
      KernelVer, StdlibVer}.
+
+%% A large primLoad is prepared and loaded in bounded batches, and an
+%% on_load function can call a module loaded in a later batch.
+prim_load_batches(Config) when is_list(Config) ->
+    Dir = filename:join(proplists:get_value(priv_dir, Config),
+                        "prim_load_batches"),
+    ok = filelib:ensure_path(Dir),
+    Middle = [list_to_atom("plb_" ++ integer_to_list(I)) ||
+                 I <- lists:seq(1, 1200)],
+    Mods = [plb_first | Middle] ++ [plb_last],
+    [ok = write_module(Dir, M,
+                       "-export([value/0]).\nvalue() -> " ++
+                           atom_to_list(M) ++ ".\n") || M <- Middle],
+    ok = write_module(Dir, plb_last,
+                      "-export([value/0]).\nvalue() -> last.\n"),
+    ok = write_module(Dir, plb_first,
+                      "-on_load(init/0).\n"
+                      "init() -> persistent_term:put(plb, plb_last:value()).\n"),
+    ok = write_module(Dir, plb_tracer,
+                      "-export([start/0, sizes/0]).\n"
+                      "start() ->\n"
+                      "    Pid = spawn(fun() -> loop([]) end),\n"
+                      "    register(plb_tracer, Pid),\n"
+                      "    1 = erlang:trace(self(), true, [call, {tracer, Pid}]),\n"
+                      "    1 = erlang:trace_pattern({erlang, finish_loading, 1}, true, [global]),\n"
+                      "    ok.\n"
+                      "loop(Sizes) ->\n"
+                      "    receive\n"
+                      "        {trace, _, call, {erlang, finish_loading, [Prep]}} ->\n"
+                      "            loop([length(Prep) | Sizes]);\n"
+                      "        {sizes, From} ->\n"
+                      "            From ! {plb_sizes, lists:reverse(Sizes)},\n"
+                      "            loop(Sizes)\n"
+                      "    end.\n"
+                      "sizes() ->\n"
+                      "    plb_tracer ! {sizes, self()},\n"
+                      "    receive {plb_sizes, Sizes} -> Sizes end.\n"),
+    {ok, Bin} = file:read_file(filename:join([code:root_dir(), "bin",
+                                              "start_clean.boot"])),
+    {script, Id, Cmds} = binary_to_term(Bin),
+    {Before, After} =
+        lists:splitwith(fun(C) -> C =/= {progress, modules_loaded} end, Cmds),
+    Script = {script, Id,
+              Before ++ [{path, [Dir]},
+                         {primLoad, [plb_tracer]},
+                         {apply, {plb_tracer, start, []}},
+                         {primLoad, Mods}] ++ After},
+    Boot = filename:join(Dir, "plb"),
+    ok = file:write_file(Boot ++ ".boot", term_to_binary(Script)),
+    {ok, Peer, Node} = ?CT_PEER(["-boot", Boot, "-mode", "embedded"]),
+    [] = [M || M <- Mods, not erpc:call(Node, erlang, module_loaded, [M])],
+    last = erpc:call(Node, persistent_term, get, [plb]),
+    Sizes = erpc:call(Node, plb_tracer, sizes, []),
+    ct:log("finish_loading/1 batch sizes: ~p", [Sizes]),
+    true = length(Sizes) > 1,
+    true = lists:max(Sizes) =< 500,
+    true = lists:sum(Sizes) >= 1200,
+    peer:stop(Peer),
+    ok.
+
+write_module(Dir, Mod, Body) ->
+    Src = filename:join(Dir, atom_to_list(Mod) ++ ".erl"),
+    ok = file:write_file(Src, "-module(" ++ atom_to_list(Mod) ++ ").\n" ++ Body),
+    {ok, Mod} = compile:file(Src, [{outdir, Dir}, report]),
+    ok.
