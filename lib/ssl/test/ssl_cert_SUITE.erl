@@ -154,7 +154,9 @@
          cert_auth_in_first_ca/0,
          cert_auth_in_first_ca/1,
          eddsa_curve_binding_client_auth/0,
-         eddsa_curve_binding_client_auth/1
+         eddsa_curve_binding_client_auth/1,
+         eddsa_relabelled_cert/0,
+         eddsa_relabelled_cert/1
         ]).
 
 %%--------------------------------------------------------------------
@@ -228,7 +230,8 @@ tls_1_3_tests() ->
     ].
 
 tls_1_3_eddsa_tests() ->
-    [eddsa_curve_binding_client_auth].
+    [eddsa_curve_binding_client_auth,
+     eddsa_relabelled_cert].
 
 pre_tls_1_3_rsa_tests() ->
     [
@@ -1693,6 +1696,55 @@ eddsa_curve_binding_client_auth() ->
       ssl_cert_tests:eddsa_curve_binding_client_auth().
 eddsa_curve_binding_client_auth(Config) ->
       ssl_cert_tests:eddsa_curve_binding_client_auth(Config).
+%%--------------------------------------------------------------------
+eddsa_relabelled_cert() ->
+    [{doc, "The outer signatureAlgorithm of a peer certificate is not signed. "
+      "A certificate relabelled to another EdDSA curve must not "
+      "satisfy a signature_algs_cert restriction it does not meet."}].
+
+eddsa_relabelled_cert(Config) when is_list(Config) ->
+    Key = public_key:generate_key({namedCurve, ed25519}),
+    Chain = #{root => [{key, Key}], peer => [{key, Key}]},
+    #{server_config := ServerConf, client_config := ClientConf} =
+        public_key:pkix_test_data(#{server_chain => Chain,
+                                    client_chain => Chain}),
+    Leaf = proplists:get_value(cert, ServerConf),
+    [Root | _] = proplists:get_value(cacerts, ClientConf),
+    Relabelled = relabel_cert(Leaf, ?'id-Ed448'),
+    ServerOpts = fun(Cert) ->
+                         [{versions, ['tlsv1.3']},
+                          {verify, verify_none},
+                          {cert, Cert},
+                          {key, proplists:get_value(key, ServerConf)},
+                          {signature_algs, [eddsa_ed25519]}]
+                 end,
+    ClientOpts = fun(Policy) ->
+                         [{versions, ['tlsv1.3']},
+                          {verify, verify_peer},
+                          {cacerts, [Root]},
+                          {server_name_indication, disable},
+                          {signature_algs, [eddsa_ed25519, eddsa_ed448]},
+                          {signature_algs_cert, Policy}]
+                 end,
+    %% The honest Ed25519 certificate meets a policy allowing Ed25519 ...
+    ssl_test_lib:basic_test(ClientOpts([eddsa_ed25519]), ServerOpts(Leaf), Config),
+    %% ... and does not meet a policy allowing only Ed448
+    ssl_test_lib:basic_alert(ClientOpts([eddsa_ed448]), ServerOpts(Leaf), Config,
+                             unsupported_certificate),
+    %% Relabelling the certificate does not make it meet that policy.
+    %% The signature is verified with the Ed25519 issuer key, so the
+    %% claimed Ed448 label must be refused.
+    ssl_test_lib:basic_alert(ClientOpts([eddsa_ed448]), ServerOpts(Relabelled),
+                             Config, unknown_ca).
+
+relabel_cert(Der, Label) ->
+    Cert = public_key:pkix_decode_cert(Der, otp),
+    public_key:pkix_encode(
+      'OTPCertificate',
+      Cert#'OTPCertificate'{
+        signatureAlgorithm = #'SignatureAlgorithm'{algorithm = Label,
+                                                   parameters = asn1_NOVALUE}},
+      otp).
 %%--------------------------------------------------------------------
 %% Internal functions  -----------------------------------------------
 %%--------------------------------------------------------------------

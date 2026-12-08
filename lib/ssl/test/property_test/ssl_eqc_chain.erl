@@ -384,12 +384,12 @@ chain_and_root(Config) ->
 extraneous_chain_and_root(Config, Name, 1) ->
     #{cert := NewRoot, key := Key} = public_key:pkix_test_root_cert(Name, root_key(ecdsa)),
     {[OwnCert, CA0, OldRoot], OldRoot} = chain_and_root(Config),
-    CA1 = new_intermediat(CA0, Key),
+    CA1 = new_intermediat(CA0, NewRoot, Key),
     {[OwnCert, CA1, CA0], NewRoot};
 extraneous_chain_and_root(Config, Name, 2) ->
     #{cert := NewRoot, key := Key} = public_key:pkix_test_root_cert(Name, root_key(ecdsa)),
      {[OwnCert, CA0, CA1, CA2, OldRoot], OldRoot} = chain_and_root(Config),
-    CA3 = new_intermediat(CA2, Key),
+    CA3 = new_intermediat(CA2, NewRoot, Key),
     {[OwnCert, CA0, CA1, CA2, CA3], NewRoot}.
 
 extraneous_der_conf(Chain, NewRoot, OrgRoots,Config0) ->
@@ -446,11 +446,17 @@ hardcode_rsa_keys([], 0, Acc) ->
 hardcode_rsa_keys([Head | Tail], N, Acc) ->
     hardcode_rsa_keys(Tail, N-1, [[{key, ssl_test_lib:hardcode_rsa_key(N)} | Head] | Acc]).
 
-new_intermediat(CA0, Key) ->
+new_intermediat(CA0, NewRoot, Key) ->
     OTPCert = public_key:pkix_decode_cert(CA0, otp),
     TBSCert = OTPCert#'OTPCertificate'.tbsCertificate,
     Num = TBSCert#'OTPTBSCertificate'.serialNumber,
-    public_key:pkix_sign(TBSCert#'OTPTBSCertificate'{serialNumber = Num+1}, Key).
+    %% The signature algorithm must match the key that signs, so use the
+    %% one of the new root, not the one of the old chain.
+    #'OTPCertificate'{tbsCertificate =
+                          #'OTPTBSCertificate'{signature = SigAlg}} =
+        public_key:pkix_decode_cert(NewRoot, otp),
+    public_key:pkix_sign(TBSCert#'OTPTBSCertificate'{serialNumber = Num+1,
+                                                     signature = SigAlg}, Key).
 
 
 signature_algs('tlsv1.3') ->
