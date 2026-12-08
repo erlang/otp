@@ -251,10 +251,7 @@ void BeamGlobalAssembler::emit_process_main() {
         a.mov(c_p, RET);
 
 #ifdef ERTS_MSACC_EXTENDED_STATES
-        a.lea(ARG1,
-              x86::qword_ptr(registers,
-                             offsetof(ErtsSchedulerRegisters,
-                                      aux_regs.d.erts_msacc_cache)));
+        a.lea(ARG1, erts_msacc_cache);
         runtime_call<void (*)(ErtsMsAcc **), erts_msacc_update_cache>();
 #endif
 
