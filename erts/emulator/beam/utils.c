@@ -1197,9 +1197,9 @@ tailrecur_ne:
             case HEAP_BITS_SUBTAG:
             case SUB_BITS_SUBTAG:
                 {
-                    UWord a_offset, a_size;
+                    Uint a_offset, a_size;
                     byte* a_base;
-                    UWord b_offset, b_size;
+                    Uint b_offset, b_size;
                     byte* b_base;
 
                     if (!is_bitstring(b)) {
@@ -2316,9 +2316,9 @@ tailrecur_ne:
 		    a_tag = BITSTRING_DEF;
 		    goto mixed_types;
 		} else {
-                    UWord a_offset, a_size;
+                    Uint a_offset, a_size;
                     byte *a_base;
-                    UWord b_offset, b_size;
+                    Uint b_offset, b_size;
                     byte *b_base;
                     int cmp;
 

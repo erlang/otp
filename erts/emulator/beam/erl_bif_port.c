@@ -1267,7 +1267,7 @@ struct packet_callback_args
     int string_as_bin; /* return strings as binaries (http_bin): */
     const byte *aligned_ptr;
     Eterm orig;
-    UWord bin_sz;
+    Uint bin_sz;
 };
 
 #define in_area(ptr,start,nbytes) \

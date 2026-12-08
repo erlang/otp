@@ -369,7 +369,7 @@ i_bs_create_bin(Fail, Alloc, Live, Dst, N) {
     /* We count the total number of bits in an unsigned integer. To avoid
      * having to check for overflow when adding to `num_bits`, we ensure that
      * the signed size of each segment fits in a word. */
-    UWord num_bits = 0;
+    Uint num_bits = 0;
 
     /* Calculate size of binary in bits. */
     for (p = p_start; p < p_end; p += BSC_NUM_ARGS) {
