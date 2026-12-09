@@ -291,10 +291,6 @@ epilogue_module_passes(Opts) ->
     Ps0 = [{ssa_opt_alias,
             fun({StMap, FuncDb}) ->
                     beam_ssa_alias:opt(StMap, FuncDb)
-            end},
-           {ssa_opt_destructive_update,
-            fun({StMap, FuncDb}) ->
-                    beam_ssa_destructive_update:opt(StMap, FuncDb)
             end}],
     passes_1(Ps0, Opts).
 
