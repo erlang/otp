@@ -125,3 +125,33 @@ jobs:
             for OPTION in "${OPTIONS[@]}"; do
                 docker run otp "erl ${OPTION} -noshell -s init stop"
             done
+
+  ## Separate job so it runs in parallel with the flavor matrix. Uses the
+  ## same 64-bit Ubuntu image as the main "Build Erlang/OTP (64-bit)" build
+  ## (build-base-image default TYPE: 64-bit). configure disables the JIT
+  ## for the halfword emulator, so only the emu flavor is built and run.
+  build-halfword:
+    name: Build Erlang/OTP (halfword emulator)
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read   # actions/checkout + ./.github/actions/build-base-image
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - uses: ./.github/actions/build-base-image
+        with:
+          BASE_BRANCH: ${{ inputs.base_branch }}
+          BUILD_IMAGE: true
+
+      ## The smoke test checks that the halfword emulator is the one that
+      ## runs: 4-byte internal terms on a 64-bit (8-byte) machine.
+      - name: Build Erlang/OTP with halfword emulator
+        run: >
+            docker run otp \
+                'set -xe;
+                 ./configure --enable-halfword-emulator;
+                 grep -q "HALFWORD emulator has been enabled" erts/CONF_INFO;
+                 make;
+                 cerl -emu_flavor emu -noshell -eval "case {erlang:system_info({wordsize,internal}), erlang:system_info({wordsize,external})} of {4,8} -> halt(0); Other -> erlang:display(Other), halt(1) end."'
