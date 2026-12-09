@@ -32,6 +32,9 @@
          validate_signature/6,
          verify_data/1,
          verify_fun/4,
+         sig_algs_match/2,
+         sig_alg_matches_key/3,
+         same_sig_alg/4,
          prepare_for_next_cert/2,
          apply_fun/5]).
 
@@ -1714,6 +1717,91 @@ extract_verify_data(OtpCert, DerCert) ->
     {DigestType, PlainText, Signature}.
 
 verify_signature(OtpCert, DerCert, Key, KeyParams) ->
+    case sig_algs_ok(OtpCert, Key, KeyParams) of
+        true ->
+            do_verify_signature(OtpCert, DerCert, Key, KeyParams);
+        false ->
+            false
+    end.
+
+%%--------------------------------------------------------------------
+%% The outer signatureAlgorithm is not covered by the signature. It must
+%% be the same as the signed inner field (RFC 5280 4.1.1.2) and it must
+%% be compatible with the issuer key, otherwise it could be used to
+%% select the digest, or the parameter set, used for verification.
+%%--------------------------------------------------------------------
+-spec sig_algs_match(DER::binary(), term()) -> boolean().
+sig_algs_match(DerCert, Key) ->
+    {ok, OtpCert} = pubkey_cert_records:decode_cert(DerCert, relaxed),
+    sig_algs_ok(OtpCert, Key, undefined).
+
+sig_algs_ok(#'OTPCertificate'{tbsCertificate = TBS,
+                              signatureAlgorithm = Outer}, Key, KeyParams) ->
+    #'SignatureAlgorithm'{algorithm = Alg, parameters = Params} = Outer,
+    #'SignatureAlgorithm'{algorithm = InnerAlg,
+                          parameters = InnerParams} =
+        TBS#'OTPTBSCertificate'.signature,
+    same_sig_alg(Alg, Params, InnerAlg, InnerParams) andalso
+        sig_alg_matches_key(Alg, Key, KeyParams).
+
+-spec same_sig_alg(term(), term(), term(), term()) -> boolean().
+same_sig_alg(?'id-RSASSA-PSS', Params, ?'id-RSASSA-PSS', Params) ->
+    true;
+same_sig_alg(?'id-RSASSA-PSS', _, _, _) ->
+    false;
+same_sig_alg(Alg, _, Alg, _) ->
+    true;
+same_sig_alg(_, _, _, _) ->
+    false.
+
+%% Check that the signature algorithm identifier can be used with the key.
+-spec sig_alg_matches_key(SigAlgOid::term(), Key::term(), KeyParams::term()) ->
+          boolean().
+sig_alg_matches_key(SigAlg, Key, KeyParams) ->
+    SignType = sign_type(SigAlg),
+    case key_family(Key, KeyParams) of
+        {eddsa, Curve} ->
+            SignType =:= eddsa andalso SigAlg =:= Curve;
+        {pq, Algo} ->
+            SignType =:= Algo;
+        rsa ->
+            SignType =:= rsa orelse SignType =:= rsa_pss_pss;
+        Family when Family =:= dsa; Family =:= ecdsa ->
+            SignType =:= Family;
+        unknown ->
+            true
+    end.
+
+sign_type(?'id-RSASSA-PSS') ->
+    rsa_pss_pss;
+sign_type(SigAlg) ->
+    {_, SignType} = public_key:pkix_sign_types(SigAlg),
+    SignType.
+
+key_family(#'RSAPublicKey'{}, _) -> rsa;
+key_family(#'RSAPrivateKey'{}, _) -> rsa;
+key_family({#'RSAPublicKey'{}, _}, _) -> rsa;
+key_family(#'ML-DSAPublicKey'{algorithm = Algo}, _) -> {pq, Algo};
+key_family(#'ML-DSAPrivateKey'{algorithm = Algo}, _) -> {pq, Algo};
+key_family({#'ML-DSAPublicKey'{algorithm = Algo}, _}, _) -> {pq, Algo};
+key_family(#'SLH-DSAPublicKey'{algorithm = Algo}, _) -> {pq, Algo};
+key_family(#'SLH-DSAPrivateKey'{algorithm = Algo}, _) -> {pq, Algo};
+key_family({#'SLH-DSAPublicKey'{algorithm = Algo}, _}, _) -> {pq, Algo};
+key_family(#'ECPrivateKey'{parameters = Params}, _) -> ec_family(Params);
+key_family(#'ECPoint'{}, Params) -> ec_family(Params);
+key_family({#'ECPoint'{}, Params}, _) -> ec_family(Params);
+key_family(#'DSAPrivateKey'{}, _) -> dsa;
+key_family({Y, #'Dss-Parms'{}}, _) when is_integer(Y) -> dsa;
+key_family(Y, #'Dss-Parms'{}) when is_integer(Y) -> dsa;
+key_family(_, _) -> unknown.
+
+ec_family({namedCurve, Curve})
+  when Curve =:= ?'id-Ed25519'; Curve =:= ?'id-Ed448' ->
+    {eddsa, Curve};
+ec_family(_) ->
+    ecdsa.
+
+do_verify_signature(OtpCert, DerCert, Key, KeyParams) ->
     {DigestType, PlainText, Signature} = extract_verify_data(OtpCert, DerCert),
     case Key of
 	#'RSAPublicKey'{} ->
