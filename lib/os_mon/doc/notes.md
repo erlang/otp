@@ -3,7 +3,7 @@
 
 SPDX-License-Identifier: Apache-2.0
 
-Copyright Ericsson AB 2023-2025. All Rights Reserved.
+Copyright Ericsson AB 2023-2026. All Rights Reserved.
 
 Licensed under the Apache License, Version 2.0 (the "License");
 you may not use this file except in compliance with the License.
@@ -22,6 +22,16 @@ limitations under the License.
 # OS_Mon Release Notes
 
 This document describes the changes made to the OS_Mon application.
+
+## Os_Mon 2.12.2
+
+### Improvements and New Features
+
+- `system_memory_high_watermark` alarms are now more accurate on Linux.
+
+  Own Id: OTP-20618 Aux Id: [PR-10030]
+
+[PR-10030]: https://github.com/erlang/otp/pull/10030
 
 ## Os_Mon 2.12.1
 

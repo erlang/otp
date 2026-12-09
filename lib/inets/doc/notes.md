@@ -21,6 +21,16 @@ limitations under the License.
 -->
 # Inets Release Notes
 
+## Inets 9.8.3
+
+### Fixed Bugs and Malfunctions
+
+- License and copyright updates for a few files.
+
+  Own Id: OTP-20512 Aux Id: [PR-11914]
+
+[PR-11914]: https://github.com/erlang/otp/pull/11914
+
 ## Inets 9.8.2
 
 ### Fixed Bugs and Malfunctions

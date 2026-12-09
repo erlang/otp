@@ -23,6 +23,142 @@ limitations under the License.
 
 This document describes the changes made to the ERTS application.
 
+## Erts 17.1.3
+
+### Fixed Bugs and Malfunctions
+
+- When building Erlang/OTP in a git repository using GNU Make 4.4, the commit id (SHA) would not be included in the system version printed when starting Erlang/OTP or returned from `erlang:system_info(system_version) `. This has been corrected.
+
+  Own Id: OTP-20395 Aux Id: [GH-11520], [PR-11551]
+
+- Fixed a compilation error on platforms where `NCURSES_CONST` was not defined.
+
+  Own Id: OTP-20396 Aux Id: [PR-11664]
+
+- Embedded regex library PCRE2 updated from version 10.47 to 10.48.
+
+  Own Id: OTP-20417 Aux Id: [PR-11608]
+
+- Fixed a race condition in terminal (as in bash shell) handling.
+
+  Own Id: OTP-20419 Aux Id: [PR-11229]
+
+- Fixed a hang on Windows where socket:close/1 (and therefore ssl:close/1 and gen_tcp:close/1 when using the socket backend) 
+  could block indefinitely. The hang occurred when a pending socket operation completed with an error — for example a connection 
+  reset by the peer — at the same moment the socket was being closed. The close is now reliably signaled from all I/O completion paths.
+
+  Own Id: OTP-20436 Aux Id: [PR-11756]
+
+- In the runtime system with the JIT, multiplying a number with `-0.0` would result in `+0.0` instead of `-0.0`.
+
+  Own Id: OTP-20454 Aux Id: [PR-11728]
+
+- Memory barrier fixes for AArch64 and PowerPC.
+  
+  Construction of atomics with full memory barriers based on acquire/release primitives did not get strong enough memory barriers. The C11 definition, used by gcc atomic builtins, of acquire/release barriers for atomic operations differed from the ERTS definition. The ERTS definition has now been closer aligned with the C11 definition, and the affected code has been adjusted. Affected platforms:
+  - AArch64 when built with GCC 8.3 or later, and macOS on Apple silicon when built with Apple clang 12 or later: the compare-and-exchange and exchange operations.
+  - 64-bit PowerPC when built with GCC 9.3 or later: the compare-and-exchange, exchange, add, increment, decrement, and bitwise and/or operations.
+  - Other platforms when built with `--enable-trust-gcc-atomic-builtins-memory-barriers`.
+  
+  OTP's own native implementation for 32-bit PowerPC compare-and-exchange with acquire barrier, increment, and decrement have also been fixed. 
+  
+  x86/x86_64, arm32 and SPARC were not affected.
+
+  Own Id: OTP-20539 Aux Id: [PR-12324], [PR-12343]
+
+- Fixed detection of faulty fragmented distribution message headers and avoid buffer overread.
+
+  Own Id: OTP-20557 Aux Id: [PR-12126]
+
+- A bug in the packet parsing in inet_drv.c (default sockets) for TCP sockets using the option combination `{read_ahead,false}`, some particular `{packet,Type}` option and/or a small `{buffer,Size}` options could enables a peer connecting to a TCP listening socket to crash the VM, or for a server that happens to send back unfortunate parts of the received data to the peer, perform a Remote Code Execution attack.
+  
+  This bug has now been fixed.
+  
+  See the GitHub Security Advisory [GHSA-2vvw-vjfq-f59r](https://github.com/erlang/otp/security/advisories/GHSA-2vvw-vjfq-f59r) for details.
+
+  Own Id: OTP-20574 Aux Id: [CVE-2026-128875], GHSA-2vvw-vjfq-f59r, [PR-12293]
+
+- A function call `erlang:decode_packet(4, <<Size1:32, ...>>, [{packet_size,Size2}])` with `Size1` and `Size2` in the range UINT_MAX-2 .. UINT_MAX can return a broken binary that exposes VM memory after the allocated actual content, causes the VM to run out of memory, or crashes the VM when reading from the binary.
+  
+  This also applies to `gen_tcp` and `ssl` sockets that use the corresponding options, since that may call the vulnerable function.  `gen_tcp` sockets with `{inet_backend,inet}`, the default, do not expose VM memory, "just" crash the VM with a ridiculously large memory allocation.
+  
+  This bug has now been corrected.
+  
+  See GitHub Security Advisory [GHSA-jg9p-6p65-g6mj](https://github.com/erlang/otp/security/advisories/GHSA-jg9p-6p65-g6mj).
+
+  Own Id: OTP-20583 Aux Id: [CVE-2026-133565], GHSA-jg9p-6p65-g6mj, [PR-12294]
+
+- A bug with certain binary matching in the x86-64 JIT has been fixed. Previously, when a skipped binary segment has a variable size and a unit greater than 1, for example `<<_:Size/binary, Rest/binary>>`, and `Size * Unit` is in the range [2^59, 2^60), the match could succeed when it should fail.
+
+  Own Id: OTP-20585 Aux Id: [CVE-2026-125415], GHSA-w529-g9cj-9xcv, [PR-12290]
+
+- Fixed bug on Windows when closing and reopening the fd driver. Could cause VM crash.
+
+  Own Id: OTP-20592 Aux Id: [PR-11972]
+
+- Fixed a bug that potentially could cause process locks to be handed over to another thread without ensuring that all memory operations were ordered properly on architectures with weak memory order such as ARM and PowerPC.
+
+  Own Id: OTP-20595 Aux Id: [GH-12178], [PR-12325]
+
+- Fixed `ets:select/1` to not crash VM for invalid continuation argument.
+
+  Own Id: OTP-20602 Aux Id: [PR-12275]
+
+- The OS interface processes for the native resolver, inet_gethost.c, has been corrected to better handle worker process exit and read errors and signals between inet_gethost's dispatcher and worker processes.  This caused process errors such as segmentation faults and aborts, in corner cases around restarting the Erlang VM and helper process structure.
+
+  Own Id: OTP-20603 Aux Id: ERIERL-1360, [GH-12308], [PR-12328]
+
+- `binary_to_integer/{1,2}` and `list_to_integer/{1,2}` would not always raise a `badarg` exception for a `-` or `+` embedded in the binary or list.
+
+  Own Id: OTP-20611 Aux Id: [PR-12225]
+
+- Fixed a crash when using `enif_port_command` on dead ports from a dirty scheduler.
+
+  Own Id: OTP-20619 Aux Id: [PR-11222]
+
+[GH-11520]: https://github.com/erlang/otp/issues/11520
+[PR-11551]: https://github.com/erlang/otp/pull/11551
+[PR-11664]: https://github.com/erlang/otp/pull/11664
+[PR-11608]: https://github.com/erlang/otp/pull/11608
+[PR-11229]: https://github.com/erlang/otp/pull/11229
+[PR-11756]: https://github.com/erlang/otp/pull/11756
+[PR-11728]: https://github.com/erlang/otp/pull/11728
+[PR-12324]: https://github.com/erlang/otp/pull/12324
+[PR-12343]: https://github.com/erlang/otp/pull/12343
+[PR-12126]: https://github.com/erlang/otp/pull/12126
+[CVE-2026-128875]: https://nvd.nist.gov/vuln/detail/2026-128875
+[PR-12293]: https://github.com/erlang/otp/pull/12293
+[CVE-2026-133565]: https://nvd.nist.gov/vuln/detail/2026-133565
+[PR-12294]: https://github.com/erlang/otp/pull/12294
+[CVE-2026-125415]: https://nvd.nist.gov/vuln/detail/2026-125415
+[PR-12290]: https://github.com/erlang/otp/pull/12290
+[PR-11972]: https://github.com/erlang/otp/pull/11972
+[GH-12178]: https://github.com/erlang/otp/issues/12178
+[PR-12325]: https://github.com/erlang/otp/pull/12325
+[PR-12275]: https://github.com/erlang/otp/pull/12275
+[GH-12308]: https://github.com/erlang/otp/issues/12308
+[PR-12328]: https://github.com/erlang/otp/pull/12328
+[PR-12225]: https://github.com/erlang/otp/pull/12225
+[PR-11222]: https://github.com/erlang/otp/pull/11222
+
+### Improvements and New Features
+
+- Improved memory barriers on aarch64 when compiling OTP with clang 17 or later.
+
+  Own Id: OTP-20370 Aux Id: [PR-11977]
+
+- The `TERMCAP_LIB` variable can now be used to override the termcap library.
+
+  Own Id: OTP-20594 Aux Id: [PR-12248]
+
+- Significantly reduced the number of redundant pollset updates for scheduler polling.
+
+  Own Id: OTP-20622 Aux Id: [PR-11525]
+
+[PR-11977]: https://github.com/erlang/otp/pull/11977
+[PR-12248]: https://github.com/erlang/otp/pull/12248
+[PR-11525]: https://github.com/erlang/otp/pull/11525
+
 ## Erts 17.1.2
 
 ### Fixed Bugs and Malfunctions

@@ -21,6 +21,82 @@ limitations under the License.
 -->
 # SSH Release Notes
 
+## Ssh 6.1
+
+### Fixed Bugs and Malfunctions
+
+- Fixed a vulnerability in the SFTP server where, with the `root` option set, file operations could access files outside the root directory by following symbolic links. Paths received from the client were only checked textually against the root, so an existing symbolic link inside the root that pointed outside it could be used to read, create, modify and delete files outside the root. The server now resolves symbolic links in every path a client request operates on and refuses the operation, as if the path did not exist, if the resolved path is outside the root directory. Symbolic link loops and paths that require following more than 32 symbolic links are also refused.
+  
+  As a consequence, symbolic links inside the SFTP root that point outside it can no longer be followed by SFTP clients. Such links can still be renamed and removed. Deployments that rely on such links, for example to expose shared directories inside the root, need to replace them with bind mounts or an equivalent mechanism, or move the target inside the root.
+  
+  When the `root` option is set, custom file handlers, given with the `file_handler` option, are now called with `read_link/2` for each component of every path that a client request operates on. Before, `read_link/2` was used only for READLINK and REALPATH requests and for resolving the root directory. For a path that exists but is not a symbolic link, `read_link/2` must return `{error, einval}`, as `file:read_link/1` does, also if the file server has no symbolic links. A handler that returns another error in that case, for example `enotsup` or `enoent`, makes every request that takes a path fail. Handlers that delegate `read_link/2` to `ssh_sftpd_file` are not affected.
+
+  *** POTENTIAL INCOMPATIBILITY ***
+
+  Own Id: OTP-20184 Aux Id: [CVE-2026-116963], GHSA-3mmc-xjxm-qx9w, [PR-12244]
+
+- An SSH client connection crashed when the server answered the Diffie-Hellman group exchange request with an even modulus. The server received disconnect code 11 with the text "Internal error", `ssh:connect/3,4` returned an error containing a stack trace, and a crash report was logged.
+  
+  The client now rejects an even modulus and disconnects with `SSH_DISCONNECT_KEY_EXCHANGE_FAILED` (code 3), and `ssh:connect/3,4` returns `{error, "Key exchange failed"}`. Any other group that `crypto` refuses during key generation now ends the connection the same way, with the reason from `crypto` included in the logged disconnect details.
+  
+  The problem exists in all supported OTP versions when `crypto` uses OpenSSL 3.0 or later.
+  
+  The client also accepted a group modulus up to 7 bits shorter than the required minimum size, because it counted the size in whole bytes. Such a modulus is now rejected, and the logged "group too small" message reports the exact size. This problem exists since the minimum size check was added in OTP 27.3.4.15, OTP 28.5.0.4 and OTP 29.0.4.
+
+  Own Id: OTP-20566 Aux Id: ERIERL-1381, [PR-12224]
+
+- The SSH daemon no longer sends a channel success or failure reply to a `subsystem` channel request when the client has set `want_reply` to false, as required by RFC 4254. The same now applies to `pty-req`, `shell`, `exec` and `env` requests that fail because the daemon cannot start a CLI, for example when it was started with `{ssh_cli, no_cli}`. Previously, a client could take the unsolicited reply as the answer to a later request on the same channel.
+  
+  The `subsystem` bug has been present since at least OTP R13B03, and the CLI request bug since at least OTP 17.0.
+
+  Own Id: OTP-20590 Aux Id: [PR-12254]
+
+[CVE-2026-116963]: https://nvd.nist.gov/vuln/detail/2026-116963
+[PR-12244]: https://github.com/erlang/otp/pull/12244
+[PR-12224]: https://github.com/erlang/otp/pull/12224
+[PR-12254]: https://github.com/erlang/otp/pull/12254
+
+### Improvements and New Features
+
+- The SSH public-key algorithms `ssh-mldsa-44`, `ssh-mldsa-65` and `ssh-mldsa-87` (ML-DSA, FIPS 204, as specified in draft-sfluhrer-ssh-mldsa) are now supported for host keys and for public-key user authentication, including keys held by an SSH agent. They are available when `crypto` supports the corresponding ML-DSA parameter set (OpenSSL 3.5 or later).
+  
+  Because their specification is still an Internet-Draft, the algorithms are disabled by default. Enable them with the `preferred_algorithms` or `modify_algorithms` option, for example `{modify_algorithms, [{append, [{public_key, ['ssh-mldsa-65']}]}]}`.
+  
+  ML-DSA private keys are read from unencrypted PKCS#8 PEM files with the conventional names `id_mldsa44`, `id_mldsa65` and `id_mldsa87` (user keys) and `ssh_host_mldsa44_key`, `ssh_host_mldsa65_key` and `ssh_host_mldsa87_key` (host keys). Such files can be created with, for example, `openssl genpkey -algorithm ML-DSA-65`. Public keys are accepted in `authorized_keys` and `known_hosts` in the usual `ssh-mldsa-NN <base64>` format.
+  
+  Public keys and signatures received from a peer or read from key files are now decoded more strictly, for all key types:
+  
+  - Public-key blobs and signatures with trailing data after the encoded key or signature are rejected.
+  - The algorithm name a peer announces must match the type of the public key it sends, both for host keys and in public-key user authentication, and the algorithm named inside a signature must match the announced algorithm.
+  - A server now answers a public-key query (an `SSH_MSG_USERAUTH_REQUEST` without a signature) with "not acceptable" when the algorithm is not among its configured `public_key` algorithms, instead of accepting a key it would later reject.
+  
+  This matches the behaviour of OpenSSH. Lines in `authorized_keys` or `known_hosts` whose base64 key data contains trailing bytes are no longer accepted.
+
+  *** POTENTIAL INCOMPATIBILITY ***
+
+  Own Id: OTP-20513 Aux Id: [PR-11736]
+
+- `crypto:generate_key/3` can now derive an ML-DSA key pair from a 32-byte seed. Passing `{seed, Seed}` as the private-key argument for `mldsa44`, `mldsa65` or `mldsa87` returns the corresponding public key together with the expanded private key. An expanded private key can still be passed directly as a binary, as before. This requires an OpenSSL version with ML-DSA support (3.5 or later).
+
+  Own Id: OTP-20548 Aux Id: [PR-11736]
+
+- Added support for the hybrid post-quantum key exchange methods `mlkem768nistp256-sha256` and `mlkem1024nistp384-sha384` from [RFC 10042](https://www.rfc-editor.org/rfc/rfc10042). They combine ML-KEM-768 with ECDH on curve P-256, and ML-KEM-1024 with ECDH on curve P-384. Both compressed and uncompressed curve points are accepted from the peer.
+  
+  The two methods are enabled by default and placed last in the key exchange list returned by `ssh:default_algorithms/0`. They are offered only when the `crypto` application supports ML-KEM, for example when it is built with OpenSSL 3.5 or later. To disable them, use the `modify_algorithms` option:
+  
+  ```erlang
+  {modify_algorithms, [{rm, [{kex, ['mlkem768nistp256-sha256',
+                                    'mlkem1024nistp384-sha384']}]}]}
+  ```
+  
+  If the key exchange data in a hybrid key exchange message has an invalid length, the connection is now closed with reason `SSH_DISCONNECT_KEY_EXCHANGE_FAILED` instead of `SSH_DISCONNECT_PROTOCOL_ERROR`. This also applies to the existing `mlkem768x25519-sha256` method.
+
+  Own Id: OTP-20562 Aux Id: [PR-11752]
+
+[PR-11736]: https://github.com/erlang/otp/pull/11736
+[PR-11736]: https://github.com/erlang/otp/pull/11736
+[PR-11752]: https://github.com/erlang/otp/pull/11752
+
 ## Ssh 6.0.8
 
 ### Fixed Bugs and Malfunctions

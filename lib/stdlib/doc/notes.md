@@ -23,6 +23,138 @@ limitations under the License.
 
 This document describes the changes made to the STDLIB application.
 
+## STDLIB 8.1.3
+
+### Fixed Bugs and Malfunctions
+
+- Repeating fields in an external native record update will now be rejected by the linter.
+
+  Own Id: OTP-20369 Aux Id: [PR-11590]
+
+- `erlang:is_record/3` with `no_auto_import` will no longer be rejected when used in guards.
+
+  Own Id: OTP-20372 Aux Id: [GH-11587], [PR-11649]
+
+- Fixed bugs in the `array` module related to the internal
+  element cache and to size pruning:
+  
+  - `array:resize/2` now consistently discards entries outside the new
+     size bounds, regardless of whether the array had previously been
+     shifted. Previously, stale entries beyond the array size could
+     reappear after a resize when the array had not been shifted.
+    
+  - `array:slice/3` and `array:shift/2` now correctly invalidate the
+     internal element cache when the sliced or shifted range no longer
+     covers the cached leaf. Previously, a stale cached value could be
+     returned.
+
+  Own Id: OTP-20378 Aux Id: [PR-11612]
+
+- Parsing of Markdown done by `m:shell_docs_markdown` parsing now runs in linear time, which will make speed up building of the documentation for Erlang/OTP.
+
+  Own Id: OTP-20409 Aux Id: [PR-11685]
+
+- `erl_parse:abstract/1` when given a binary with printable unicode characters will now return the abstract form for a unicode binary instead of a binary with bytes.
+
+  Own Id: OTP-20410 Aux Id: [PR-11536]
+
+- In a few edge cases, `m:erl_tar` could produce incorrect tar files thar could not be read by other tar implementations.
+  
+  With file names encoded in Latin1 (such as "café"), zero padding from the tar header would not be stripped, typically resulting in a file name followed by many zeros.
+
+  Own Id: OTP-20433 Aux Id: [PR-11739], [PR-11740], [PR-11764]
+
+- Added `io_lib:print/2` and `io_lib:bprint/2`, which pretty-prints a term using a map of options. This complements the existing `io_lib:print/4` with a
+  more flexible, extended options interface.
+
+  Own Id: OTP-20463 Aux Id: ERIERL-1373, [PR-11842]
+
+- License and copyright updates for a few files.
+
+  Own Id: OTP-20512 Aux Id: [PR-11914]
+
+- calendar: check offsets and digits
+  
+  The hours of an RFC 3339 time offset may only be within `0..23` and the minutes within 0..59, but this was not checked. As a result, `calendar:rfc3339_to_system_time/1,2` accepted offsets such as `"+24:00"`, `"+99"` or `"-00:60"`.
+  
+  Signs inside the fields were accepted too, since the two characters are converted with `list_to_integer/1: "+-1:00"` was read as `-01:00`, and `"+05:-3"` as `4 hours 57 minutes`. This is the offset counterpart of #11069, which added the same checks for the hour, minute and second of the time.
+  
+  `offset_string_adjustment/3` now reads the two fields with `digits/1`, which only accepts `$0..$9`, and computes the offset through `offset_seconds/2`, which has an `is_integer(Hour, 0, 23), is_integer(Min, 0, 59)` guard, so an offset outside these ranges raises an error, as an out-of-range time does after #11069. `system_time_to_rfc3339/2` uses the same function for an offset string, so `{offset, "+24:00"}` is now rejected there too, instead of being included as is in a string that isn't valid RFC 3339.
+
+  Own Id: OTP-20531 Aux Id: [PR-11964]
+
+- calendar: keep the time and offset consistent in system_time_to_rfc3339
+  
+  An RFC 3339 offset has hours and minutes only. calendar:system_time_to_rfc3339/2 shifted the time by the whole offset, seconds included, but then wrote the offset without its seconds.
+  
+  This doesn't only affect integer offsets that aren't whole minutes. The default offset (local time) has seconds in time zones whose offset was not a whole number of minutes, for example Africa/Monrovia, which was at -00:44:30 until 1972.
+  
+  The seconds are now dropped from the adjustment as well (div 60 * 60, rounding toward zero like the written offset), so the time matches the offset that is written: "2000-01-01T10:02:00+00:02" and "1969-12-31T23:16:00-00:44". Both read back as the original time. String offsets and whole-minute integer offsets give the same results as before.
+
+  Own Id: OTP-20532 Aux Id: [PR-11965]
+
+- Fixed grapheme cluster handling in the `string` module for some rare Unicode sequences:
+  
+  - Grapheme clusters are now split correctly for some emoji and Indic
+    sequences. This affected functions such as
+    `string:length/1`, `string:to_graphemes/1` and
+    `string:next_grapheme/1`.
+  
+  - `string:nth_lexeme/3` could return different results for lists and
+          binaries containing Prepend or non-modern Hangul code points. It now
+          returns the same result for both, consistent with `string:lexemes/2`.
+  
+  The documentation now states that `string:lexemes/2`,
+  `string:nth_lexeme/3` and `string:take/2,3,4` do not handle grapheme
+  clusters containing Prepend or non-modern Hangul code points, the same
+  as the other searching functions in the `string` module.
+
+  Own Id: OTP-20540 Aux Id: [GH-12087], [GH-12088], [PR-12130]
+
+- Fixed `io_lib:bformat/2,3` to escape double quotes inside printable binaries when using `~p`/`~P`, so its output matches `io_lib:format/2,3`.
+
+  Own Id: OTP-20542 Aux Id: [GH-12116], [PR-12142]
+
+- A variable bound before a `case`, `if`, `receive`, or `try` expression was not reported as unused when one of its clauses contained a maybe expression:
+  
+  ```
+  t(Unused, X) ->
+      case X of
+          a -> maybe ok end;
+          _ -> b
+      end.
+  ```
+
+  Own Id: OTP-20549 Aux Id: [PR-11944]
+
+- Several functions in STDLIB handled invalid UTF-8 in `t:unicode:chardata/0` incorrectly.  For example:
+    
+  - `io_lib:format/3` and `io_lib:bformat/3` with option `chars_limit` could crash or return wrong output for `~ts`  arguments containing invalid UTF-8. Invalid bytes are now handled as Latin-1, as when `chars_limit` is not given.
+  - `string:take/3,4` could return an internal error tuple as part of its result when given a list containing a binary with invalid UTF-8. A `badarg` exception is now raised instead.
+
+  Own Id: OTP-20564 Aux Id: [PR-12193]
+
+[PR-11590]: https://github.com/erlang/otp/pull/11590
+[GH-11587]: https://github.com/erlang/otp/issues/11587
+[PR-11649]: https://github.com/erlang/otp/pull/11649
+[PR-11612]: https://github.com/erlang/otp/pull/11612
+[PR-11685]: https://github.com/erlang/otp/pull/11685
+[PR-11536]: https://github.com/erlang/otp/pull/11536
+[PR-11739]: https://github.com/erlang/otp/pull/11739
+[PR-11740]: https://github.com/erlang/otp/pull/11740
+[PR-11764]: https://github.com/erlang/otp/pull/11764
+[PR-11842]: https://github.com/erlang/otp/pull/11842
+[PR-11914]: https://github.com/erlang/otp/pull/11914
+[PR-11964]: https://github.com/erlang/otp/pull/11964
+[PR-11965]: https://github.com/erlang/otp/pull/11965
+[GH-12087]: https://github.com/erlang/otp/issues/12087
+[GH-12088]: https://github.com/erlang/otp/issues/12088
+[PR-12130]: https://github.com/erlang/otp/pull/12130
+[GH-12116]: https://github.com/erlang/otp/issues/12116
+[PR-12142]: https://github.com/erlang/otp/pull/12142
+[PR-11944]: https://github.com/erlang/otp/pull/11944
+[PR-12193]: https://github.com/erlang/otp/pull/12193
+
 ## STDLIB 8.1.2
 
 ### Fixed Bugs and Malfunctions

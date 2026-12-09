@@ -23,6 +23,18 @@ limitations under the License.
 
 This document describes the changes made to the Eldap application.
 
+## Eldap 1.4
+
+### Improvements and New Features
+
+- StartTLS with verify_peer, a hostname and a certificate that only has an IP Subject Alternative Name now gets a rejection. This mirrors the behavior of LDAPS and is considered expected and secure behavior.  Supplying a custom verfy_fun can be used to change the behavior back for some reason requiered.
+
+  *** POTENTIAL INCOMPATIBILITY ***
+
+  Own Id: OTP-20553 Aux Id: [PR-11673]
+
+[PR-11673]: https://github.com/erlang/otp/pull/11673
+
 ## Eldap 1.3.1
 
 ### Fixed Bugs and Malfunctions

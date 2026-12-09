@@ -6,4 +6,4 @@
 ##
 ## %CopyrightEnd%
 
-DIALYZER_VSN = 6.0.4
+DIALYZER_VSN = 6.1

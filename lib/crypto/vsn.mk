@@ -1,4 +1,4 @@
-CRYPTO_VSN = 5.10.1
+CRYPTO_VSN = 5.11
 
 # %CopyrightBegin%
 #

@@ -23,6 +23,27 @@ limitations under the License.
 
 This document describes the changes made to the Erl_interface application.
 
+## Erl_Interface 5.8.3
+
+### Fixed Bugs and Malfunctions
+
+- Fixed error handling in `erl_call` to exit nicely with error message if it fails to resolve `localhost`.
+
+  Own Id: OTP-20459 Aux Id: [PR-11826], ERIERL-1374
+
+- Fix various bugs in `erl_interface` to be more resilient against incorrectly encoded terms.
+
+  Own Id: OTP-20591 Aux Id: [PR-12283]
+
+[PR-11826]: https://github.com/erlang/otp/pull/11826
+[PR-12283]: https://github.com/erlang/otp/pull/12283
+
+### Known Bugs and Problems
+
+- The `ei` API for decoding/encoding terms is not fully 64-bit compatible since terms that have a representation on the external term format larger than 2 GB cannot be handled.
+
+  Own Id: OTP-16607 Aux Id: OTP-16608
+
 ## Erl_Interface 5.8.2
 
 ### Fixed Bugs and Malfunctions

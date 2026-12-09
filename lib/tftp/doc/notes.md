@@ -21,6 +21,23 @@ limitations under the License.
 -->
 # TFTP Release Notes
 
+## Tftp 1.4
+
+### Improvements and New Features
+
+- A number of small bugs an robustness fixes has been done in the TFTP application.  Most fixed undocumented features, but some were type errors.
+  
+  * Receiving an option+value pair from a peer, without a value, caused a crash, which is now handled gracefully.
+  * Option parsing has been improved to not crash the daemon when changing an option to a bogus value.  This change also made the daemon start function return an error instead of an `exit` exception for bogus option values.
+  * An off by one error for max connections has been fixed.
+  * A `tftp` callback now gets a parseable string for a host specified as an IPv6 address, and the `tftp:peer()` type has been corrected.
+  * If a peer requested the "/" filename when the server used a restricted `root_dir`, the code crashed, but now that is treated as the empty filename.
+  * ... and miscellaneous small bugfixes ..., see the commit log.
+
+  Own Id: OTP-20383 Aux Id: [PR-11640]
+
+[PR-11640]: https://github.com/erlang/otp/pull/11640
+
 ## Tftp 1.3
 
 ### Improvements and New Features

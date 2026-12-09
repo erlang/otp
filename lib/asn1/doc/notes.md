@@ -3,7 +3,7 @@
 
 SPDX-License-Identifier: Apache-2.0
 
-Copyright Ericsson AB 2023-2025. All Rights Reserved.
+Copyright Ericsson AB 2023-2026. All Rights Reserved.
 
 Licensed under the Apache License, Version 2.0 (the "License");
 you may not use this file except in compliance with the License.
@@ -22,6 +22,16 @@ limitations under the License.
 # asn1 Release Notes
 
 This document describes the changes made to the asn1 application.
+
+## Asn1 5.5.3
+
+### Fixed Bugs and Malfunctions
+
+- License and copyright updates for a few files.
+
+  Own Id: OTP-20512 Aux Id: [PR-11914]
+
+[PR-11914]: https://github.com/erlang/otp/pull/11914
 
 ## Asn1 5.5.2
 
