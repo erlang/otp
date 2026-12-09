@@ -5,6 +5,10 @@
 Please do not report security vulnerabilities through public channels, like
 GitHub issues, discussions, or pull requests.
 
+Before reporting an issue, please check our secure coding guidelines
+https://www.erlang.org/doc/system/secure_coding.html in order to determine
+if what you've found should be considered a bug or a security vulnerability.
+
 If you believe you have found a security vulnerability in this repository,
 please report it a https://github.com/erlang/otp/security (or as a last resort
 if you do not have a github account, by sending a mail to `erlang-security`
