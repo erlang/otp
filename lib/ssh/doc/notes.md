@@ -432,6 +432,41 @@ limitations under the License.
 [PR-11010]: https://github.com/erlang/otp/pull/11010
 [PR-11012]: https://github.com/erlang/otp/pull/11012
 
+## Ssh 5.5.2.9
+
+### Fixed Bugs and Malfunctions
+
+- Fixed a vulnerability in the SFTP server where, with the `root` option set, file operations could access files outside the root directory by following symbolic links. Paths received from the client were only checked textually against the root, so an existing symbolic link inside the root that pointed outside it could be used to read, create, modify and delete files outside the root. The server now resolves symbolic links in every path a client request operates on and refuses the operation, as if the path did not exist, if the resolved path is outside the root directory. Symbolic link loops and paths that require following more than 32 symbolic links are also refused.
+  
+  As a consequence, symbolic links inside the SFTP root that point outside it can no longer be followed by SFTP clients. Such links can still be renamed and removed. Deployments that rely on such links, for example to expose shared directories inside the root, need to replace them with bind mounts or an equivalent mechanism, or move the target inside the root.
+  
+  When the `root` option is set, custom file handlers, given with the `file_handler` option, are now called with `read_link/2` for each component of every path that a client request operates on. Before, `read_link/2` was used only for READLINK and REALPATH requests and for resolving the root directory. For a path that exists but is not a symbolic link, `read_link/2` must return `{error, einval}`, as `file:read_link/1` does, also if the file server has no symbolic links. A handler that returns another error in that case, for example `enotsup` or `enoent`, makes every request that takes a path fail. Handlers that delegate `read_link/2` to `ssh_sftpd_file` are not affected.
+
+  *** POTENTIAL INCOMPATIBILITY ***
+
+  Own Id: OTP-20184 Aux Id: [CVE-2026-116963], GHSA-3mmc-xjxm-qx9w, [PR-12244]
+
+- An SSH client connection crashed when the server answered the Diffie-Hellman group exchange request with an even modulus. The server received disconnect code 11 with the text "Internal error", `ssh:connect/3,4` returned an error containing a stack trace, and a crash report was logged.
+  
+  The client now rejects an even modulus and disconnects with `SSH_DISCONNECT_KEY_EXCHANGE_FAILED` (code 3), and `ssh:connect/3,4` returns `{error, "Key exchange failed"}`. Any other group that `crypto` refuses during key generation now ends the connection the same way, with the reason from `crypto` included in the logged disconnect details.
+  
+  The problem exists in all supported OTP versions when `crypto` uses OpenSSL 3.0 or later.
+  
+  The client also accepted a group modulus up to 7 bits shorter than the required minimum size, because it counted the size in whole bytes. Such a modulus is now rejected, and the logged "group too small" message reports the exact size. This problem exists since the minimum size check was added in OTP 27.3.4.15, OTP 28.5.0.4 and OTP 29.0.4.
+
+  Own Id: OTP-20566 Aux Id: ERIERL-1381, [PR-12224]
+
+- The SSH daemon no longer sends a channel success or failure reply to a `subsystem` channel request when the client has set `want_reply` to false, as required by RFC 4254. The same now applies to `pty-req`, `shell`, `exec` and `env` requests that fail because the daemon cannot start a CLI, for example when it was started with `{ssh_cli, no_cli}`. Previously, a client could take the unsolicited reply as the answer to a later request on the same channel.
+  
+  The `subsystem` bug has been present since at least OTP R13B03, and the CLI request bug since at least OTP 17.0.
+
+  Own Id: OTP-20590 Aux Id: [PR-12254]
+
+[CVE-2026-116963]: https://nvd.nist.gov/vuln/detail/2026-116963
+[PR-12244]: https://github.com/erlang/otp/pull/12244
+[PR-12224]: https://github.com/erlang/otp/pull/12224
+[PR-12254]: https://github.com/erlang/otp/pull/12254
+
 ## Ssh 5.5.2.8
 
 ### Fixed Bugs and Malfunctions
