@@ -140,7 +140,7 @@ jobs:
         with:
           persist-credentials: false
 
-      - uses: ./.github/actions/build-base-image
+      - uses: $/.github/actions/build-base-image
         with:
           BASE_BRANCH: ${{ inputs.base_branch }}
           BUILD_IMAGE: true
@@ -154,4 +154,6 @@ jobs:
                  ./configure --enable-halfword-emulator;
                  grep -q "HALFWORD emulator has been enabled" erts/CONF_INFO;
                  make;
-                 cerl -emu_flavor emu -noshell -eval "case {erlang:system_info({wordsize,internal}), erlang:system_info({wordsize,external})} of {4,8} -> halt(0); Other -> erlang:display(Other), halt(1) end."'
+                 erl -noshell -eval "case {erlang:system_info({wordsize,internal}), erlang:system_info({wordsize,external})} of {4,8} -> halt(0); Other -> erlang:display(Other), halt(1) end.";
+                 make -C erts/emulator debug;
+                 erl -emu_type debug -noshell -eval "case {erlang:system_info({wordsize,internal}), erlang:system_info({wordsize,external})} of {4,8} -> halt(0); Other -> erlang:display(Other), halt(1) end."'
