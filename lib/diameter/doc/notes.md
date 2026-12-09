@@ -23,6 +23,16 @@ limitations under the License.
 
 Releases are listed in reverse chronological order, most recent first.
 
+## diameter 2.7.3
+
+### Fixed Bugs and Malfunctions
+
+- License and copyright updates for a few files.
+
+  Own Id: OTP-20512 Aux Id: [PR-11914]
+
+[PR-11914]: https://github.com/erlang/otp/pull/11914
+
 ## diameter 2.7.2
 
 ### Fixed Bugs and Malfunctions

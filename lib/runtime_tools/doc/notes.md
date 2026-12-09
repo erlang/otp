@@ -23,6 +23,17 @@ limitations under the License.
 
 This document describes the changes made to the Runtime_Tools application.
 
+## Runtime_Tools 2.5.1
+
+### Fixed Bugs and Malfunctions
+
+- CPU quota is now correctly accounted for in weighted scheduler utilization.
+
+  Own Id: OTP-20465 Aux Id: [GH-11804], [PR-11805]
+
+[GH-11804]: https://github.com/erlang/otp/issues/11804
+[PR-11805]: https://github.com/erlang/otp/pull/11805
+
 ## Runtime_Tools 2.5
 
 ### Fixed Bugs and Malfunctions

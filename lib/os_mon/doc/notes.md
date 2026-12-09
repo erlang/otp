@@ -23,6 +23,16 @@ limitations under the License.
 
 This document describes the changes made to the OS_Mon application.
 
+## Os_Mon 2.12.2
+
+### Improvements and New Features
+
+- `system_memory_high_watermark` alarms are now more accurate on Linux.
+
+  Own Id: OTP-20618 Aux Id: [PR-10030]
+
+[PR-10030]: https://github.com/erlang/otp/pull/10030
+
 ## Os_Mon 2.12.1
 
 ### Fixed Bugs and Malfunctions

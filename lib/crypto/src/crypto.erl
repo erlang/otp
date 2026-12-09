@@ -3226,7 +3226,7 @@ Options for ML-DSA (`t:mldsa/0`) and SLH-DSA (`t:slh_dsa/0`) sign and verify.
 
   The context is used by the "pure" signature variants, see `sign/5`.
 
-*Since OTP @OTP-20368@*.
+*Since OTP 29.2*.
 """.
 -doc(#{group => <<"Public Key Sign and Verify">>}).
 -type pqc_sign_verify_opt() :: {context_string, binary()}.

@@ -27,6 +27,16 @@ as all enhancements and bugfixes for every release of Mnesia. Each release of
 Mnesia thus constitutes one section in this document. The title of each section
 is the version number of Mnesia.
 
+## Mnesia 4.28
+
+### Improvements and New Features
+
+- The documentation of the `n_fragments` fragmentation property now explains that with the default hash module, `mnesia_frag_hash`, records are distributed evenly only when the number of fragments is a power of two. With any other count, some fragments hold about twice as many records as the others.
+
+  Own Id: OTP-20606 Aux Id: [PR-12123]
+
+[PR-12123]: https://github.com/erlang/otp/pull/12123
+
 ## Mnesia 4.27.2
 
 ### Fixed Bugs and Malfunctions

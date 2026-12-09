@@ -23,6 +23,60 @@ limitations under the License.
 
 This document describes the changes made to the SSL application.
 
+## SSL 11.8
+
+### Fixed Bugs and Malfunctions
+
+- When using the kTLS encryption offloading, the TLS 1.2 records's sequence number field was incorrectly set with native byte ordering, when it has to be big-endian.
+  
+  This caused decryption to fail if the sequence number was initialized to something else than zero.
+
+  Own Id: OTP-20464 Aux Id: [PR-11778]
+
+- Ensure active close message is no lost
+  or `ssl:recv/2,3` timeouts or hang instead of returning closed, in the case that 
+  `{exit_on_close, false}` socket option is set in ssl options list.
+
+  Own Id: OTP-20550 Aux Id: [PR-12122], [GH-11980]
+
+- Hardening of TLS-1.2 Check that server key exchange message uses advertised algorithm.
+
+  Own Id: OTP-20593 Aux Id: [PR-12333]
+
+- Solution for  CVE-2026-58227 only mitigated the problem. Handshakes in `ssl` where the peer sent a certificate chain that was not in order, or that contained extra certificates, could use an excessive amount of CPU time. The work done to build certificate paths from such a chain grew quickly with the number of certificates sent, so a single handshake could keep the connection process busy for minutes before it failed. This applied to TLS and DTLS.
+  
+   The work is now limited, based on the `depth` option and with a fixed upper limit. Ordered chains, and chains with a
+    few extra or cross-signed certificates, are validated as before. If an unordered chain has more than 30 distinct
+    certificates, the certificates sent by the peer are no longer used to build the path, and the peer certificate is
+    validated against the trusted certificates as if it had been sent alone.
+
+  Own Id: OTP-20596 Aux Id: [PR-12320], [CVE-2026-123639], GHSA-2h93-86rm-vw2c
+
+[PR-11778]: https://github.com/erlang/otp/pull/11778
+[PR-12122]: https://github.com/erlang/otp/pull/12122
+[GH-11980]: https://github.com/erlang/otp/issues/11980
+[PR-12333]: https://github.com/erlang/otp/pull/12333
+[PR-12320]: https://github.com/erlang/otp/pull/12320
+[CVE-2026-123639]: https://nvd.nist.gov/vuln/detail/2026-123639
+
+### Improvements and New Features
+
+- Clarified documentation for erlang distribution over TLS.
+
+  Own Id: OTP-20516 Aux Id: [PR-11697]
+
+- A TLS 1.3 connection cached a per-direction AEAD cipher context. These contexts are now dropped when an idle connection hibernates, reducing the memory held by an idle TLS 1.3 connection by roughly 1.9 kilobytes.
+
+  Own Id: OTP-20544 Aux Id: [PR-11704]
+
+- Some clarifications to avoid missunderstandings.
+
+  Own Id: OTP-20570 Aux Id: [PR-12230]
+
+[PR-11697]: https://github.com/erlang/otp/pull/11697
+[PR-11704]: https://github.com/erlang/otp/pull/11704
+[PR-12230]: https://github.com/erlang/otp/pull/12230
+
 ## SSL 11.7.9
 
 ### Fixed Bugs and Malfunctions

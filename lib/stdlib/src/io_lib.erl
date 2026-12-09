@@ -522,7 +522,7 @@ _Example:_
 "#{a_key => [72,101,108,108,111],\n  b_key => #foo{f1 = 1,f2 = 2}}"
 ```
 """.
--doc #{ since => ~"OTP @OTP-20463@" }.
+-doc #{ since => ~"OTP 29.2" }.
 -spec print(Term, Options) -> chars() when
       Term :: term(),
       Options :: print_options().
@@ -541,7 +541,7 @@ print(Term, Column, LineLength, Depth) ->
     io_lib_pretty:print(Term, Column, LineLength, Depth).
 
 -doc(#{equiv => bprint(Term, #{})}).
--doc(#{since => ~"OTP @OTP-20463@"}).
+-doc(#{since => ~"OTP 29.2"}).
 -spec bprint(Term) -> unicode:unicode_binary() when
       Term :: term().
 
@@ -555,7 +555,7 @@ This is the binary counterpart of `print/2`: the content is identical to
 `print(Term, Options)`, only the result is a binary instead of a list of
 characters. See `t:print_options/0` for the available options.
 """.
--doc(#{since => ~"OTP @OTP-20463@"}).
+-doc(#{since => ~"OTP 29.2"}).
 -spec bprint(Term, Options) -> unicode:unicode_binary() when
       Term :: term(),
       Options :: print_options().

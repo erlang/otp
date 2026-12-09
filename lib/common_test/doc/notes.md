@@ -21,6 +21,23 @@ limitations under the License.
 -->
 # Common Test Release Notes
 
+## Common_Test 1.32
+
+### Improvements and New Features
+
+- When a CT hook callback crashes, the test case log only showed a generic "mod:fun/N CTH call failed" in the "=== Reason:" line.
+  The actual error and stacktrace are logged earlier in the "Suite Hook" section but not propagated to the test summary.
+  
+  ct_hooks now throws `{ReasonString, Stacktrace}`, where `ReasonString` includes the exception class and reason, so the stacktrace is rendered by `test_server_ctrl` as for any other failure.
+  `test_server_ctrl` prints a printable string reason as text instead of a quoted term, and indents continuation lines of multi-line reasons under the "=== Reason: " prefix.
+  A doubled "=== Reason:" prefix in the unknown-location failure path is also fixed.
+  
+  Event handlers and hooks receiving the CTH failure reason (`tc_done`, `on_tc_fail`, `on_tc_skip`) now see `{ReasonString, Stacktrace}` instead of a plain string.
+
+  Own Id: OTP-20192 Aux Id: [PR-11231], ERIERL-1336
+
+[PR-11231]: https://github.com/erlang/otp/pull/11231
+
 ## Common_Test 1.31.2
 
 ### Fixed Bugs and Malfunctions

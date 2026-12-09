@@ -1,4 +1,4 @@
-OS_MON_VSN = 2.12.1
+OS_MON_VSN = 2.12.2
 
 # %CopyrightBegin%
 #

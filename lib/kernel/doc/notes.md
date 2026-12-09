@@ -23,6 +23,31 @@ limitations under the License.
 
 This document describes the changes made to the Kernel application.
 
+## Kernel 11.0.5
+
+### Fixed Bugs and Malfunctions
+
+- A race condition when adding and removing `m:logger` handlers was eliminated.
+
+  Own Id: OTP-20435 Aux Id: [PR-11701]
+
+- Fixed version update issue in `data_publisher`.
+
+  Own Id: OTP-20600 Aux Id: [PR-12186]
+
+- `file:read_file_info/1,2` will no longer crash when used on `delayed_write` or `compressed` files.
+
+  Own Id: OTP-20620 Aux Id: [PR-11653]
+
+- `shell:whereis/0` will no longer crash when `user_drv` is not present, but return `undefined` as documented.
+
+  Own Id: OTP-20621 Aux Id: [PR-11919]
+
+[PR-11701]: https://github.com/erlang/otp/pull/11701
+[PR-12186]: https://github.com/erlang/otp/pull/12186
+[PR-11653]: https://github.com/erlang/otp/pull/11653
+[PR-11919]: https://github.com/erlang/otp/pull/11919
+
 ## Kernel 11.0.4
 
 ### Fixed Bugs and Malfunctions

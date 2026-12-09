@@ -23,6 +23,16 @@ limitations under the License.
 
 This document describes the changes made to the asn1 application.
 
+## Asn1 5.5.3
+
+### Fixed Bugs and Malfunctions
+
+- License and copyright updates for a few files.
+
+  Own Id: OTP-20512 Aux Id: [PR-11914]
+
+[PR-11914]: https://github.com/erlang/otp/pull/11914
+
 ## Asn1 5.5.2
 
 ### Fixed Bugs and Malfunctions
