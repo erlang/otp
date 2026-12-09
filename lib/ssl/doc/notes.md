@@ -1144,6 +1144,27 @@ This document describes the changes made to the SSL application.
 [PR-9511]: https://github.com/erlang/otp/pull/9511
 [PR-9670]: https://github.com/erlang/otp/pull/9670
 
+## SSL 11.2.12.16
+
+### Fixed Bugs and Malfunctions
+
+- Hardening of TLS-1.2 Check that server key exchange message uses advertised algorithm.
+
+  Own Id: OTP-20593 Aux Id: [PR-12333]
+
+- Solution for  CVE-2026-58227 only mitigated the problem. Handshakes in `ssl` where the peer sent a certificate chain that was not in order, or that contained extra certificates, could use an excessive amount of CPU time. The work done to build certificate paths from such a chain grew quickly with the number of certificates sent, so a single handshake could keep the connection process busy for minutes before it failed. This applied to TLS and DTLS.
+  
+   The work is now limited, based on the `depth` option and with a fixed upper limit. Ordered chains, and chains with a
+    few extra or cross-signed certificates, are validated as before. If an unordered chain has more than 30 distinct
+    certificates, the certificates sent by the peer are no longer used to build the path, and the peer certificate is
+    validated against the trusted certificates as if it had been sent alone.
+
+  Own Id: OTP-20596 Aux Id: [PR-12320], [CVE-2026-123639], GHSA-2h93-86rm-vw2c
+
+[PR-12333]: https://github.com/erlang/otp/pull/12333
+[PR-12320]: https://github.com/erlang/otp/pull/12320
+[CVE-2026-123639]: https://nvd.nist.gov/vuln/detail/2026-123639
+
 ## SSL 11.2.12.15
 
 ### Fixed Bugs and Malfunctions
