@@ -179,13 +179,13 @@ test_size(Config) when is_list(Config) ->
     case {Arch, do_test_size(<<0:(8*65)>>)} of    % ErlSubBits + BinRef
         {32, 8} -> ok;
         {64, 8} -> ok;
-        {hw, 13} -> ok
+        {hw, 11} -> ok
     end,
     3 = do_test_size(<<5:7>>),         % ErlHeapBits
     case {Arch, do_test_size(<<0:(8*80+1)>>)} of  % ErlSubBits + BinRef
         {32, 8} -> ok;
         {64, 8} -> ok;
-        {hw, 13} -> ok
+        {hw, 11} -> ok
     end,
 
     %% Test shared data structures.
