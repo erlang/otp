@@ -405,12 +405,6 @@ typedef struct erts_dsig_send_context {
 
 } ErtsDSigSendContext;
 
-#if HALFWORD_HEAP
-#  define erts_dsig_postpare(CTX) erts_free(ERTS_ALC_T_TMP, (CTX)->ctl_heap)
-#else
-#  define erts_dsig_postpare(CTX) (void)0
-#endif
-
 typedef struct dist_sequences DistSeqNode;
 
 struct dist_sequences {
@@ -461,6 +455,15 @@ extern Sint erts_abort_pending_connection_rwunlock(DistEntry *dep, int *);
 extern void erts_debug_dist_seq_tree_foreach(
     DistEntry *dep,
     int (*func)(DistSeqNode *, void*, Sint), void *args);
+
+#if HALFWORD_HEAP
+// erts_dsig_ctx_init() needed if erts_dsig_prepare() not called before fini
+#  define erts_dsig_ctx_init(CTX) do { (CTX)->ctl_heap = NULL; } while (0)
+#  define erts_dsig_ctx_fini(CTX) erts_free(ERTS_ALC_T_TMP, (CTX)->ctl_heap)
+#else
+#  define erts_dsig_ctx_init(CTX) (void)0
+#  define erts_dsig_ctx_fini(CTX) (void)0
+#endif
 
 extern int erts_dsig_prepare(ErtsDSigSendContext *,
                              DistEntry*,

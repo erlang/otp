@@ -13133,7 +13133,7 @@ erl_create_process(Process* parent, /* Parent of process (default group leader).
         }
     
         erts_proc_unlock(p, locks & ERTS_PROC_LOCK_MAIN);
-        erts_dsig_postpare(&ctx);
+        erts_dsig_ctx_fini(&ctx);
     }
 
     res = p->common.id;
@@ -13673,7 +13673,7 @@ erts_proc_exit_handle_dist_monitor(ErtsMonitor *mon, void *vctxt, Sint reds)
     else
         erts_monitor_release_both(mdp);
 
-    erts_dsig_postpare(&ctx);
+    erts_dsig_ctx_fini(&ctx);
 
     return reds_consumed;
 }
@@ -13792,7 +13792,7 @@ proc_exit_handle_pend_spawn_monitors(ErtsMonitor *mon, void *vctxt, Sint reds)
         break;
     }
 
-    erts_dsig_postpare(&ctx);
+    erts_dsig_ctx_fini(&ctx);
 
 done:
     
@@ -13829,7 +13829,7 @@ erts_proc_exit_dist_demonitor(Process *c_p, DistEntry *dep, Uint32 conn_id,
     default:
         break;
     }
-    erts_dsig_postpare(&ctx);
+    erts_dsig_ctx_fini(&ctx);
 }
 
 int
@@ -13920,7 +13920,7 @@ erts_proc_exit_handle_monitor(ErtsMonitor *mon, void *vctxt, Sint reds)
                 if (!erts_monitor_dist_delete(&mdp->origin))
                     mdp = NULL;
 
-                erts_dsig_postpare(&ctx);
+                erts_dsig_ctx_fini(&ctx);
             }
             break;
 
@@ -14103,7 +14103,7 @@ erts_proc_exit_handle_dist_link(ErtsLink *lnk, void *vctxt, Sint reds)
     else if (lnk)
         erts_link_release(lnk);
 
-    erts_dsig_postpare(&ctx);
+    erts_dsig_ctx_fini(&ctx);
 
     return reds_consumed;
 }
@@ -14184,7 +14184,7 @@ erts_proc_exit_handle_link(ErtsLink *lnk, void *vctxt, Sint reds)
             default:
                 break;
             }
-            erts_dsig_postpare(&ctx);
+            erts_dsig_ctx_fini(&ctx);
         } else {
             erts_link_tree_insert(&ctxt->dist_links, lnk);
             return 1;

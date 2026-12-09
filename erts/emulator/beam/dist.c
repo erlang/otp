@@ -2285,7 +2285,7 @@ int erts_net_message(Port *prt,
             code = erts_dsig_send_exit(&ctx, to, from, am_noproc);
             ASSERT(code == ERTS_DSIG_SEND_OK);
         }
-        erts_dsig_postpare(&ctx);
+        erts_dsig_ctx_fini(&ctx);
 
 	break;
     }
@@ -2424,7 +2424,7 @@ int erts_net_message(Port *prt,
             code = erts_dsig_send_m_exit(&ctx, watcher, watched, ref, am_noproc);
             ASSERT(code == ERTS_DSIG_SEND_OK);
         }
-        erts_dsig_postpare(&ctx);
+        erts_dsig_ctx_fini(&ctx);
 
         break;
     }
@@ -3015,7 +3015,7 @@ int erts_net_message(Port *prt,
                                                   token);
                 ASSERT(code == ERTS_DSIG_SEND_OK);
             }
-            erts_dsig_postpare(&ctx);
+            erts_dsig_ctx_fini(&ctx);
 
             break;
         }
@@ -3150,7 +3150,7 @@ int erts_net_message(Port *prt,
                                                     result, ref);
                     ASSERT(code == ERTS_DSIG_SEND_OK);
                 }
-                erts_dsig_postpare(&ctx);
+                erts_dsig_ctx_fini(&ctx);
             }
 
             if (lnk) {
@@ -3284,7 +3284,7 @@ erts_dsig_prepare(ErtsDSigSendContext *ctx,
     ASSERT(no_trap || proc);
 
 #if !HEAP_ON_C_STACK
-    // To be unconditionally freed by erts_dsig_postpare()
+    // To be unconditionally freed by erts_dsig_ctx_fini()
     ctx->ctl_heap = erts_alloc(ERTS_ALC_T_TMP, sizeof(Eterm)*8);
 #endif
 
@@ -5901,6 +5901,8 @@ BIF_RETTYPE erts_internal_dist_spawn_request_4(BIF_ALIST_4)
     int code;
     Uint32 monitor_oflags = 0, monitor_opts_oflags = 0;
 
+    erts_dsig_ctx_init(&ctx);
+
     add_monitor = 0;
     add_link = 0;
     ok_result = THE_NON_VALUE;
@@ -6241,7 +6243,7 @@ BIF_RETTYPE erts_internal_dist_spawn_request_4(BIF_ALIST_4)
     }
     
 do_return:
-    erts_dsig_postpare(&ctx);
+    erts_dsig_ctx_fini(&ctx);
 
     if (dep)
         erts_deref_dist_entry(dep);
@@ -6640,7 +6642,7 @@ monitor_node(Process* p, Eterm Node, Eterm Bool, Eterm Options)
         case ERTS_DSIG_PREP_NOT_ALIVE:
 	case ERTS_DSIG_PREP_NOT_CONNECTED:
 	    /* Trap to either send 'nodedown' or do passive connection attempt */
-            erts_dsig_postpare(&ctx);
+            erts_dsig_ctx_fini(&ctx);
             goto do_trap;
 	case ERTS_DSIG_PREP_PENDING:
 	    if (!async_connect) {
@@ -6649,7 +6651,7 @@ monitor_node(Process* p, Eterm Node, Eterm Bool, Eterm Options)
 		 * to ensure passive connection attempt
 		 */
 		erts_de_runlock(dep);
-                erts_dsig_postpare(&ctx);
+                erts_dsig_ctx_fini(&ctx);
 		goto do_trap;
 	    }
 	    ERTS_FALLTHROUGH();
@@ -6702,7 +6704,7 @@ monitor_node(Process* p, Eterm Node, Eterm Bool, Eterm Options)
         }
 
         erts_de_runlock(dep);
-        erts_dsig_postpare(&ctx);
+        erts_dsig_ctx_fini(&ctx);
         break;
     }
 

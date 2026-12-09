@@ -370,7 +370,7 @@ static BIF_RETTYPE link_opt(Process *c_p, Eterm other, Eterm opts)
 
             code = erts_dsig_send_link(&ctx, c_p->common.id, other);
             if (code == ERTS_DSIG_SEND_YIELD) {
-                erts_dsig_postpare(&ctx);
+                erts_dsig_ctx_fini(&ctx);
                 ERTS_BIF_YIELD_RETURN(c_p, am_true);
             }
             ASSERT(code == ERTS_DSIG_SEND_OK);
@@ -392,7 +392,7 @@ static BIF_RETTYPE link_opt(Process *c_p, Eterm other, Eterm opts)
 
         elnk->unlinking = 0;
 
-        erts_dsig_postpare(&ctx);
+        erts_dsig_ctx_fini(&ctx);
 
         goto done;
     }
@@ -590,7 +590,7 @@ demonitor(Process *c_p, Eterm ref, Eterm *multip)
            erts_monitor_release(&mdp->u.target);
 
        erts_monitor_release(mon);
-       erts_dsig_postpare(&ctx);
+       erts_dsig_ctx_fini(&ctx);
 
        return code == ERTS_DSIG_SEND_YIELD ? am_yield : am_true;
    }
@@ -870,7 +870,7 @@ static BIF_RETTYPE monitor(Process *c_p, Eterm type, Eterm target,
                 break;
             }
 
-            erts_dsig_postpare(&ctx);
+            erts_dsig_ctx_fini(&ctx);
 
             if (byname)
                 erts_deref_dist_entry(dep);
@@ -1359,7 +1359,7 @@ BIF_RETTYPE unlink_1(BIF_ALIST_1)
 	    ASSERT(! "Invalid dsig prepare result");
             ERTS_BIF_PREP_ERROR(retval, BIF_P, EXC_INTERNAL_ERROR);
 	}
-        erts_dsig_postpare(&ctx);
+        erts_dsig_ctx_fini(&ctx);
 
         return retval;
     }
@@ -1869,7 +1869,7 @@ static BIF_RETTYPE send_exit_signal_bif(Process *c_p, Eterm id, Eterm reason,
                  ERTS_BIF_PREP_ERROR(ret_val, c_p, EXC_INTERNAL_ERROR);
                  break;
              }
-             erts_dsig_postpare(&ctx);
+             erts_dsig_ctx_fini(&ctx);
          }
      }
      else if (is_external_port(id)) {
@@ -2470,7 +2470,7 @@ static Sint remote_send(Process *p, DistEntry *dep,
 	    save_calls(p, &exp_send);
     }
 
-    erts_dsig_postpare(&ctx);
+    erts_dsig_ctx_fini(&ctx);
 
     return res;
 }
@@ -5041,7 +5041,7 @@ BIF_RETTYPE erts_internal_group_leader_2(BIF_ALIST_2)
 	default:
 	    ERTS_ASSERT(! "Invalid dsig prepare result");
 	}
-        erts_dsig_postpare(&ctx);
+        erts_dsig_ctx_fini(&ctx);
 
         return retval;
     }

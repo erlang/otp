@@ -2788,7 +2788,7 @@ reply_dist_unlink_ack(Process *c_p, ErtsSigDistUnlinkOp *sdulnk)
             default:
                 break;
             }
-            erts_dsig_postpare(&ctx);
+            erts_dsig_ctx_fini(&ctx);
         }
     }
 
@@ -5842,7 +5842,7 @@ handle_dist_spawn_reply(Process *c_p, ErtsSigRecvTracing *tracing,
             default:
                 break;
             }
-            erts_dsig_postpare(&ctx);
+            erts_dsig_ctx_fini(&ctx);
         }
         /* delete monitor structure... */
         adjust_monitor = 0;
