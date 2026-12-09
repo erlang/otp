@@ -6,19 +6,14 @@ Please do not report security vulnerabilities through public channels, like
 GitHub issues, discussions, or pull requests.
 
 If you believe you have found a security vulnerability in this repository,
-please report it to erlang-security@erlang.org or https://github.com/erlang/otp/security.
+please report it a https://github.com/erlang/otp/security (or as a last resort
+if you do not have a github account, by sending a mail to `erlang-security`
+(at) `erlang.org`).
 
 ## Supported Versions
 
-Erlang/OTP supports the last 3 OTP releases with security updates and patches.
-For example, if the latest release is OTP 28, we will support with maintenance and security releases:
-
-| Version | Supported          |
-| ------- | ------------------ |
-| 28      | :white_check_mark: |
-| 27      | :white_check_mark: |
-| 26      | :white_check_mark: |
-| =< 25   | :x:               |
+Erlang/OTP only supports the last 3 OTP releases with security updates and
+patches. See: https://www.erlang.org/versions
 
 <!--
 > %CopyrightBegin%
