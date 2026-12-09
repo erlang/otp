@@ -114,7 +114,10 @@ int BeamModuleAssembler::emit_bs_get_field_size(const ArgSource &Size,
                 a.jo(fail);
             }
 
-            a.sar(RET, imm(_TAG_IMMED1_SIZE));
+            /* The multiplication is unsigned, so the product can have
+             * its sign bit set without overflowing. Shift it as an unsigned
+             * number so that the result can never be negative. */
+            a.shr(RET, imm(_TAG_IMMED1_SIZE));
         }
 
         if (out != RET) {

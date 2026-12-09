@@ -26,7 +26,7 @@
          init_per_group/2,end_per_group/2,
          byte_split_binary/1,bit_split_binary/1,match_huge_bin/1,
          bs_match_string_edge_case/1,contexts/1,
-         empty_binary/1,small_bitstring/1,
+         empty_binary/1,small_bitstring/1,huge_skip_size/1,
          known_position/1,units/1]).
 
 -include_lib("common_test/include/ct.hrl").
@@ -35,7 +35,7 @@ suite() -> [{ct_hooks,[ts_install_cth]}].
 
 all() ->
     [byte_split_binary, bit_split_binary, match_huge_bin,
-     bs_match_string_edge_case, contexts, empty_binary,
+     bs_match_string_edge_case, contexts, empty_binary, huge_skip_size,
      small_bitstring,known_position,units].
 
 groups() ->
@@ -368,6 +368,66 @@ unit_16(Bin) ->
         _ -> error
     end.
 
+%% Skipping a segment whose size in bits is at least 1 bsl 59 must
+%% fail. The x86-64 JIT used to calculate a negative number of bits
+%% for such sizes, moving the match position backwards.
+huge_skip_size(_Config) ->
+    Bin = id(<<0:64,1,2,3,4>>),
+    Units = [2,3,8,16,255],
+
+    %% Sizes that used to move the position Rewind bits backwards.
+    _ = [nomatch = huge_skip(Unit, Bin, id(((1 bsl 60) - Rewind) div Unit)) ||
+            Unit <- Units,
+            Rewind <- lists:seq(1, 64),
+            ((1 bsl 60) - Rewind) rem Unit =:= 0],
+
+    %% Other sizes that are too large, and sizes that are not valid.
+    _ = [nomatch = huge_skip(Unit, Bin, id(Size)) ||
+            Unit <- Units,
+            Size <- [(1 bsl 59) div Unit, (1 bsl 59) - 1, 1 bsl 59,
+                     1 bsl 64, -1, a]],
+
+    _ = [{ok,<<1,2,3,4>>} = huge_skip(Unit, Bin, id(0)) || Unit <- Units],
+    {ok,<<3,4>>} = huge_skip(8, Bin, id(2)),
+    {ok,<<3,4>>} = huge_skip(16, Bin, id(1)),
+
+    %% A loop skipping length-prefixed data must terminate.
+    {1,<<>>} = huge_skip_loop(id(<<3:64,1,2,3>>), 0),
+    Rest = id(<<((1 bsl 57) - 8):64,"abc">>),
+    {0,Rest} = huge_skip_loop(Rest, 0),
+
+    ok.
+
+huge_skip(2, Bin, Size) ->
+    case Bin of
+        <<_:64,_:Size/binary-unit:2,T/bitstring>> -> {ok,T};
+        _ -> nomatch
+    end;
+huge_skip(3, Bin, Size) ->
+    case Bin of
+        <<_:64,_:Size/binary-unit:3,T/bitstring>> -> {ok,T};
+        _ -> nomatch
+    end;
+huge_skip(8, Bin, Size) ->
+    case Bin of
+        <<_:64,_:Size/binary,T/binary>> -> {ok,T};
+        _ -> nomatch
+    end;
+huge_skip(16, Bin, Size) ->
+    case Bin of
+        <<_:64,_:Size/binary-unit:16,T/binary>> -> {ok,T};
+        _ -> nomatch
+    end;
+huge_skip(255, Bin, Size) ->
+    case Bin of
+        <<_:64,_:Size/binary-unit:255,T/bitstring>> -> {ok,T};
+        _ -> nomatch
+    end.
+
+huge_skip_loop(<<Len:64,_:Len/binary,T/binary>>, N) when N < 10 ->
+    huge_skip_loop(T, N + 1);
+huge_skip_loop(T, N) ->
+    {N,T}.
 
 %%%
 %%% Common utilities.
