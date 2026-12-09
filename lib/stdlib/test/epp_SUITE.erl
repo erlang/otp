@@ -2149,7 +2149,7 @@ stringify(Config) ->
     [] = run(Config, Ts),
     ok.
 
-%% GH-10280. A fun type could not be used as a macro argument.
+%% GH-10280, GH-12276. A fun type could not be used as a macro argument.
 fun_type_arg(Config) ->
     Ts = [{fun_type_1,
            ~"""
@@ -2185,6 +2185,27 @@ fun_type_arg(Config) ->
             h(H) -> H(7).
 
             mk_fun_var(Fun, Vars) -> Fun(Vars).
+            """,
+           [],
+           ok},
+          {fun_type_2,
+           ~"""
+            -define(ID(T), T).
+            -type callbacks() :: ?ID([fun(() -> ok)]).
+            -type wrapped() :: ?ID({fun(() -> ok)}).
+
+            t() ->
+                F = fun() -> ok end,
+                ok = f([F]),
+                ok = g({F}),
+                ok.
+
+            -spec f(callbacks()) -> ok.
+            f([F]) -> F().
+
+            -spec g(wrapped()) -> ok.
+            g({F}) -> F().
+
             """,
            [],
            ok}],
