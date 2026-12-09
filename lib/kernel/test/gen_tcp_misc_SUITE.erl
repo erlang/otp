@@ -120,7 +120,8 @@
          otp_20257/1,
          cve_2026_75538/1,
          cve_2026_128875/1,
-         cve_2026_128875_b/1
+         cve_2026_128875_b/1,
+         cve_2026_133565/1
 	]).
 
 %% Internal exports.
@@ -256,7 +257,8 @@ all_std_cases() ->
      otp_20257,
      cve_2026_75538,
      cve_2026_128875,
-     cve_2026_128875_b
+     cve_2026_128875_b,
+     cve_2026_133565
     ].
 
 ticket_cases() ->
@@ -10478,6 +10480,31 @@ gen_tcp_ping_pong(ListenOpts, ConnectOpts, Data) ->
         [] -> ok;
         Garbage ->
             exit({peer_garbage, Garbage})
+    end.
+
+%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%
+
+cve_2026_133565(Config) when is_list(Config) ->
+    %%
+    %% Test in a peer node since when it fails the node crashes
+    %%
+    test_in_peer(?FUNCTION_NAME, fun cve_2026_133565_test/0).
+
+cve_2026_133565_test() ->
+    %%
+    %% Used by gen_tcp_socket, so kind of relevant in this suite
+    case
+        erlang:decode_packet(
+          4,
+          <<16#ffff_ffff:32, $a,$b,$c>>,
+          [{packet_size, 16#ffff_ffff}])
+        %% Packet header size 16#ffff_ffff + header size 4
+        %% wraps an unsigned in to 3, without handling the wrap
+    of
+        {ok, Bin, _Rest} ->
+            error({decode_packet_succeeded, byte_size(Bin)});
+        {error, invalid} ->
+            ok
     end.
 
 %%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%
