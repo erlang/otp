@@ -46,6 +46,7 @@
          tls_extraneous_chain/1,
          tls_extraneous_chains/1,
          tls_extraneous_and_unorder_chains/1,
+         tls_peer_chain_work_is_bounded/1,
          tls_client_cert_auth/1,
          tls_eccs/1
          ]).
@@ -68,6 +69,7 @@ all() ->
      tls_extraneous_chain,
      tls_extraneous_chains,
      tls_extraneous_and_unorder_chains,
+     tls_peer_chain_work_is_bounded,
      tls_client_cert_auth,
      tls_eccs
     ].
@@ -164,6 +166,11 @@ tls_extraneous_and_unorder_chains(Config) when is_list(Config) ->
     %% manual test:  eqc:quickcheck(ssl_eqc_chain:prop_tls_ordered_path()).
     ssl:start(),
     true = ct_property_test:quickcheck(ssl_eqc_chain:prop_tls_extraneous_and_unordered_path(),
+                                       Config).
+
+tls_peer_chain_work_is_bounded(Config) when is_list(Config) ->
+    %% manual test:  eqc:quickcheck(ssl_eqc_chain:prop_peer_chain_work_is_bounded()).
+    true = ct_property_test:quickcheck(ssl_eqc_chain:prop_peer_chain_work_is_bounded(),
                                        Config).
 
 tls_client_cert_auth(Config) when is_list(Config) ->
