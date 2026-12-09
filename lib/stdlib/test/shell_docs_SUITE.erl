@@ -27,6 +27,7 @@
    init_per_group/2, end_per_group/2, init_per_testcase/2, end_per_testcase/2]).
 
 -export([render/1, links/1, normalize/1, render_prop/1,render_non_native/1, ansi/1, columns/1, render_man/1]).
+-export([render_crlf/1]).
 -export([render_function/1, render_type/1, render_callback/1, doctests/1]).
 
 -export([render_all/1, update_render/0, update_render/1, update_render_modules/0]).
@@ -50,7 +51,7 @@ all() ->
 
 groups() ->
     [ {prop,[],[render_prop]},
-      {render, [], [render, render_non_native, links, normalize, render_man]},
+      {render, [], [render, render_non_native, render_crlf, links, normalize, render_man]},
       {render_smoke, [], [render_function, render_type, render_callback]}
     ].
 
@@ -527,6 +528,23 @@ render_non_native(_Config) ->
         unicode:characters_to_binary(
           shell_docs:render(not_an_erlang_module, Docs, #{ ansi => false })),
 
+    ok.
+
+%% CR LF in a pre block must be indented like LF (CR LF is one
+%% grapheme cluster, so a search for "\n" does not match inside it).
+render_crlf(_Config) ->
+    Render = fun(Doc) ->
+                     Docs = #docs_v1{ anno = erl_anno:new(1),
+                                      format = ?NATIVE_FORMAT,
+                                      module_doc = #{<<"en">> => Doc},
+                                      docs = [] },
+                     unicode:characters_to_binary(
+                       shell_docs:render(crlf, Docs, #{ ansi => false }))
+             end,
+    <<"\n\tcrlf\n\n    x\n    y\n\n  after\n">> =
+        Render([{pre,[],[<<"x\r\ny">>]}, {p,[],[<<"after">>]}]),
+    <<"\n\tcrlf\n\n   \x{2022}   a\n       b\n"/utf8>> =
+        Render([{ul,[],[{li,[],[{pre,[],[{code,[],[<<"a\r\nb\r\n">>]}]}]}]}]),
     ok.
 
 %% Testing functions
