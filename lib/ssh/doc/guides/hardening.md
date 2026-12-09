@@ -304,26 +304,30 @@ connection attempt. See the reference manual for
 
 ## SFTP symlink risks
 
-Symbolic links inside the SFTP root that point outside it can be followed by
-file operations such as `open`, `read`, and `stat`.  The `root` option
-confines path resolution done by the daemon itself, but it does not prevent
-the operating system from following symlinks when the daemon opens the
-resulting path.
+When the `root` option is set, the daemon resolves symbolic links in each
+path a request operates on, one component at a time, and refuses the
+operation if the resolved path is outside the root. A symlink inside the
+root that points outside it is therefore not followed: the operation fails
+as if the path did not exist. At most 32 symlinks are followed per path;
+longer chains and symlink loops make the operation fail.
 
-Symlinks created by SFTP clients are not exploitable this way: the daemon
-converts the target to an absolute path and clamps it to the configured root
-before writing the link.  However, symlinks that already exist inside the root
-directory, or are created through other access channels (shell access, another
-service, etc.), can point outside the root and will be followed.
+When an SFTP client creates a symlink, the daemon converts the target to an
+absolute path and clamps it to the configured root before writing the link.
+Such a link is then subject to the same resolution as any other symlink.
+
+Resolving the path and operating on the file are separate steps. A process
+with other access to the root directory (shell access, another service,
+etc.) can replace a path component with a symlink between the two steps and
+redirect the operation outside the root.
 
 Mitigations:
 
 - **Filesystem permissions** - Run the SSH daemon as a dedicated user with
-  minimal privileges.  Ensure that user cannot read or write sensitive files
+  minimal privileges. Ensure that user cannot read or write sensitive files
   outside the root.
 
-- **Control the root contents** - Ensure no pre-existing symlinks in the root
-  point outside it, and that no other process can create such links.
+- **Control the root contents** - Ensure no other process can create or
+  replace symlinks inside the root while the daemon serves it.
 
 - **OS-level protections** - On Linux, mount the root directory with the
   `nosymfollow` mount option, or use filesystem namespaces to prevent
