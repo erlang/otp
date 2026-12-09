@@ -29,6 +29,11 @@
 -include_lib("public_key/include/public_key.hrl").
 -include_lib("ssl/src/ssl_record.hrl").
 
+%% Verifications per certificate that building paths from a peer sent
+%% chain may need. Anything quadratic in the number of certificates
+%% exceeds this for the chain sizes used.
+-define(PEER_CHAIN_MAX_VERIFICATIONS_PER_CERT, 12).
+
 %% Common test
 -export([all/0,
          groups/0,
@@ -127,6 +132,20 @@
          expired_root_with_cross_signed_root/1,
          malicious_cycle_in_peer_chain/0,
          malicious_cycle_in_peer_chain/1,
+         unordered_peer_chain_paths/0,
+         unordered_peer_chain_paths/1,
+         peer_chain_verification_work_is_bounded/0,
+         peer_chain_verification_work_is_bounded/1,
+         padded_peer_chain_falls_back_to_trust_store/0,
+         padded_peer_chain_falls_back_to_trust_store/1,
+         peer_chain_cross_sign_accepted/0,
+         peer_chain_cross_sign_accepted/1,
+         peer_chain_expensive_keys_are_bounded/0,
+         peer_chain_expensive_keys_are_bounded/1,
+         peer_chain_budget_has_ceiling/0,
+         peer_chain_budget_has_ceiling/1,
+         peer_chain_found_path_kept/0,
+         peer_chain_found_path_kept/1,
          max_chain_depth_buildup/0,
          max_chain_depth_buildup/1,
          duplicate_issuer_in_trust_store/0,
@@ -268,6 +287,13 @@ rsa_tests() ->
     cross_signed_chain,
     expired_root_with_cross_signed_root,
     malicious_cycle_in_peer_chain,
+    unordered_peer_chain_paths,
+    peer_chain_verification_work_is_bounded,
+    padded_peer_chain_falls_back_to_trust_store,
+    peer_chain_cross_sign_accepted,
+    peer_chain_expensive_keys_are_bounded,
+    peer_chain_budget_has_ceiling,
+    peer_chain_found_path_kept,
     max_chain_depth_buildup,
     duplicate_issuer_in_trust_store
    ].
@@ -1449,12 +1475,416 @@ malicious_cycle_in_peer_chain(Config) when is_list(Config) ->
     %% Use empty trust store so no path can be validated
     Result = ssl_certificate:trusted_cert_and_paths(
                CertRecs, ets:new(foo, []), {extracted, []},
-               fun(_) -> unknown_ca end),
+               fun(_) -> unknown_ca end, 10),
 
     %% Must return (not hang) with unknown_ca for all paths
     lists:foreach(fun({unknown_ca, _}) -> ok;
                      ({#cert{}, _}) -> ok
                   end, Result).
+
+%%--------------------------------------------------------------------
+unordered_peer_chain_paths() ->
+    [{doc, "Unordered peer chains, with or without extraneous or "
+      "duplicated certificates, resolve to the same single path as the "
+      "ordered chain. Guards the observable result of path building so "
+      "that a change to limit its work cannot change legitimate chains."}].
+unordered_peer_chain_paths(Config) when is_list(Config) ->
+    EC = {namedCurve, secp256r1},
+    #{server_config := Opts} =
+        public_key:pkix_test_data(
+          #{server_chain => #{root => [{key, EC}],
+                              intermediates => [[{key, EC}], [{key, EC}]],
+                              peer => [{key, EC}]},
+            client_chain => #{root => [{key, EC}], peer => [{key, EC}]}}),
+    Peer = proplists:get_value(cert, Opts),
+    CAs = proplists:get_value(cacerts, Opts),
+    {ok, Extracted} = ssl_pkix_db:extract_trusted_certs({der, CAs}),
+    {ok, _, [Peer | Rest] = Ordered} =
+        ssl_certificate:certificate_chain(Peer, ets:new(foo, []), Extracted, [], encoded),
+    %% Root first, as returned for the path
+    Expected = [{unknown_ca, lists:reverse(Ordered)}],
+
+    %% An unrelated certificate that is not part of the path
+    #{server_config := OtherOpts} =
+        public_key:pkix_test_data(
+          #{server_chain => #{root => [{key, EC}], peer => [{key, EC}]},
+            client_chain => #{root => [{key, EC}], peer => [{key, EC}]}}),
+    Extraneous = proplists:get_value(cert, OtherOpts),
+
+    [Rest1 | _] = Rest,
+    Inputs = [{ordered, Ordered},
+              {reversed, [Peer | lists:reverse(Rest)]},
+              {rotated, [Peer | tl(Rest) ++ [Rest1]]},
+              {extraneous_last, Ordered ++ [Extraneous]},
+              {extraneous_first, [Peer, Extraneous | Rest]},
+              {duplicated, [Peer, Rest1 | Ordered]}],
+    lists:foreach(
+      fun({Name, Ders}) ->
+              case peer_chain_paths(Ders) of
+                  Expected ->
+                      ok;
+                  Other ->
+                      ct:fail({unexpected_paths, Name, Other, Expected})
+              end
+      end, Inputs).
+
+%%--------------------------------------------------------------------
+peer_chain_verification_work_is_bounded() ->
+    [{doc, "A peer can send many certificates with the same name. Building "
+      "paths from such a chain must not need a signature verification for "
+      "every pair of them, whatever the keys are. The bound is far below "
+      "n*(n-1) and independent of how the limit is implemented."}].
+peer_chain_verification_work_is_bounded(Config) when is_list(Config) ->
+    EC = {namedCurve, secp256r1},
+    PeerKey = public_key:generate_key(EC),
+    SameKey = public_key:generate_key(EC),
+    Peer = peer_chain_cert(0, 0, 1, PeerKey, SameKey),
+    %% An unrelated certificate directly after the peer makes the chain
+    %% unordered, so that path building cannot just follow the order.
+    Unrelated = peer_chain_cert(1000, 9, 9, SameKey, SameKey),
+    %% A small size that a limit on the number of certificates may allow
+    %% and a large one that it may reject.
+    lists:foreach(
+      fun(N) ->
+              %% Same name, one key: one verification result is valid for
+              %% all pairs
+              SameKeyCerts = [peer_chain_cert(Ser, 1, 1, SameKey, SameKey)
+                              || Ser <- lists:seq(1, N)],
+              %% Same name, distinct keys: pairs cannot share a result
+              DistinctCerts = [peer_chain_cert(Ser, 1, 1, Key, Key)
+                               || {Ser, Key} <- lists:zip(lists:seq(1, N),
+                                                          [public_key:generate_key(EC)
+                                                           || _ <- lists:seq(1, N)])],
+              %% At most a constant number of verifications per certificate.
+              %% Checking every pair needs N*(N-1), which is above this
+              %% bound for both sizes.
+              Bound = ?PEER_CHAIN_MAX_VERIFICATIONS_PER_CERT * N,
+              lists:foreach(
+                fun({Name, Certs}) ->
+                        {Result, Count} =
+                            count_verifications(
+                              fun() -> peer_chain_paths([Peer, Unrelated | Certs]) end),
+                        ct:log("~p, ~p certificates: ~p verifications (bound ~p)",
+                               [Name, N, Count, Bound]),
+                        true = is_list(Result),
+                        case Count =< Bound of
+                            true -> ok;
+                            false -> ct:fail({too_many_verifications, Name, N, Count, Bound})
+                        end
+                end, [{same_key, SameKeyCerts}, {distinct_keys, DistinctCerts}])
+      end, [25, 100]).
+
+%%--------------------------------------------------------------------
+padded_peer_chain_falls_back_to_trust_store() ->
+    [{doc, "Padding the chain with many unrelated certificates must not "
+      "change the outcome. The peer certificate is still resolved with the "
+      "issuer in the trust store, as if only the peer certificate was sent. "
+      "Covers the case where the peer sent chain is ignored."}].
+padded_peer_chain_falls_back_to_trust_store(Config) when is_list(Config) ->
+    EC = {namedCurve, secp256r1},
+    #{server_config := Opts} =
+        public_key:pkix_test_data(
+          #{server_chain => #{root => [{key, EC}], peer => [{key, EC}]},
+            client_chain => #{root => [{key, EC}], peer => [{key, EC}]}}),
+    PeerDer = proplists:get_value(cert, Opts),
+    CAs = proplists:get_value(cacerts, Opts),
+    {ok, Extracted} = ssl_pkix_db:extract_trusted_certs({der, CAs}),
+    Key = public_key:generate_key(EC),
+    Padding = [peer_chain_cert(Ser, 1, 1, Key, Key) || Ser <- lists:seq(1, 100)],
+    Db = ets:new(foo, []),
+    Result = fun(Ders) ->
+                     peer_chain_paths(Ders, Db, Extracted)
+             end,
+    Baseline = Result([PeerDer]),
+    %% The baseline must be a trusted path, otherwise the test checks nothing
+    [{trusted, [PeerDer]}] = Baseline,
+    Baseline = Result([PeerDer | Padding]).
+
+%%--------------------------------------------------------------------
+peer_chain_cross_sign_accepted() ->
+    [{doc, "A realistic Let's Encrypt style cross-sign: the peer sends "
+      "leaf -> intermediate -> and extra cross-signed copies of the "
+      "intermediate (same subject name, signed by other roots). The real "
+      "root is in the trust store. The unordered/extraneous chain must "
+      "still resolve to a trusted path. Regression guard: a signature "
+      "budget too low to try the cross-signs would reject this."}].
+peer_chain_cross_sign_accepted(Config) when is_list(Config) ->
+    EC = {namedCurve, secp256r1},
+    RootKey = public_key:generate_key(EC),
+    AltRootKey = public_key:generate_key(EC),
+    InterKey = public_key:generate_key(EC),
+    LeafKey = public_key:generate_key(EC),
+    %% Names: root=1, intermediate=2 (shared by the cross-signs), leaf=3.
+    %% Alternate roots use names 90+ so they are not the trusted root.
+    Root = peer_chain_cert(1, 1, 1, RootKey, RootKey),
+    Inter = peer_chain_cert(2, 2, 1, InterKey, RootKey),
+    AltInters = [peer_chain_cert(200 + I, 2, 90 + I, InterKey, AltRootKey)
+                 || I <- lists:seq(1, 3)],
+    Leaf = peer_chain_cert(3, 3, 2, LeafKey, InterKey),
+    {ok, Extracted} = ssl_pkix_db:extract_trusted_certs({der, [Root]}),
+    Db = ets:new(foo, []),
+    %% Peer first; the rest unordered so path building uses the pairwise path.
+    Chain = [Leaf | lists:reverse([Inter | AltInters])],
+    case peer_chain_paths(Chain, Db, Extracted) of
+        Paths when is_list(Paths) ->
+            case [P || {trusted, P} <- Paths] of
+                [_ | _] ->
+                    ok;
+                [] ->
+                    ct:fail({no_trusted_path, Paths})
+            end;
+        Other ->
+            ct:fail({unexpected, Other})
+    end.
+
+%%--------------------------------------------------------------------
+peer_chain_expensive_keys_are_bounded() ->
+    [{doc, "The peer chooses the keys of the candidate issuers, and so the "
+      "cost of each signature verification. Keys that a CA would not use "
+      "(RSA with a huge public exponent or modulus) must not be tried, and "
+      "slow algorithms must count more against the budget than fast ones."}].
+peer_chain_expensive_keys_are_bounded(Config) when is_list(Config) ->
+    EC = {namedCurve, secp256r1},
+    SignKey = public_key:generate_key(EC),
+    Peer = peer_chain_cert(0, 0, 1, SignKey, SignKey),
+    %% Makes the chain unordered, see peer_chain_verification_work_is_bounded
+    Unrelated = peer_chain_cert(1000, 9, 9, SignKey, SignKey),
+    N = 28,
+    Chain = fun(SPKIs) ->
+                    [Peer, Unrelated |
+                     [peer_chain_spki_cert(Ser, 1, 1, SPKI, SignKey)
+                      || {Ser, SPKI} <- lists:zip(lists:seq(1, N), SPKIs)]]
+            end,
+    Rsa = fun(Bits, Exp) ->
+                  [begin
+                       Mod = peer_chain_rsa_modulus(Bits),
+                       peer_chain_rsa_spki(Mod, Exp(Mod))
+                   end || _ <- lists:seq(1, N)]
+          end,
+    Ec = fun(Curve) ->
+                 [begin
+                      #'ECPrivateKey'{parameters = Params, publicKey = Pub} =
+                          public_key:generate_key({namedCurve, Curve}),
+                      #'OTPSubjectPublicKeyInfo'{
+                         algorithm = #'PublicKeyAlgorithm'{algorithm = ?'id-ecPublicKey',
+                                                           parameters = Params},
+                         subjectPublicKey = #'ECPoint'{point = Pub}}
+                  end || _ <- lists:seq(1, N)]
+         end,
+    %% Default depth 10 gives a budget of 88 units
+    Budget = 88,
+    Cases =
+        [%% Normal RSA keys are tried, which shows that the chain makes
+         %% path building verify signatures with these keys at all
+         {rsa_3072, Rsa(3072, fun(_) -> 65537 end), 1, Budget},
+         %% Exponent close to the modulus: as slow as signing
+         {rsa_3072_huge_exponent, Rsa(3072, fun(Mod) -> Mod - 2 end), 0, 0},
+         {rsa_16384, Rsa(16384, fun(_) -> 65537 end), 0, 0},
+         %% A secp521r1 verification costs about 13 units
+         {secp521r1, Ec(secp521r1), 1, Budget div 13}] ++
+        [{slh_dsa_shake_256f,
+          [#'OTPSubjectPublicKeyInfo'{
+              algorithm = #'PublicKeyAlgorithm'{algorithm = ?'id-slh-dsa-shake-256f',
+                                                parameters = asn1_NOVALUE},
+              subjectPublicKey =
+                  #'SLH-DSAPublicKey'{algorithm = slh_dsa_shake_256f,
+                                      key = crypto:strong_rand_bytes(64)}}
+           || _ <- lists:seq(1, N)],
+          1, Budget div 12}
+         || lists:member(slh_dsa_shake_256f, crypto:supports(public_keys))],
+    lists:foreach(
+      fun({Name, SPKIs, Min, Max}) ->
+              {Result, Count} =
+                  count_verifications(fun() -> peer_chain_paths(Chain(SPKIs)) end),
+              ct:log("~p: ~p verifications (expected ~p..~p)", [Name, Count, Min, Max]),
+              true = is_list(Result),
+              case Count >= Min andalso Count =< Max of
+                  true -> ok;
+                  false -> ct:fail({unexpected_verifications, Name, Count, {Min, Max}})
+              end
+      end, Cases).
+
+%%--------------------------------------------------------------------
+peer_chain_budget_has_ceiling() ->
+    [{doc, "The signature budget grows with the depth option, but must not "
+      "exceed a fixed ceiling, so that a high depth does not also raise "
+      "the work a peer can force. Depth 0 is a valid depth option."}].
+peer_chain_budget_has_ceiling(Config) when is_list(Config) ->
+    EC = {namedCurve, secp256r1},
+    %% A chain of 28 certificates with the same name and distinct keys,
+    %% each issued by the next one. Every certificate is reachable from
+    %% the peer, and each has all the others as candidate issuers:
+    %% about 28 * 27 cheap P-256 verifications to find every path.
+    Keys = [public_key:generate_key(EC) || _ <- lists:seq(1, 28)],
+    Signers = tl(Keys) ++ [lists:last(Keys)],
+    Certs = [peer_chain_cert(Ser, 1, 1, Key, SignKey)
+             || {Ser, Key, SignKey} <- lists:zip3(lists:seq(1, 28), Keys, Signers)],
+    Peer = peer_chain_cert(0, 0, 1, public_key:generate_key(EC), hd(Keys)),
+    %% Makes the chain unordered, see peer_chain_verification_work_is_bounded
+    UnrelatedKey = public_key:generate_key(EC),
+    Unrelated = peer_chain_cert(1000, 9, 9, UnrelatedKey, UnrelatedKey),
+    %% Reversed, so that the real issuer is the last candidate tried
+    Ders = [Peer, Unrelated | lists:reverse(Certs)],
+    lists:foreach(
+      fun({Depth, Max}) ->
+              {Result, Count} =
+                  count_verifications(
+                    fun() ->
+                            peer_chain_paths(Ders, ets:new(foo, []), {extracted, []}, Depth)
+                    end),
+              ct:log("depth ~p: ~p verifications (max ~p)", [Depth, Count, Max]),
+              true = is_list(Result),
+              case Count =< Max of
+                  true -> ok;
+                  false -> ct:fail({too_many_verifications, Depth, Count, Max})
+              end
+      end, [{0, 8}, {10, 88}, {255, 256}]).
+
+%%--------------------------------------------------------------------
+peer_chain_found_path_kept() ->
+    [{doc, "Candidate issuers whose subject key identifier matches the "
+      "authority key identifier are tried first, and a path found before "
+      "the signature budget runs out is kept. Many certificates with the "
+      "issuer's name must not hide the real issuer."}].
+peer_chain_found_path_kept(Config) when is_list(Config) ->
+    EC = {namedCurve, secp256r1},
+    RootKey = public_key:generate_key(EC),
+    InterKey = public_key:generate_key(EC),
+    LeafKey = public_key:generate_key(EC),
+    InterKeyId = <<"intermediate">>,
+    Root = peer_chain_cert(1, 1, 1, RootKey, RootKey),
+    Inter = peer_chain_cert(2, 2, 1, InterKey, RootKey,
+                            [peer_chain_ski(InterKeyId)]),
+    Leaf = peer_chain_cert(3, 3, 2, LeafKey, InterKey,
+                           [peer_chain_aki(InterKeyId)]),
+    %% Same name as the intermediate, other keys and key identifiers
+    Decoys = [peer_chain_cert(100 + I, 2, 2, Key, Key,
+                              [peer_chain_ski(integer_to_binary(I))])
+              || {I, Key} <- lists:zip(lists:seq(1, 20),
+                                       [public_key:generate_key(EC)
+                                        || _ <- lists:seq(1, 20)])],
+    {ok, Extracted} = ssl_pkix_db:extract_trusted_certs({der, [Root]}),
+    %% Makes the chain unordered, see peer_chain_verification_work_is_bounded
+    Unrelated = peer_chain_cert(1000, 9, 9, LeafKey, LeafKey),
+    %% The real intermediate last, after all decoys. Depth 0 gives a
+    %% budget of 8 units, far less than the number of decoys.
+    Chain = [Leaf, Unrelated | Decoys ++ [Inter]],
+    case peer_chain_paths(Chain, ets:new(foo, []), Extracted, 0) of
+        Paths when is_list(Paths) ->
+            case lists:member([Inter, Leaf], [P || {trusted, P} <- Paths]) of
+                true ->
+                    ok;
+                false ->
+                    ct:fail({no_trusted_path, Paths})
+            end;
+        Other ->
+            ct:fail({unexpected, Other})
+    end.
+
+%%--------------------------------------------------------------------
+%% Peer chain helpers
+%%--------------------------------------------------------------------
+peer_chain_paths(Ders) ->
+    peer_chain_paths(Ders, ets:new(foo, []), {extracted, []}).
+
+peer_chain_paths(Ders, Db, Extracted) ->
+    peer_chain_paths(Ders, Db, Extracted, 10).
+
+peer_chain_paths(Ders, Db, Extracted, Depth) ->
+    Certs = [#cert{der = D, otp = public_key:pkix_decode_cert(D, otp)} || D <- Ders],
+    Paths = ssl_certificate:trusted_cert_and_paths(Certs, Db, Extracted,
+                                                   fun(_) -> unknown_ca end, Depth),
+    [{peer_chain_root(Root), [D || #cert{der = D} <- Path]} || {Root, Path} <- Paths].
+
+peer_chain_root(#cert{}) -> trusted;
+peer_chain_root(Error) -> Error.
+
+%% Certificate with a given subject and issuer name, subject key and
+%% signing key (EC private keys). Names are small integers.
+peer_chain_cert(Serial, Subject, Issuer, Key, SignKey) ->
+    peer_chain_cert(Serial, Subject, Issuer, Key, SignKey, []).
+
+peer_chain_cert(Serial, Subject, Issuer,
+                #'ECPrivateKey'{parameters = Params, publicKey = Pub}, SignKey, Exts) ->
+    SPKI = #'OTPSubjectPublicKeyInfo'{
+              algorithm = #'PublicKeyAlgorithm'{algorithm = ?'id-ecPublicKey',
+                                                parameters = Params},
+              subjectPublicKey = #'ECPoint'{point = Pub}},
+    peer_chain_spki_cert(Serial, Subject, Issuer, SPKI, SignKey, Exts).
+
+peer_chain_ski(KeyId) ->
+    #'Extension'{extnID = ?'id-ce-subjectKeyIdentifier', critical = false,
+                 extnValue = KeyId}.
+
+peer_chain_aki(KeyId) ->
+    #'Extension'{extnID = ?'id-ce-authorityKeyIdentifier', critical = false,
+                 extnValue = #'AuthorityKeyIdentifier'{keyIdentifier = KeyId}}.
+
+%% As peer_chain_cert/5, but with any subject public key info. The key
+%% does not need to be a working key: path building only uses it to
+%% verify the signatures of other certificates.
+peer_chain_spki_cert(Serial, Subject, Issuer, SPKI, SignKey) ->
+    peer_chain_spki_cert(Serial, Subject, Issuer, SPKI, SignKey, []).
+
+peer_chain_spki_cert(Serial, Subject, Issuer, SPKI, SignKey, Exts) ->
+    Name = fun(I) ->
+                   {rdnSequence,
+                    [[#'AttributeTypeAndValue'{type = ?'id-at-commonName',
+                                               value = {utf8String,
+                                                        <<"CN", (integer_to_binary(I))/binary>>}}]]}
+           end,
+    TBS = #'OTPTBSCertificate'{
+             version = v3,
+             serialNumber = Serial,
+             signature = #'SignatureAlgorithm'{algorithm = ?'ecdsa-with-SHA256',
+                                               parameters = asn1_NOVALUE},
+             issuer = Name(Issuer),
+             validity = #'Validity'{notBefore = {utcTime, "200101000000Z"},
+                                    notAfter = {utcTime, "400101000000Z"}},
+             subject = Name(Subject),
+             subjectPublicKeyInfo = SPKI,
+             extensions = Exts},
+    public_key:pkix_sign(TBS, SignKey).
+
+%% Odd number of exactly Bits bits. Not a real RSA modulus: path
+%% building only needs a key of that size to verify with.
+peer_chain_rsa_modulus(Bits) ->
+    Random = crypto:bytes_to_integer(crypto:strong_rand_bytes(Bits div 8)),
+    (1 bsl (Bits - 1)) bor (Random band ((1 bsl (Bits - 1)) - 1)) bor 1.
+
+peer_chain_rsa_spki(Modulus, Exponent) ->
+    #'OTPSubjectPublicKeyInfo'{
+       algorithm = #'PublicKeyAlgorithm'{algorithm = ?rsaEncryption,
+                                         parameters = 'NULL'},
+       subjectPublicKey = #'RSAPublicKey'{modulus = Modulus,
+                                          publicExponent = Exponent}}.
+
+%% Count public_key:pkix_verify/2 calls made by the calling process only.
+%% A trace session of its own keeps the trace pattern from leaking to the
+%% rest of the node, and from being switched off by another test case
+%% running in parallel.
+count_verifications(Fun) ->
+    Counter = spawn_link(fun() -> verification_counter(0) end),
+    Session = trace:session_create(?MODULE, Counter, []),
+    Result = try
+                 1 = trace:function(Session, {public_key, pkix_verify, 2}, true, [global]),
+                 1 = trace:process(Session, self(), true, [call]),
+                 Fun()
+             after
+                 trace:session_destroy(Session)
+             end,
+    Counter ! {done, self()},
+    receive
+        {count, Count} -> {Result, Count}
+    after 5000 ->
+            ct:fail(no_verification_count)
+    end.
+
+verification_counter(Count) ->
+    receive
+        {trace, _, call, _} -> verification_counter(Count + 1);
+        {done, From} -> From ! {count, Count}
+    end.
 
 %%--------------------------------------------------------------------
 max_chain_depth_buildup() ->
