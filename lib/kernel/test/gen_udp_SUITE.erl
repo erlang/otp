@@ -81,6 +81,7 @@
          t_kernel_options/1, do_kernel_options_remote/1,
          t_module_open/1,
 
+         multicast_if/1,
          otp_18323_opts_processing/1,
          otp_18323_open/1,
          otp_19332/1,
@@ -162,6 +163,7 @@ all_cases() ->
      reconnect,
      implicit_inet6,
      active_n,
+     multicast_if,
      {group, recv_and_send_opts},
      {group, local},
      recv_close,
@@ -3510,6 +3512,60 @@ do_kernel_options_remote(Config) ->
             inet:getopts(S, [buffer, recbuf]);
         {error, _} = ERROR ->
             ERROR
+    end.
+
+
+%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%
+
+%% Test that multicast_if reads back the value that was set, also
+%% when several are requested in one call. The reply for 7 entries
+%% fills the driver's 64-byte reply buffer exactly, and 20 entries
+%% need a larger one.
+multicast_if(Config) when is_list(Config) ->
+    ct:timetrap(?MINS(1)),
+    case ?IS_SOCKET_BACKEND(Config) of
+        true  -> {skip, "inet backend only"};
+        false -> do_multicast_if(Config)
+    end.
+
+do_multicast_if(Config) ->
+    {ok, S4} = ?OPEN(Config, 0, [inet]),
+    {ok, [{multicast_if, {0,0,0,0}}]} = inet:getopts(S4, [multicast_if]),
+    ok = inet:setopts(S4, [{multicast_if, {127,0,0,1}}]),
+    {ok, [{multicast_if, {127,0,0,1}}]} = inet:getopts(S4, [multicast_if]),
+    lists:foreach(
+      fun(N) ->
+              Many = lists:duplicate(N, multicast_if),
+              Expect = [{multicast_if, {127,0,0,1}} || _ <- Many],
+              {ok, Expect} = inet:getopts(S4, Many)
+      end, [7, 20]),
+    ok = gen_udp:close(S4),
+    case ?OPEN(Config, 0, [inet6]) of
+        {ok, S6} ->
+            case loopback_index() of
+                {ok, Index} ->
+                    ok = inet:setopts(S6, [{multicast_if, Index}]),
+                    {ok, [{multicast_if, Index}]} =
+                        inet:getopts(S6, [multicast_if]);
+                {error, Reason} ->
+                    ?P("no loopback interface index: ~p", [Reason])
+            end,
+            ok = gen_udp:close(S6);
+        {error, Reason} ->
+            ?P("no IPv6: ~p", [Reason])
+    end,
+    ok.
+
+loopback_index() ->
+    try
+        {ok, Ifs} = inet:getifaddrs(),
+        [Name | _] =
+            [N || {N, Opts} <- Ifs,
+                  lists:member(loopback,
+                               proplists:get_value(flags, Opts, []))],
+        net:if_name2index(Name)
+    catch
+        C:E -> {error, {C, E}}
     end.
 
 

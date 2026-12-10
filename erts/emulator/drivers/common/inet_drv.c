@@ -7605,7 +7605,7 @@ static int inet_set_opts(inet_descriptor* desc, char* ptr, int len)
                 type  = IPV6_MULTICAST_IF;
                 DEBUGF(("inet_set_opts(%p): s=%d, IPV6_MULTICAST_IF = %x\r\n",
                         desc->port, desc->s, ival));
-                ival = sock_htonl(ival);
+                /* An interface index, in host byte order. */
             } else {
                 return -1;
             }
@@ -9498,21 +9498,19 @@ static ErlDrvSSizeT inet_fill_opts(inet_descriptor* desc,
             {
                 int            mif   = 0;
                 unsigned int   mifSz = sizeof(mif);
+                int            domain;
 
-                *ptr++ = opt;
-                /* We use up the 4 (value) places for the domain/family
-                 * So we need to allocate 4 more */
-                PLACE_FOR(4,ptr);
+                /* Reply layout: opt, value (4), domain (4).
+                 * The value goes in the 5 bytes reserved above and
+                 * one more word is placed for the domain. */
                 if (desc->sfamily == AF_INET) {
-                    put_int32(INET_AF_INET, ptr);
-                    ptr  += 4;
-                    proto = IPPROTO_IP;
-                    type  = IP_MULTICAST_IF;
+                    domain = INET_AF_INET;
+                    proto  = IPPROTO_IP;
+                    type   = IP_MULTICAST_IF;
                 } else if (desc->sfamily == AF_INET6) {
-                    put_int32(INET_AF_INET6, ptr);
-                    ptr  += 4;
-                    proto = IPPROTO_IPV6;
-                    type  = IPV6_MULTICAST_IF;
+                    domain = INET_AF_INET6;
+                    proto  = IPPROTO_IPV6;
+                    type   = IPV6_MULTICAST_IF;
                 } else {
                     RETURN_ERROR();
                 }
@@ -9523,7 +9521,13 @@ static ErlDrvSSizeT inet_fill_opts(inet_descriptor* desc,
                     TRUNCATE_TO(0,ptr);
                     continue;
                 }
-                put_int32(mif, ptr);
+                *ptr++ = opt;
+                if (domain == INET_AF_INET)
+                    put_int32(sock_ntohl(mif), ptr); /* in_addr bytes */
+                else
+                    put_int32(mif, ptr);             /* interface index */
+                PLACE_FOR(4,ptr);
+                put_int32(domain, ptr);
             }
 	    continue;
 
