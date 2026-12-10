@@ -57,7 +57,8 @@
 -include("inet_int.hrl").
 -include("socket_int.hrl").
 
--define(RECV_BUFFER_SIZE_DEFAULT, 8192).
+-define(INET_BUFFER_TCP_DEFAULT, 9216).
+-define(TCP_MAX_PACKET_SIZE, (64 bsl 20)). % 64 MiB
 
 %% -define(DBG(T),
 %% 	erlang:display({{self(), ?MODULE, ?LINE, ?FUNCTION_NAME}, T})).
@@ -1457,7 +1458,7 @@ is_packet_option_value(Value) ->
 server_read_write_opts() ->
     %% Common for read and write side
     #{packet          => raw,
-      packet_size     => 16#4000000, % 64 MByte
+      packet_size     => 0,
       show_econnreset => false,
       exit_on_close   => true}.
 -compile({inline, [server_read_opts/0]}).
@@ -2092,6 +2093,8 @@ handle_event(
                 Packet =/= raw, Packet =/= 0, 0 < Length ->
                     %% Nonzero Length not allowed in packet mode (non-raw)
                     {keep_state_and_data, [{reply, From, {error, einval}}]};
+                Length > ?TCP_MAX_PACKET_SIZE ->
+                    {keep_state_and_data, [{reply, From, {error, enomem}}]};
                 true ->
                     handle_recv(
                       P, D#{recv_length => Length, recv_from => From},
@@ -2470,7 +2473,7 @@ handle_recv(
 handle_recv_packet(P, D, ActionsR, Buffer, BufferSize, recv = _CS) ->
     %% ?DBG({Buffer, BufferSize, _CS}),
     Data = condense_buffer(Buffer),
-    case decode_packet(D, Data) of
+    case decode_packet(P, D, Data) of
         {ok, Decoded, Rest} ->
             D_1 = D#{buffer := Rest},
             handle_connected(
@@ -2495,7 +2498,7 @@ handle_recv_packet(
   P, D, ActionsR, Buffer, _BufferSize, {recv, Reason} = _CS) ->
     %% ?DBG({Buffer, _BufferSize, _CS}),
     Data = condense_buffer(Buffer),
-    case decode_packet(D, Data) of
+    case decode_packet(P, D, Data) of
         {ok, Decoded, Rest} ->
             D_1 = D#{buffer := Rest},
             handle_recv_error(
@@ -2575,39 +2578,45 @@ handle_recv_more(
 
 
 decode_packet(
-  #{packet         := (PacketType = line),
-    line_delimiter := LineDelimiter,
-    packet_size    := PacketSize},
-  Data) ->
-    %%
-    erlang:decode_packet(
-      PacketType, Data,
-      [{packet_size,    PacketSize},
-       {line_delimiter, LineDelimiter},
-       {line_length,    PacketSize}]);
+  P, #{ packet := line, line_delimiter := LineDelimiter } = D, Data) ->
+    decode_packet_line_length(
+      P, D, line, Data, [{line_delimiter, LineDelimiter}]);
+%%
 decode_packet(
-  #{packet         := http,
-    recv_httph     := true,
-    packet_size    := PacketSize},
-  Data) ->
-    %%
-    erlang:decode_packet(httph, Data, [{packet_size, PacketSize}]);
+  P, #{ packet := http, recv_httph := true } = D, Data) ->
+    decode_packet_line_length(P, D, httph, Data, []);
+%%
 decode_packet(
-  #{packet         := http_bin,
-    recv_httph     := true,
-    packet_size    := PacketSize},
-  Data) ->
-    %%
-    erlang:decode_packet(httph_bin, Data, [{packet_size, PacketSize}]);
+  P, #{ packet := http_bin, recv_httph := true } = D, Data) ->
+    decode_packet_line_length(P, D, httph_bin, Data, []);
+%%
 decode_packet(
-  #{packet         := PacketType,
-    packet_size    := PacketSize},
-  Data) ->
+  P, #{ packet := PacketType } = D, Data)
+  when PacketType =:= http;
+       PacketType =:= http_bin;
+       PacketType =:= httph;
+       PacketType =:= httph_bin ->
+    decode_packet_line_length(P, D, PacketType, Data, []);
+%%
+decode_packet(
+  _P, #{ packet := PacketType, packet_size := PacketSize }, Data) ->
     %%
     erlang:decode_packet(PacketType, Data, [{packet_size, PacketSize}]).
+%%
+%% inet_drv.c sets trunc_len which corresponds to line_length in every
+%% call to packet_get_length(), but it is only used in the modes above.
+%% To avoid calling socket:getopt/2 when not needed we do the selection
+%% above..., we could also consider caching {otp,rcvbuf} in the server.
+decode_packet_line_length(
+  #params{ socket = Socket },
+  #{ packet_size := PacketSize }, PacketType, Data, Opts) ->
+    {ok, OtpRcvbuf} = socket:getopt(Socket, {otp,rcvbuf}),
+    erlang:decode_packet(
+      PacketType, Data,
+      [{packet_size, PacketSize}, {line_length, OtpRcvbuf} | Opts]).
 
 -ifdef(undefined).
-decode_packet(D, Data, PacketType, Options) ->
+decode_packet(_P, D, Data, PacketType, Options) ->
     case erlang:decode_packet(PacketType, Data, Options) of
         {ok, Decoded, Rest} ->
             %% ?DBG({ok, PacketType, byte_size(Decoded)}),
@@ -2649,7 +2658,7 @@ read_size(D, N) ->
         (maps:get(read_ahead, D) % Read ahead configured
          andalso
          %% Request smaller than rcvbuf
-         N < maps:get({otp,rcvbuf}, D, ?RECV_BUFFER_SIZE_DEFAULT))
+         N < maps:get({otp,rcvbuf}, D, ?INET_BUFFER_TCP_DEFAULT))
     of
         true  -> 0;
         false -> N
@@ -2668,8 +2677,7 @@ handle_recv_error(
     %% Send active socket messages
     %%
     if
-        Reason =:= timeout;
-        Reason =:= emsgsize ->
+        Reason =:= timeout ->
             {D_1, ActionsR_1} =
                 case Active of
                     false ->
