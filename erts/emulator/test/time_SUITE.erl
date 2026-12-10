@@ -833,7 +833,8 @@ do_check_erlang_timestamp(Done, Mon, TO) ->
 			TO ->
 			    TO;
 			_ ->
-			    check_time_offset_change(Mon, TO, 0)
+                            {RefreshedTO, _} = check_time_offset_change(Mon, TO, 0),
+                            RefreshedTO
 		    end,
 	    check_erlang_timestamp(Done, Mon, NewTO);
 	false ->
