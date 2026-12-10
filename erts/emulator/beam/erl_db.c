@@ -5691,7 +5691,7 @@ static void print_table(fmtfn_t to, void *to_arg, bool show,  DbTable* tb)
 
     erts_print(to, to_arg, "Objects: %d\n", (int)DB_GET_APPROX_NITEMS(tb));
     erts_print(to, to_arg, "Words: %bpu\n",
-	       (Uint) ((DB_GET_APPROX_MEM_CONSUMED(tb)
+	       (UWord) ((DB_GET_APPROX_MEM_CONSUMED(tb)
 			+ sizeof(Uint)
 			- 1)
 		       / sizeof(Uint)));
@@ -5714,7 +5714,7 @@ db_info_print(DbTable *tb, void *vpdbip)
 {
     ErtsPrintDbInfo *pdbip = (ErtsPrintDbInfo *) vpdbip;
     erts_print(pdbip->to, pdbip->to_arg, "=ets:%T\n", tb->common.owner);
-    erts_print(pdbip->to, pdbip->to_arg, "Slot: %p\n", tb);
+    erts_print(pdbip->to, pdbip->to_arg, "Slot: %bpu\n", (UWord)tb);
     print_table(pdbip->to, pdbip->to_arg, pdbip->show, tb);
 }
 
