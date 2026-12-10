@@ -612,12 +612,23 @@ otp_9389(Config) when is_list(Config) ->
 
 %% Verify packet_size works correctly for line mode
 otp_9389_line(Config) when is_list(Config) ->
-    Opts = [{packet_size, 20}],
-    Line1 = <<"0123456789012345678\n">>,
-    Line2 = <<"0123456789\n">>,
-    Line3 = <<"01234567890123456789\n">>,
+    Opts1  = [{packet_size, 20}],
+    Line1  = <<"0123456789012345678\n">>,
+    Line2  = <<"0123456789\n">>,
+    Line3  = <<"01234567890123456789\n">>,
+    Opts2  = [{line_length, 20}],
+    Line3a = <<"01234567890123456789">>,
+    Line3b = <<"\n">>,
     Pkt = list_to_binary([Line1, Line2, Line3]),
-    {ok, Line1, Rest1} = erlang:decode_packet(line, Pkt, Opts),
-    {ok, Line2, Rest2} = erlang:decode_packet(line, Rest1, Opts),
-    {error, invalid} = erlang:decode_packet(line, Rest2, Opts),
+    {ok, Line1, Rest1}   = erlang:decode_packet(line, Pkt, Opts1),
+    {ok, Line2, Rest2}   = erlang:decode_packet(line, Rest1, Opts1),
+    {error, invalid}     = erlang:decode_packet(line, Rest2, Opts1),
+    %%
+    {ok, Line1, Rest1}   = erlang:decode_packet(line, Pkt, Opts2),
+    {ok, Line2, Rest2}   = erlang:decode_packet(line, Rest1, Opts2),
+    {ok, Line3a, Line3b} = erlang:decode_packet(line, Rest2, Opts2),
+    %%
+    {ok, Line1, Rest1}   = erlang:decode_packet(line, Pkt, Opts1++Opts2),
+    {ok, Line2, Rest2}   = erlang:decode_packet(line, Rest1, Opts1++Opts2),
+    {error, invalid}     = erlang:decode_packet(line, Rest2, Opts1++Opts2),
     ok.
