@@ -5691,10 +5691,8 @@ static void print_table(fmtfn_t to, void *to_arg, bool show,  DbTable* tb)
 
     erts_print(to, to_arg, "Objects: %d\n", (int)DB_GET_APPROX_NITEMS(tb));
     erts_print(to, to_arg, "Words: %bpu\n",
-	       (UWord) ((DB_GET_APPROX_MEM_CONSUMED(tb)
-			+ sizeof(Uint)
-			- 1)
-		       / sizeof(Uint)));
+               (UWord) ((DB_GET_APPROX_MEM_CONSUMED(tb)
+                         + sizeof(UWord) - 1) / sizeof(UWord)));
     erts_print(to, to_arg, "Type: %T\n", table_info(&hf, tb, am_type));
     erts_print(to, to_arg, "Protection: %T\n", table_info(&hf, tb, am_protection));
     erts_print(to, to_arg, "Compressed: %T\n", table_info(&hf, tb, am_compressed));
