@@ -592,6 +592,8 @@ inf_bsr('-inf', _S) ->
     '-inf';
 inf_bsr('+inf', _S) ->
     '+inf';
+inf_bsr(0, _S) ->
+    0;
 inf_bsr(N, S0) when S0 =:= '-inf'; S0 < 0 ->
     S = inf_neg(S0),
     if
