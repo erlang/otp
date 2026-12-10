@@ -1376,7 +1376,7 @@ dead_process() ->
     end.
 
 non_existing_atom() ->
-    non_existing_atom([]).
+    non_existing_atom(?MODULE_STRING ++ "_error_info_missing_atom").
 
 non_existing_atom(Atom) ->
     try list_to_existing_atom(Atom) of
