@@ -622,4 +622,11 @@ otp_9389_line(Config) when is_list(Config) ->
     {ok, Line1, Rest1} = erlang:decode_packet(line, Pkt, Opts),
     {ok, Line2, Rest2} = erlang:decode_packet(line, Rest1, Opts),
     {error, invalid} = erlang:decode_packet(line, Rest2, Opts),
+    %% packet_size must be enforced before line_length truncation,
+    %% as gen_tcp_socket sets both to the same value
+    Opts2 = [{line_length, 20} | Opts],
+    {ok, Line1, Rest1} = erlang:decode_packet(line, Pkt, Opts2),
+    {ok, Line2, Rest2} = erlang:decode_packet(line, Rest1, Opts2),
+    {error, invalid} = erlang:decode_packet(line, Rest2, Opts2),
+    {error, invalid} = erlang:decode_packet(line, <<"01234567890123456789X">>, Opts2),
     ok.

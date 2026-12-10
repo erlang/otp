@@ -307,6 +307,10 @@ int packet_get_length(enum PacketParseType htype,
         /* TCP_PB_LINE_LF:  [Data ... Delimiter]  */
         const char* ptr2;
         if ((ptr2 = sys_memchr(ptr, delimiter, n)) == NULL) {
+            if (max_plen && n > max_plen) { /* packet full */
+                DEBUGF((" => packet full (no NL)=%u\r\n", n));
+                goto error;
+            }
             if (trunc_len && n >= trunc_len) { /* buffer full */
                 DEBUGF((" => line buffer full (no NL)=%u\r\n", n));
                 plen = trunc_len;
@@ -320,7 +324,10 @@ int packet_get_length(enum PacketParseType htype,
                 DEBUGF((" => packet_size %u exceeded INT_MAX\r\n", n));
                 goto error;
             }
-
+            if (max_plen && len >= max_plen) { /* len + 1 > max_plen */
+                DEBUGF((" => packet_size %u exceeded\r\n", max_plen));
+                goto error;
+            }
             if (trunc_len && len >= trunc_len) {
                 DEBUGF((" => truncated line=%u\r\n", trunc_len));
                 plen = trunc_len;
