@@ -2365,7 +2365,7 @@ handle_recv(
 handle_recv_packet(P, D, ActionsR, Buffer, BufferSize, recv = _CS) ->
     %% ?DBG({Buffer, BufferSize, _CS}),
     Data = condense_buffer(Buffer),
-    case decode_packet(D, Data) of
+    case decode_packet(P, D, Data) of
         {ok, Decoded, Rest} ->
             D_1 = D#{buffer := Rest},
             handle_connected(
@@ -2390,7 +2390,7 @@ handle_recv_packet(
   P, D, ActionsR, Buffer, _BufferSize, {recv, Reason} = _CS) ->
     %% ?DBG({Buffer, _BufferSize, _CS}),
     Data = condense_buffer(Buffer),
-    case decode_packet(D, Data) of
+    case decode_packet(P, D, Data) of
         {ok, Decoded, Rest} ->
             D_1 = D#{buffer := Rest},
             handle_recv_error(
@@ -2470,17 +2470,20 @@ handle_recv_more(
 
 
 decode_packet(
+  #params{ socket = Socket },
   #{packet         := (PacketType = line),
     line_delimiter := LineDelimiter,
     packet_size    := PacketSize},
   Data) ->
     %%
+    {ok, OtpRcvbuf} = socket:getopt(Socket, {otp,rcvbuf}),
     erlang:decode_packet(
       PacketType, Data,
       [{packet_size,    PacketSize},
        {line_delimiter, LineDelimiter},
-       {line_length,    PacketSize}]);
+       {line_length,    OtpRcvbuf}]);
 decode_packet(
+  _P,
   #{packet         := http,
     recv_httph     := true,
     packet_size    := PacketSize},
@@ -2488,6 +2491,7 @@ decode_packet(
     %%
     erlang:decode_packet(httph, Data, [{packet_size, PacketSize}]);
 decode_packet(
+  _P,
   #{packet         := http_bin,
     recv_httph     := true,
     packet_size    := PacketSize},
@@ -2495,6 +2499,7 @@ decode_packet(
     %%
     erlang:decode_packet(httph_bin, Data, [{packet_size, PacketSize}]);
 decode_packet(
+  _P,
   #{packet         := PacketType,
     packet_size    := PacketSize},
   Data) ->
@@ -2502,7 +2507,7 @@ decode_packet(
     erlang:decode_packet(PacketType, Data, [{packet_size, PacketSize}]).
 
 -ifdef(undefined).
-decode_packet(D, Data, PacketType, Options) ->
+decode_packet(_P, D, Data, PacketType, Options) ->
     case erlang:decode_packet(PacketType, Data, Options) of
         {ok, Decoded, Rest} ->
             %% ?DBG({ok, PacketType, byte_size(Decoded)}),
@@ -2563,8 +2568,7 @@ handle_recv_error(
     %% Send active socket messages
     %%
     if
-        Reason =:= timeout;
-        Reason =:= emsgsize ->
+        Reason =:= timeout ->
             {D_1, ActionsR_1} =
                 case Active of
                     false ->
