@@ -108,7 +108,7 @@ ending in `"a\r\nb"`. Functions that take a list of separators, such as
 `lexemes/2`, `trim/3` and `take/2`, can be given both line endings:
 `[$\n, "\r\n"]`. The search pattern of `find/3`, `split/3` and
 `replace/4` is a single string, so search for `"\r\n"` and `"\n"`
-separately.
+separately. `lines/1` splits text at both line endings.
 
 This module has been reworked in Erlang/OTP 20 to handle `t:unicode:chardata/0`
 and operate on grapheme clusters. The
@@ -133,6 +133,7 @@ functions of both packages have been retained.
          uppercase/1, lowercase/1, titlecase/1,casefold/1,
          prefix/2,
          split/2,split/3,replace/3,replace/4,
+         lines/1,
          find/2,find/3,
          jaro_similarity/2,
          next_codepoint/1, next_grapheme/1
@@ -925,6 +926,91 @@ split(String, SearchPattern, Where) ->
                 {Curr, Acc} when Where =:= all -> lists:reverse([Curr|Acc]);
                 Acc when is_list(Acc) -> Acc
             end
+    end.
+
+-doc """
+Splits `String` into lines and returns them without their line endings.
+
+A line ends with `"\n"` or `"\r\n"`. A `"\r"` that is not followed by
+`"\n"` does not end a line.
+
+A line ending at the end of `String` does not start a new line, so an
+empty `String` gives `[]`, and `"a\n"` gives `["a"]`.
+
+_Example:_
+
+```erlang
+1> string:lines("a\nb\r\nc").
+["a","b","c"]
+2> string:lines(<<"a\r\n\r\nb\n">>).
+[<<"a">>,<<>>,<<"b">>]
+3> string:lines("no line ending").
+["no line ending"]
+```
+""".
+-doc(#{group => <<"Functions">>,since => <<"OTP @OTP-20598@">>}).
+-spec lines(String) -> [unicode:chardata()] when
+      String :: unicode:chardata().
+lines(Bin) when is_binary(Bin) ->
+    lines_bin(binary:split(Bin, <<"\n">>, [global]));
+lines(Str) when is_list(Str) ->
+    lines_l(Str, [], [], []).
+
+lines_l([$\n|Cs], Stack, Line, Lines) ->
+    lines_l(Cs, Stack, [], [line_done(Line)|Lines]);
+lines_l([C|Cs], Stack, Line, Lines) when is_integer(C) ->
+    lines_l(Cs, Stack, [C|Line], Lines);
+lines_l([L|Cs], Stack, Line, Lines) ->
+    lines_l(L, [Cs|Stack], Line, Lines);
+lines_l(<<$\n,Bin/binary>>, Stack, Line, Lines) ->
+    lines_l(Bin, Stack, [], [line_done(Line)|Lines]);
+lines_l(Bin, Stack, Line, Lines) when is_binary(Bin) ->
+    Bins = binary:split(Bin, [~"\r\n", ~"\n"], [global]),
+    lines_b(Bins, Stack, Line, Lines);
+lines_l([], [Cs|Stack], Line, Lines) ->
+    lines_l(Cs, Stack, Line, Lines);
+lines_l([], [], Line, Lines) ->
+    case is_empty(Line) of
+        true  -> lists:reverse(Lines);
+        false -> lists:reverse(Lines, [unstack(Line)])
+    end.
+
+lines_b([Part], Stack, Line, Lines) ->
+    lines_l([], Stack, line_push(Part, Line), Lines);
+lines_b([Part|Parts], Stack, [], Lines) ->
+    lines_b(Parts, Stack, [], [Part|Lines]);
+lines_b([Part|Parts], Stack, Line, Lines) ->
+    lines_b(Parts, Stack, [], [unstack(line_push(Part, Line))|Lines]).
+
+line_push(Bin, [<<>>]) -> [Bin];
+line_push(<<>>, []) -> [<<>>];
+line_push(<<>>, Line) -> Line;
+line_push(Bin, Line) -> [Bin|Line].
+
+%% The line ended with a LF: drop a CR before it.
+line_done([$\r|Line]) ->
+    unstack(Line);
+line_done([Bin|Line]) when is_binary(Bin) ->
+    case cr_drop(Bin) of
+        <<>> when Line =/= [] -> unstack(Line);
+        Bin1 -> unstack([Bin1|Line])
+    end;
+line_done(Line) ->
+    unstack(Line).
+
+lines_bin([<<>>]) -> [];
+lines_bin([Last]) -> [Last];
+lines_bin([Line|Lines]) ->
+    [cr_drop(Line)|lines_bin(Lines)].
+
+cr_drop(Bin) ->
+    Sz = byte_size(Bin) - 1,
+    case Bin of
+        <<_:Sz/binary, $\r>> ->           %% Test the last byte first:
+            <<Line:Sz/binary, _>> = Bin,  %% the sub-binary is only built for a CR.
+            Line;
+        _ -> %% For <<>>, Sz is -1 and the match also fails.
+            Bin
     end.
 
 %% Replace the first SearchPattern in String with Replacement

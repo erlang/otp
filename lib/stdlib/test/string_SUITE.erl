@@ -38,7 +38,7 @@
          pad/1, trim/1, chomp/1, take/1,
          uppercase/1, lowercase/1, titlecase/1, casefold/1,
          to_integer/1,to_float/1,
-         prefix/1, split/1, replace/1, find/1,
+         prefix/1, split/1, replace/1, find/1, lines/1,
          lexemes/1, nth_lexeme/1, cd_gc/1,
          jaro_similarity/1,
          meas/1,
@@ -73,7 +73,7 @@ groups() ->
        lexemes, nth_lexeme,
        to_integer, to_float,
        uppercase, lowercase, titlecase, casefold,
-       prefix, find, split, replace, cd_gc, cluster_boundaries,
+       prefix, find, split, replace, lines, cd_gc, cluster_boundaries,
        jaro_similarity,
        meas]},
      {list_string,
@@ -671,6 +671,48 @@ replace(_) ->
     ?TEST(["a..b.", [".c"]], ["..", "::", all], "a::b::c"),
     ok.
 
+lines(_) ->
+    Mod = fun(Res) ->
+                  [lists:flatten(unicode:characters_to_nfc_list(io_lib:format("~ts", [Str])))
+                   || Str <- Res] end,
+    ?TEST("", [], {Mod, []}),
+    ?TEST("a", [], {Mod, ["a"]}),
+    ?TEST("a\nb", [], {Mod, ["a","b"]}),
+    ?TEST("a\r\nb", [], {Mod, ["a","b"]}),
+    %% A line ending at the end does not start a new line
+    ?TEST("a\n", [], {Mod, ["a"]}),
+    ?TEST("a\r\n", [], {Mod, ["a"]}),
+    ?TEST("\n", [], {Mod, [""]}),
+    ?TEST("\r\n", [], {Mod, [""]}),
+    ?TEST("a\n\n", [], {Mod, ["a",""]}),
+    ?TEST("a\n\r\nb\n", [], {Mod, ["a","","b"]}),
+    %% A CR without LF does not end a line
+    ?TEST("a\r", [], {Mod, ["a\r"]}),
+    ?TEST("a\rb", [], {Mod, ["a\rb"]}),
+    ?TEST("a\r\r\nb", [], {Mod, ["a\r","b"]}),
+    ?TEST("\r\r", [], {Mod, ["\r\r"]}),
+    %% Clusters before and after the line ending
+    ?TEST([$e,16#301,$\r,$\n,16#301], [], {Mod, ["é",[16#301]]}),
+    ?TEST([16#600,$\n,$a], [], {Mod, [[16#600],"a"]}),
+    ?TEST([16#1F1EA,$\r,$\n,16#1F1F8], [], {Mod, [[16#1F1EA],[16#1F1F8]]}),
+    %% CR and LF in different chunks
+    ?TEST(["a\r",<<"\nb">>], [], {Mod, ["a","b"]}),
+    ?TEST([<<"a\r">>,"\nb"], [], {Mod, ["a","b"]}),
+    ?TEST([<<"a\r">>,<<"\nb">>], [], {Mod, ["a","b"]}),
+    ?TEST(["a",[<<"\r">>,[$\n]],"b"], [], {Mod, ["a","b"]}),
+    ?TEST([<<"a">>,<<>>,<<"\r">>,<<>>,"\n"], [], {Mod, ["a"]}),
+    ?TEST([<<"a\n">>,<<>>], [], {Mod, ["a"]}),
+    ?TEST([<<"a\n">>,"\n"], [], {Mod, ["a",""]}),
+    ?TEST(["x"|<<"y\r\nz">>], [], {Mod, ["xy","z"]}),
+    ?TEST([<<"a\n\n">>,"b"], [], {Mod, ["a","","b"]}),
+    %% Result type follows the input
+    [<<"a">>,<<>>,<<"b">>] = string:lines(<<"a\r\n\r\nb\n">>),
+    ["a",[],"b"] = string:lines("a\r\n\r\nb\n"),
+    [] = string:lines(<<>>),
+    [] = string:lines([]),
+    [] = string:lines([<<>>, []]),
+    ok.
+
 cd_gc(_) ->
     [] = string:next_codepoint(""),
     [] = string:next_codepoint(<<>>),
@@ -1248,7 +1290,7 @@ check_types(Line, Func, [Str|_], Res)  ->
     AddList = fun(mixed) -> mixed;
                  ({list,{list,_}}) -> {list, deep};
                  (R) ->
-                      case lists:member(Func, [lexemes, tokens, split]) of
+                      case lists:member(Func, [lexemes, tokens, split, lines]) of
                           true -> {list, R};
                           false -> R
                       end
@@ -1282,6 +1324,8 @@ check_types_1(mixed,_) ->
 check_types_1({list, binary}, binary) ->
     ok;
 check_types_1({list, binary}, {other, _, _}) -> %% take
+    ok;
+check_types_1({list, {list, binary}}, {list, binary}) -> %% lines
     ok;
 check_types_1({list, deep}, _) ->
     ok;

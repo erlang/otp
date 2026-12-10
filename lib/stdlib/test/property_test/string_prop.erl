@@ -206,7 +206,7 @@ typed_ops() ->
 
 parts(_, {crash, _, _} = C) -> [C];
 parts(_, nomatch) -> [];
-parts(Op, L) when Op =:= lexemes; element(1, Op) =:= split; element(1, Op) =:= replace -> L;
+parts(Op, L) when Op =:= lexemes; Op =:= lines; element(1, Op) =:= split; element(1, Op) =:= replace -> L;
 parts(_, {A, B}) -> [A, B];
 parts(_, X) -> [X].
 
@@ -234,6 +234,7 @@ prop_gc_take_complement() -> gc_prop({take_complement, elements([leading, traili
 prop_gc_lexemes() -> gc_prop(lexemes).
 prop_gc_nth_lexeme() -> gc_prop(nth_lexeme).
 prop_gc_chomp() -> gc_prop(chomp).
+prop_gc_lines() -> gc_prop(lines).
 
 gc_prop(OpGen) ->
     numtests(
@@ -271,7 +272,7 @@ invalid_ops() ->
      {split, leading}, {split, trailing}, {split, all},
      {take, leading}, {take, trailing}, take_complement,
      {trim, leading}, {trim, trailing}, {trim, both},
-     lexemes, slice, to_graphemes, next_grapheme, next_codepoint].
+     lexemes, slice, to_graphemes, next_grapheme, next_codepoint, lines].
 
 %% Separators are ASCII so that they can be removed at byte level.
 -define(INV_SEPS, [$a, $\s, $,]).
@@ -286,7 +287,8 @@ inv_op(lexemes, S, _) -> string:lexemes(S, ?INV_SEPS);
 inv_op(slice, S, _) -> string:slice(S, 1, 2);
 inv_op(to_graphemes, S, _) -> string:to_graphemes(S);
 inv_op(next_grapheme, S, _) -> string:next_grapheme(S);
-inv_op(next_codepoint, S, _) -> string:next_codepoint(S).
+inv_op(next_codepoint, S, _) -> string:next_codepoint(S);
+inv_op(lines, S, _) -> string:lines(S).
 
 conserved(prefix, _, _, nomatch) -> true;
 conserved(prefix, S, P, R) -> <<(bytes(P))/binary, (bytes(R))/binary>> =:= bytes(S);
@@ -303,6 +305,17 @@ conserved(lexemes, S, _, Lex) ->
     lists:all(fun(L) -> bytes(L) =/= <<>> end, Lex)
         andalso drop_bytes(bytes(Lex)) =:= drop_bytes(bytes(S));
 conserved(slice, S, _, R) -> bytes(R) =:= <<>> orelse binary:match(bytes(S), bytes(R)) =/= nomatch;
+%% One line per LF, plus one if bytes follow the last LF, and only
+%% line endings are removed.
+conserved(lines, S, _, Ls) ->
+    Parts = binary:split(bytes(S), <<"\n">>, [global]),
+    Expect = case lists:last(Parts) of
+                 <<>> -> length(Parts) - 1;
+                 _ -> length(Parts)
+             end,
+    length(Ls) =:= Expect
+        andalso lists:all(fun(L) -> binary:match(bytes(L), <<"\n">>) =:= nomatch end, Ls)
+        andalso drop_crlf(bytes(Ls)) =:= drop_crlf(bytes(S));
 conserved(to_graphemes, S, _, Gs) -> bytes(Gs) =:= bytes(S);
 conserved(Op, S, _, R) when Op =:= next_grapheme; Op =:= next_codepoint ->
     case R of
@@ -325,6 +338,8 @@ join_bytes([P], _) -> bytes(P);
 join_bytes([P|Ps], Sep) -> <<(bytes(P))/binary, Sep/binary, (join_bytes(Ps, Sep))/binary>>.
 
 drop_bytes(B) -> << <<C>> || <<C>> <= B, not lists:member(C, ?INV_SEPS) >>.
+
+drop_crlf(B) -> << <<C>> || <<C>> <= B, C =/= $\r, C =/= $\n >>.
 
 is_suffix(S, B) ->
     SS = byte_size(S), BS = byte_size(B),
@@ -479,7 +494,8 @@ ops() ->
      {trim, leading}, {trim, trailing}, {trim, both},
      {take, leading}, {take, trailing},
      {take_complement, leading}, {take_complement, trailing},
-     lexemes, nth_lexeme, chomp, {slice, 1, 3}, {pad, 12}, casefold, uppercase].
+     lexemes, nth_lexeme, chomp, {slice, 1, 3}, {pad, 12}, casefold, uppercase,
+     lines].
 
 catch_op(Op, S, P) ->
     catch_op(Op, S, P, "<>").
@@ -506,7 +522,8 @@ op(chomp, S, _, _) -> string:chomp(S);
 op({slice, St, L}, S, _, _) -> string:slice(S, St, L);
 op({pad, N}, S, _, _) -> string:pad(S, N);
 op(casefold, S, _, _) -> string:casefold(S);
-op(uppercase, S, _, _) -> string:uppercase(S).
+op(uppercase, S, _, _) -> string:uppercase(S);
+op(lines, S, _, _) -> string:lines(S).
 
 %% Normalise a result to flat code point lists so that different
 %% representations can be compared.
@@ -515,7 +532,7 @@ norm(_, nomatch) -> nomatch;
 norm(_, N) when is_integer(N) -> N;
 norm(Op, Parts) when Op =:= to_graphemes; Op =:= next_grapheme ->
     [gc_cps(G) || G <- Parts];
-norm(Op, Parts) when Op =:= lexemes; element(1, Op) =:= split ->
+norm(Op, Parts) when Op =:= lexemes; Op =:= lines; element(1, Op) =:= split ->
     [cps(X) || X <- Parts];
 norm(_, {A, B}) -> {cps(A), cps(B)};
 norm(_, S) -> cps(S).
@@ -570,7 +587,16 @@ ref(nth_lexeme, Cs, P) ->
     end;
 ref(lexemes, Cs, P) ->
     IsSep = is_sep(P),
-    [flat(L) || L <- lex(gcs(Cs), IsSep, [], []), L =/= []].
+    [flat(L) || L <- lex(gcs(Cs), IsSep, [], []), L =/= []];
+%% Lines end at the clusters "\n" and "\r\n"; empty lines are kept,
+%% but a line ending at the end does not start a new line.
+ref(lines, Cs, _) ->
+    IsEnd = fun(G) -> G =:= $\n orelse G =:= [$\r, $\n] end,
+    Ls = [flat(L) || L <- lex(gcs(Cs), IsEnd, [], [])],
+    case lists:last(Ls) of
+        [] -> lists:droplast(Ls);
+        _ -> Ls
+    end.
 
 trim_ref(D, Cs, IsSep) ->
     Gs0 = gcs(Cs),
