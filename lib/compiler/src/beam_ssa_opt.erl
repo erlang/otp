@@ -335,7 +335,6 @@ module_passes(Opts) ->
 repeated_passes(Opts) ->
     Ps = [?PASS(ssa_opt_live),
           ?PASS(ssa_opt_sw),
-          ?PASS(ssa_opt_is_between),
           ?PASS(ssa_opt_ne),
           ?PASS(ssa_opt_bs_create_bin),
           ?PASS(ssa_opt_dead),
@@ -617,57 +616,6 @@ ssa_opt_split_blocks({#opt_st{ssa=Blocks0,cnt=Count0}=St, FuncDb}) ->
     RPO = beam_ssa:rpo(Blocks0),
     {Blocks,Count} = beam_ssa:split_blocks_before(RPO, P, Blocks0, Count0),
     {St#opt_st{ssa=Blocks,cnt=Count}, FuncDb}.
-
-%%%
-%%% BIF is_integer/3 tests whether a number is between a given range.
-%%% When the range is constant, rewrite it into 3 BIFs: is_integer/1 and two
-%%% =<'s to enable later optimization.
-%%%
-ssa_opt_is_between({#opt_st{ssa=Linear0,cnt=Count0}=St, FuncDb}) ->
-    {Linear1, Count1} = ssa_opt_is_between_1(Linear0, Count0),
-    {St#opt_st{ssa=Linear1,cnt=Count1}, FuncDb}.
-
-ssa_opt_is_between_1([{L,#b_blk{is=[_|_]=Is0,
-                                last=#b_br{bool=#b_var{},
-                                          fail=Fail}}=Blk0}=B|Bs0],
-                     Count0) when Fail =/= ?EXCEPTION_BLOCK ->
-    case {reverse(Is0),Blk0} of
-        {[#b_set{op={bif,is_integer},dst=Bool1,
-                 args=[_,_,_]}=IsInt | Prefix],
-         #b_blk{last=#b_br{bool=Bool1}}} ->
-            {Bs1, Count1} = is_between_rewrite(Count0, L, Prefix,
-                                               IsInt, Blk0),
-            {Bs2, Count2} = ssa_opt_is_between_1(Bs0, Count1),
-            {Bs1++Bs2, Count2};
-        {_, _} ->
-            {Bs1, Count1} = ssa_opt_is_between_1(Bs0, Count0),
-            {[B|Bs1], Count1}
-    end;
-ssa_opt_is_between_1([B|Bs0], Count0) ->
-    {Bs1, Count1} = ssa_opt_is_between_1(Bs0, Count0),
-    {[B|Bs1], Count1};
-ssa_opt_is_between_1([], Count0) ->
-    {[], Count0}.
-
-is_between_rewrite(Count0, L, Prefix, IsInt, Blk0) ->
-    LowerL = Count0,
-    UpperL = Count0 + 1,
-    LowerBool = #b_var{name=Count0},
-    UpperBool = #b_var{name=Count0 + 1},
-    Count = Count0 + 2,
-    #b_set{args=[Term,LB,UB]} = IsInt,
-    #b_blk{last=#b_br{}=Br0} = Blk0,
-    I = IsInt#b_set{args=[Term]},
-    Is = reverse(Prefix, [I]),
-    Blk1 = Blk0#b_blk{is=Is,last=Br0#b_br{succ=LowerL}},
-    BlkLower = #b_blk{is=[#b_set{op={bif,'=<'},dst=LowerBool,
-                                 args=[LB,Term]}],
-                      last=Br0#b_br{bool=LowerBool,succ=UpperL}},
-    BlkUpper = #b_blk{is=[#b_set{op={bif,'=<'},dst=UpperBool,
-                                 args=[Term,UB]}],
-                      last=Br0#b_br{bool=UpperBool}},
-    Blocks = [{L, Blk1}, {LowerL, BlkLower}, {UpperL, BlkUpper}],
-    {Blocks, Count}.
 
 %%%
 %%% Coalesce phi nodes.
