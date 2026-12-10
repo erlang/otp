@@ -1060,6 +1060,19 @@
         ],
         "not_affected": "component_not_present"
       }
+    },
+    {
+      "pkg:github.com/madler/zlib@04f42ceca40f73e2978b50e93806c2a18c1281fc": "CVE-2026-85091",
+      "status": {
+        "apps": [
+          "pkg:otp/erts@15.0"
+        ],
+        "not_affected": "vulnerable_code_not_present"
+      }
+    },
+    {
+      "pkg:github/madler/zlib@04f42ceca40f73e2978b50e93806c2a18c1281fc": "CVE-2026-85091",
+      "status": { "not_affected": "vulnerable_code_not_present" }
     }
   ],
   "otp-28": [
