@@ -39,7 +39,8 @@
          servfail_retry_timeout_default/1, servfail_retry_timeout_1000/1,
          label_compression_limit/1, update/1,
          tsig_client/1, tsig_server/1, tsig_baderror/1,
-         mdns_encode_decode/1, bad_decode/1, bad_decode_2/1
+         mdns_encode_decode/1, bad_decode/1, bad_decode_2/1,
+         bad_decode_type_class/1
         ]).
 -export([
 	 gethostbyaddr/0, gethostbyaddr/1,
@@ -83,7 +84,7 @@ all() ->
      servfail_retry_timeout_default, servfail_retry_timeout_1000,
      label_compression_limit, update,
      tsig_client, tsig_server, tsig_baderror,
-     mdns_encode_decode, bad_decode, bad_decode_2,
+     mdns_encode_decode, bad_decode, bad_decode_2, bad_decode_type_class,
      gethostbyaddr, gethostbyaddr_v6, gethostbyname,
      gethostbyname_v6, getaddr, getaddr_v6, ipv4_to_ipv6,
      host_and_addr].
@@ -2038,6 +2039,34 @@ bad_decode_2(Config) when is_list(Config) ->
     {error,formerr} =
         inet_dns:decode(<< Start_NAPTR/binary, 255, Tail_NAPTR/binary >>),
 
+    ok.
+
+%% A reply with a resource record of any type and class must decode,
+%% or fail with an error, not raise. Types that inet_dns only knows
+%% for class IN, such as A, and meta types, such as ANY, used to raise
+%% function_clause.
+bad_decode_type_class(Config) when is_list(Config) ->
+    Question = <<1,$x,4,"test",0, 1:16, 1:16>>,
+    %% decode/1 decodes as mDNS, so 16#8003 is CH with the cache-flush
+    %% bit, and 2 is a class that inet_dns has no name for
+    Classes  = [1, 2, 3, 4, 254, 255, 16#8003],
+    Decode =
+        fun (Type, Class) ->
+                Msg = <<4711:16, 16#81, 16#80, 1:16, 1:16, 0:16, 0:16,
+                        Question/binary,
+                        16#c0, 12, Type:16, Class:16, 60:32,
+                        4:16, 127, 0, 0, 1>>,
+                try inet_dns:decode(Msg) of
+                    {ok, _}    -> ok;
+                    {error, _} -> ok
+                catch
+                    C : E -> {C, E}
+                end
+        end,
+    Results = [{Type, Class, Decode(Type, Class)} ||
+                  Type  <- lists:seq(0, 260),
+                  Class <- Classes],
+    [] = [R || {_, _, Result} = R <- Results, Result =/= ok],
     ok.
 
 %% %%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%

@@ -766,8 +766,10 @@ decode_data(Data, ?S_CAA, _) ->
               end)
        end);
 %%
-%% sofar unknown or non standard
-decode_data(Data, Type, _) when is_integer(Type) ->
+%% sofar unknown or non standard, or a type whose data format is not
+%% known for this class: for example A in class CH, a meta type such
+%% as ANY, or a non standard type such as UINFO
+decode_data(Data, _Type, _) ->
     Data.
 
 
