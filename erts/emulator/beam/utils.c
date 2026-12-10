@@ -1121,16 +1121,46 @@ erts_destroy_tmp_dsbuf(erts_dsprintf_buf_t *dsbufp)
 
 /* eq and cmp are written as separate functions a eq is a little faster */
 
-/*
- * Test for equality of two terms.
- * Returns 0 if not equal, or a non-zero value otherwise.
- */
-int eq(Eterm a, Eterm b)
+static int eq_with_stack(Eterm a, Eterm b, int n, UWord x, UWord y, UWord z);
+
+/* Saves work for later. Without a stack (with_stack is 0), the comparison
+ * continues in eq_with_stack(), which has one and saves the work there. At
+ * every push site, a and b are already the next terms to compare. */
+#define EQ_PUSH2(X, Y)                                                        \
+    do {                                                                      \
+        if (!with_stack) {                                                    \
+            return eq_with_stack(a, b, 2, (UWord)(X), (UWord)(Y), 0);         \
+        }                                                                     \
+        WSTACK_PUSH2(stack, (X), (Y));                                        \
+    } while (0)
+
+#define EQ_PUSH3(X, Y, Z)                                                     \
+    do {                                                                      \
+        if (!with_stack) {                                                    \
+            return eq_with_stack(a, b, 3, (UWord)(X), (UWord)(Y), (UWord)(Z)); \
+        }                                                                     \
+        WSTACK_PUSH3(stack, (X), (Y), (Z));                                   \
+    } while (0)
+
+/* The comparison itself. Most comparisons never save work for later, so this
+ * is first run without a stack (with_stack is 0), where everything using it
+ * is dead code. Otherwise it runs with a stack (with_stack is 1), starting
+ * by saving the n words x, y, z. */
+static ERTS_FORCE_INLINE int eq_body(Eterm a, Eterm b, const int with_stack,
+                                     int n, UWord x, UWord y, UWord z)
 {
     DECLARE_WSTACK(stack);
     Sint sz;
     Eterm* aa;
     Eterm* bb;
+
+    if (with_stack) {
+        if (n == 3) {
+            WSTACK_PUSH3(stack, x, y, z);
+        } else if (n == 2) {
+            WSTACK_PUSH2(stack, x, y);
+        }
+    }
 
 tailrecur:
     if (is_same(a, b)) goto pop_next;
@@ -1145,9 +1175,14 @@ tailrecur_ne:
 		Eterm atmp = CAR(aval);
 		Eterm btmp = CAR(bval);
 		if (!is_same(atmp,btmp)) {
-		    WSTACK_PUSH2(stack,(UWord) CDR(bval),(UWord) CDR(aval));
+		    Eterm atail = CDR(aval);
+		    Eterm btail = CDR(bval);
+
 		    a = atmp;
 		    b = btmp;
+		    if (!is_same(atail, btail)) {
+		        EQ_PUSH2(btail, atail);
+		    }
 		    goto tailrecur_ne;
 		}
 		atmp = CDR(aval);
@@ -1506,7 +1541,7 @@ term_array: /* arrays in 'aa' and 'bb', length in 'sz' */
 	    goto not_equal;
 	}
 	if (i > 1) { /* push the rest */
-	    WSTACK_PUSH3(stack, i-1, (UWord)(bp+1),
+	    EQ_PUSH3(i-1, (UWord)(bp+1),
 			 ((UWord)(ap+1)) | TAG_PRIMARY_HEADER);
 	    /* We (ab)use TAG_PRIMARY_HEADER to recognize a term_array */
 	}
@@ -1514,7 +1549,7 @@ term_array: /* arrays in 'aa' and 'bb', length in 'sz' */
     }
 
 pop_next:
-    if (!WSTACK_ISEMPTY(stack)) {
+    if (with_stack && !WSTACK_ISEMPTY(stack)) {
 	UWord something  = WSTACK_POP(stack);
 	if (primary_tag((Eterm) something) == TAG_PRIMARY_HEADER) { /* a term_array */
 	    aa = (Eterm*) something;
@@ -1527,12 +1562,36 @@ pop_next:
 	goto tailrecur;
     }
 
-    DESTROY_WSTACK(stack);
+    if (with_stack) {
+        DESTROY_WSTACK(stack);
+    }
     return 1;
 
 not_equal:
-    DESTROY_WSTACK(stack);
+    if (with_stack) {
+        DESTROY_WSTACK(stack);
+    }
     return 0;
+}
+
+#undef EQ_PUSH2
+#undef EQ_PUSH3
+
+/*
+ * Test for equality of two terms.
+ * Returns 0 if not equal, or a non-zero value otherwise.
+ */
+int eq(Eterm a, Eterm b)
+{
+    return eq_body(a, b, 0, 0, 0, 0, 0);
+}
+
+/* Continues a comparison that needs to save work for later: saves the n
+ * words x, y, z, then compares a and b. */
+static ERTS_NOINLINE int eq_with_stack(Eterm a, Eterm b, int n, UWord x,
+                                       UWord y, UWord z)
+{
+    return eq_body(a, b, 1, n, x, y, z);
 }
 
 static
