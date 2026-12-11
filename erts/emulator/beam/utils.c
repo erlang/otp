@@ -2294,18 +2294,14 @@ tailrecur_ne:
 		    FloatDef bf;
 
                     GET_DOUBLE(a, af);
-                    GET_DOUBLE(b, bf);
 
                     if (exact) {
-                        Uint64 sortable_a, sortable_b;
-
-                        sortable_a = erts_float_exact_sortable(&af);
-                        sortable_b = erts_float_exact_sortable(&bf);
-
-                        ON_CMP_GOTO(erts_float_comp(sortable_a, sortable_b));
-                    } else {
-                        ON_CMP_GOTO(erts_float_comp(af.fd, bf.fd));
+                        ON_CMP_GOTO(erts_cmp_float_exact(
+                                        erts_float_exact_sortable(&af), b));
                     }
+
+                    GET_DOUBLE(b, bf);
+                    ON_CMP_GOTO(erts_float_comp(af.fd, bf.fd));
 		}
 	    case (_TAG_HEADER_POS_BIG >> _TAG_PRIMARY_SIZE):
 	    case (_TAG_HEADER_NEG_BIG >> _TAG_PRIMARY_SIZE):
@@ -2429,30 +2425,7 @@ tailrecur_ne:
 
 	    ref_common:
 		CMP_NODES(anode, bnode);
-
-		ASSERT(alen > 0 && blen > 0);
-		if (alen != blen) {
-		    if (alen > blen) {
-			do {
-			    if (anum[alen - 1] != 0)
-				RETURN_NEQ(1);
-			    alen--;
-			} while (alen > blen);
-		    }
-		    else {
-			do {
-			    if (bnum[blen - 1] != 0)
-				RETURN_NEQ(-1);
-			    blen--;
-			} while (alen < blen);
-		    }
-		}
-
-		ASSERT(alen == blen);
-		for (i = (Sint) alen - 1; i >= 0; i--)
-		    if (anum[i] != bnum[i])
-			RETURN_NEQ(anum[i] < bnum[i] ? -1 : 1);
-		goto pop_next;
+		ON_CMP_GOTO(erts_cmp_ref_numbers(anum, alen, bnum, blen));
 	    case (_TAG_HEADER_EXTERNAL_REF >> _TAG_PRIMARY_SIZE):
 		if (is_internal_ref(b)) {
 		    bnode = erts_this_node;
@@ -2483,24 +2456,10 @@ tailrecur_ne:
 		} else {
                     Uint a_offset, a_size;
                     byte *a_base;
-                    Uint b_offset, b_size;
-                    byte *b_base;
-                    int cmp;
 
                     ERTS_GET_BITSTRING(a, a_base, a_offset, a_size);
-                    ERTS_GET_BITSTRING(b, b_base, b_offset, b_size);
-
-                    if (!eq_only || a_size == b_size) {
-                        cmp = erts_cmp_bits(a_base, a_offset,
-                                            b_base, b_offset,
-                                            MIN(a_size, b_size));
-                        if (cmp != 0) {
-                            RETURN_NEQ(cmp);
-                        }
-                    }
-
-                    cmp = a_size < b_size ? -1 : (a_size == b_size ? 0 : 1);
-                    ON_CMP_GOTO(cmp);
+                    ON_CMP_GOTO(erts_cmp_bitstrings(a_base, a_offset, a_size,
+                                                    b, eq_only));
                 }
             }
         }

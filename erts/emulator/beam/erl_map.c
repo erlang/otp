@@ -39,6 +39,7 @@
 #include "erl_global_literals.h"
 
 #include "erl_map.h"
+#include "erl_record.h"
 
 /* BIFs
  *
@@ -364,6 +365,184 @@ error:
 #endif /* INCLUDE_YCF_TRANSFORMED_ONLY_FUNCTIONS */
 
 
+/* Finds where key goes among the sorted keys ks[0..*idx), scanning
+ * backwards from *idx in the internal order of flatmap keys. Stops at the
+ * first key that is not greater than key, leaving *idx just after it (or at
+ * 0), and returns the result of the last comparison: 0 if ks[*idx-1] is
+ * equal to key.
+ *
+ * The comparison is specialized once for the type of key, as it is the same
+ * for the whole scan, so each step only has to look at the other key. Other
+ * cases are compared by erts_cmp_compound(), which can compare key to any
+ * term as key is not an atom compared to an atom. */
+static ERTS_FORCE_INLINE Sint
+flatmap_key_scan_back(Eterm key, const Eterm *ks, Sint *idx)
+{
+    Sint i = *idx;
+    Sint c = 0;
+
+    ASSERT(i > 0);
+
+    if (is_atom(key)) {
+        for (; i > 0; i--) {
+            Eterm other = ks[i - 1];
+            c = is_atom(other) ? (Sint)(key - other)
+                               : erts_cmp_compound(key, other, 1, 0);
+            if (c >= 0) {
+                break;
+            }
+        }
+    } else if (is_small(key)) {
+        for (; i > 0; i--) {
+            Eterm other = ks[i - 1];
+            c = is_small(other) ? signed_val(key) - signed_val(other)
+                                : erts_cmp_compound(key, other, 1, 0);
+            if (c >= 0) {
+                break;
+            }
+        }
+    } else if (is_bitstring(key)) {
+        Uint a_offset, a_size;
+        byte *a_base;
+
+        ERTS_GET_BITSTRING(key, a_base, a_offset, a_size);
+
+        for (; i > 0; i--) {
+            Eterm other = ks[i - 1];
+
+            /* Bitstrings are greater than all other terms. */
+            c = is_bitstring(other)
+                ? erts_cmp_bitstrings(a_base, a_offset, a_size, other, 0)
+                : 1;
+            if (c >= 0) {
+                break;
+            }
+        }
+    } else if (is_tuple(key)) {
+        const Eterm *elems = tuple_val(key);
+        Sint arity = arityval(*elems);
+
+        for (; i > 0; i--) {
+            Eterm other = ks[i - 1];
+
+            if (is_tuple(other)) {
+                const Eterm *other_elems = tuple_val(other);
+
+                /* Tuples are ordered by arity, then by their elements. */
+                c = arity - (Sint)arityval(*other_elems);
+                for (Sint k = 1; c == 0 && k <= arity; k++) {
+                    if (!is_same(elems[k], other_elems[k])) {
+                        c = erts_cmp(elems[k], other_elems[k], 1, 0);
+                    }
+                }
+            } else {
+                c = erts_cmp_compound(key, other, 1, 0);
+            }
+
+            if (c >= 0) {
+                break;
+            }
+        }
+    } else if (is_record(key)) {
+        const ErtsRecordInstance *inst = RECORD_INST_P(key);
+        const ErtsRecordDefinition *def = RECORD_DEF_P(inst);
+        const Eterm *order = tuple_val(def->field_order) + 1;
+        int field_count = RECORD_INST_FIELD_COUNT(inst);
+
+        for (; i > 0; i--) {
+            Eterm other = ks[i - 1];
+
+            if (is_record(other)) {
+                const ErtsRecordInstance *other_inst = RECORD_INST_P(other);
+                const ErtsRecordDefinition *other_def =
+                    RECORD_DEF_P(other_inst);
+
+                if (def == other_def) {
+                    /* Records of the same definition are ordered by their
+                     * values, in the order of the fields. */
+                    c = 0;
+                    for (int k = 0; c == 0 && k < field_count; k++) {
+                        Uint ix = unsigned_val(order[k]);
+                        Eterm a = inst->values[ix];
+                        Eterm b = other_inst->values[ix];
+
+                        if (!is_same(a, b)) {
+                            c = erts_cmp(a, b, 1, 0);
+                        }
+                    }
+                } else {
+                    /* Records of different definitions are ordered by
+                     * module and name first. */
+                    c = erts_cmp_atoms(def->module, other_def->module);
+                    if (c == 0) {
+                        c = erts_cmp_atoms(def->name, other_def->name);
+                    }
+                    if (c == 0) {
+                        c = erts_cmp_compound(key, other, 1, 0);
+                    }
+                }
+            } else {
+                c = erts_cmp_compound(key, other, 1, 0);
+            }
+
+            if (c >= 0) {
+                break;
+            }
+        }
+    } else if (is_internal_pid(key)) {
+        for (; i > 0; i--) {
+            Eterm other = ks[i - 1];
+            c = is_internal_pid(other)
+                ? (Sint)(internal_pid_data(key) - internal_pid_data(other))
+                : erts_cmp_compound(key, other, 1, 0);
+            if (c >= 0) {
+                break;
+            }
+        }
+    } else if (is_internal_ref(key)) {
+        const Uint32 *num = internal_ref_numbers(key);
+        Uint len = internal_ref_no_numbers(key);
+
+        for (; i > 0; i--) {
+            Eterm other = ks[i - 1];
+
+            /* Internal references are all of this node. */
+            c = is_internal_ref(other)
+                ? erts_cmp_ref_numbers(num, len, internal_ref_numbers(other),
+                                       internal_ref_no_numbers(other))
+                : erts_cmp_compound(key, other, 1, 0);
+            if (c >= 0) {
+                break;
+            }
+        }
+    } else if (is_float(key)) {
+        FloatDef f;
+        Uint64 sortable;
+
+        GET_DOUBLE(key, f);
+        sortable = erts_float_exact_sortable(&f);
+
+        for (; i > 0; i--) {
+            Eterm other = ks[i - 1];
+            c = is_float(other) ? erts_cmp_float_exact(sortable, other)
+                                : erts_cmp_compound(key, other, 1, 0);
+            if (c >= 0) {
+                break;
+            }
+        }
+    } else {
+        for (; i > 0; i--) {
+            c = erts_cmp_compound(key, ks[i - 1], 1, 0);
+            if (c >= 0) {
+                break;
+            }
+        }
+    }
+
+    *idx = i;
+    return c;
+}
+
 static Eterm flatmap_from_validated_list(Process *p, Eterm list, Eterm fill_value, Uint size) {
     Eterm *kv, item = list;
     Eterm *hp, *thp,*vs, *ks, key, value, keys, res;
@@ -430,10 +609,7 @@ static Eterm flatmap_from_validated_list(Process *p, Eterm list, Eterm fill_valu
 	 */
 
 	idx = size;
-
-	while(idx > 0 && (c = erts_cmp_flatmap_keys(key,ks[idx-1])) < 0) {
-            idx--;
-        }
+	c = flatmap_key_scan_back(key, ks, &idx);
 
 	if (c == 0) {
 	    /* last compare was equal,
@@ -2192,23 +2368,24 @@ Eterm erts_maps_put(Process *p, Eterm key, Eterm value, Eterm map) {
 	ks = flatmap_get_keys(mp);
 	vs = flatmap_get_values(mp);
 
-	ASSERT(n >= 0);
+	ASSERT(n > 0);
 
-	/* copy map in order */
-	while (n && ((c = erts_cmp_flatmap_keys(*ks, key)) < 0)) {
-	    *shp++ = *ks++;
-	    *hp++  = *vs++;
-	    n--;
+	/* copy map in order, with key in its place */
+	i = n;
+	c = flatmap_key_scan_back(key, ks, &i);
+	ASSERT(c != 0); (void)c;
+
+	for (Sint j = 0; j < i; j++) {
+	    *shp++ = ks[j];
+	    *hp++  = vs[j];
 	}
 
 	*shp++ = key;
 	*hp++  = value;
 
-	ASSERT(n >= 0);
-
-	while(n--) {
-	    *shp++ = *ks++;
-	    *hp++  = *vs++;
+	for (Sint j = i; j < n; j++) {
+	    *shp++ = ks[j];
+	    *hp++  = vs[j];
 	}
 	/* we have one word remaining
 	 * this will work out fine once we get the size word
