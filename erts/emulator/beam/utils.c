@@ -1121,16 +1121,46 @@ erts_destroy_tmp_dsbuf(erts_dsprintf_buf_t *dsbufp)
 
 /* eq and cmp are written as separate functions a eq is a little faster */
 
-/*
- * Test for equality of two terms.
- * Returns 0 if not equal, or a non-zero value otherwise.
- */
-int eq(Eterm a, Eterm b)
+static int eq_with_stack(Eterm a, Eterm b, int n, UWord x, UWord y, UWord z);
+
+/* Saves work for later. Without a stack (with_stack is 0), the comparison
+ * continues in eq_with_stack(), which has one and saves the work there. At
+ * every push site, a and b are already the next terms to compare. */
+#define EQ_PUSH2(X, Y)                                                        \
+    do {                                                                      \
+        if (!with_stack) {                                                    \
+            return eq_with_stack(a, b, 2, (UWord)(X), (UWord)(Y), 0);         \
+        }                                                                     \
+        WSTACK_PUSH2(stack, (X), (Y));                                        \
+    } while (0)
+
+#define EQ_PUSH3(X, Y, Z)                                                     \
+    do {                                                                      \
+        if (!with_stack) {                                                    \
+            return eq_with_stack(a, b, 3, (UWord)(X), (UWord)(Y), (UWord)(Z)); \
+        }                                                                     \
+        WSTACK_PUSH3(stack, (X), (Y), (Z));                                   \
+    } while (0)
+
+/* The comparison itself. Most comparisons never save work for later, so this
+ * is first run without a stack (with_stack is 0), where everything using it
+ * is dead code. Otherwise it runs with a stack (with_stack is 1), starting
+ * by saving the n words x, y, z. */
+static ERTS_FORCE_INLINE int eq_body(Eterm a, Eterm b, const int with_stack,
+                                     int n, UWord x, UWord y, UWord z)
 {
     DECLARE_WSTACK(stack);
     Sint sz;
     Eterm* aa;
     Eterm* bb;
+
+    if (with_stack) {
+        if (n == 3) {
+            WSTACK_PUSH3(stack, x, y, z);
+        } else if (n == 2) {
+            WSTACK_PUSH2(stack, x, y);
+        }
+    }
 
 tailrecur:
     if (is_same(a, b)) goto pop_next;
@@ -1145,9 +1175,14 @@ tailrecur_ne:
 		Eterm atmp = CAR(aval);
 		Eterm btmp = CAR(bval);
 		if (!is_same(atmp,btmp)) {
-		    WSTACK_PUSH2(stack,(UWord) CDR(bval),(UWord) CDR(aval));
+		    Eterm atail = CDR(aval);
+		    Eterm btail = CDR(bval);
+
 		    a = atmp;
 		    b = btmp;
+		    if (!is_same(atail, btail)) {
+		        EQ_PUSH2(btail, atail);
+		    }
 		    goto tailrecur_ne;
 		}
 		atmp = CDR(aval);
@@ -1506,7 +1541,7 @@ term_array: /* arrays in 'aa' and 'bb', length in 'sz' */
 	    goto not_equal;
 	}
 	if (i > 1) { /* push the rest */
-	    WSTACK_PUSH3(stack, i-1, (UWord)(bp+1),
+	    EQ_PUSH3(i-1, (UWord)(bp+1),
 			 ((UWord)(ap+1)) | TAG_PRIMARY_HEADER);
 	    /* We (ab)use TAG_PRIMARY_HEADER to recognize a term_array */
 	}
@@ -1514,7 +1549,7 @@ term_array: /* arrays in 'aa' and 'bb', length in 'sz' */
     }
 
 pop_next:
-    if (!WSTACK_ISEMPTY(stack)) {
+    if (with_stack && !WSTACK_ISEMPTY(stack)) {
 	UWord something  = WSTACK_POP(stack);
 	if (primary_tag((Eterm) something) == TAG_PRIMARY_HEADER) { /* a term_array */
 	    aa = (Eterm*) something;
@@ -1527,12 +1562,36 @@ pop_next:
 	goto tailrecur;
     }
 
-    DESTROY_WSTACK(stack);
+    if (with_stack) {
+        DESTROY_WSTACK(stack);
+    }
     return 1;
 
 not_equal:
-    DESTROY_WSTACK(stack);
+    if (with_stack) {
+        DESTROY_WSTACK(stack);
+    }
     return 0;
+}
+
+#undef EQ_PUSH2
+#undef EQ_PUSH3
+
+/*
+ * Test for equality of two terms.
+ * Returns 0 if not equal, or a non-zero value otherwise.
+ */
+int eq(Eterm a, Eterm b)
+{
+    return eq_body(a, b, 0, 0, 0, 0, 0);
+}
+
+/* Continues a comparison that needs to save work for later: saves the n
+ * words x, y, z, then compares a and b. */
+static ERTS_NOINLINE int eq_with_stack(Eterm a, Eterm b, int n, UWord x,
+                                       UWord y, UWord z)
+{
+    return eq_body(a, b, 1, n, x, y, z);
 }
 
 static
@@ -1654,11 +1713,79 @@ Sint compare_flatmap_atom_keys(const Eterm* a_keys,
 
 Sint erts_cmp_compound(Eterm a, Eterm b, int exact, int eq_only);
 
+/* Compares a bignum with a float, in arithmetic order. This is rare, and
+ * kept out of the general comparison as it needs a buffer on the stack. */
+#define MAX_LOSSLESS_FLOAT ((double)((1LL << 53) - 2))
+#define MIN_LOSSLESS_FLOAT ((double)(((1LL << 53) - 2)*-1))
+#define BIG_ARITY_FLOAT_MAX (1024 / D_EXP) /* arity of max float as a bignum */
+static ERTS_NOINLINE Sint cmp_big_float(Eterm big, double fd)
+{
+    Eterm big_buf[BIG_NEED_SIZE(BIG_ARITY_FLOAT_MAX)];
+    FloatDef f;
+
+    if ((fd < (double) (MAX_SMALL + 1)) && (fd > (double) (MIN_SMALL - 1))) {
+        /* Float is a Sint */
+        return big_sign(big) ? -1 : 1;
+    } else if (big_arity(big) > BIG_ARITY_FLOAT_MAX
+               || pow(2.0,(big_arity(big)-1)*D_EXP) > fabs(fd)) {
+        /* If bignum size shows that it is bigger than the abs float */
+        return big_sign(big) ? -1 : 1;
+    } else if (big_arity(big) < BIG_ARITY_FLOAT_MAX
+               && (pow(2.0,(big_arity(big))*D_EXP)-1.0) < fabs(fd)) {
+        /* If bignum size shows that it is smaller than the abs float */
+        return fd < 0 ? 1 : -1;
+    } else if (fd < MAX_LOSSLESS_FLOAT && fd > MIN_LOSSLESS_FLOAT) {
+        /* Float is within the no loss limit */
+        if (big_to_double(big, &f.fd) < 0) {
+            return big_sign(big) ? -1 : 1;
+        }
+        return erts_float_comp(f.fd, fd);
+    }
+
+    return big_comp(big, double_to_big(fd, big_buf,
+                                       sizeof(big_buf) / sizeof(Eterm)));
+}
+
+static Sint cmp_with_stacks(Eterm a, Eterm b, int exact, int eq_only,
+                            int n, UWord x, UWord y, UWord z);
+
+/* Saves work for later. Without stacks (with_stacks is 0), the comparison
+ * continues in cmp_with_stacks(), which has them and saves the work there.
+ * At every push site, a and b are already the next terms to compare. */
+#define CMP_NEED_STACKS()                                                     \
+    do {                                                                      \
+        if (!with_stacks) {                                                   \
+            return cmp_with_stacks(a, b, exact, eq_only, 0, 0, 0, 0);         \
+        }                                                                     \
+    } while (0)
+#define CMP_PUSH2(X, Y)                                                       \
+    do {                                                                      \
+        if (!with_stacks) {                                                   \
+            return cmp_with_stacks(a, b, exact, eq_only, 2, (UWord)(X),       \
+                                   (UWord)(Y), 0);                            \
+        }                                                                     \
+        WSTACK_PUSH2(stack, (X), (Y));                                        \
+    } while (0)
+#define CMP_PUSH3(X, Y, Z)                                                    \
+    do {                                                                      \
+        if (!with_stacks) {                                                   \
+            return cmp_with_stacks(a, b, exact, eq_only, 3, (UWord)(X),       \
+                                   (UWord)(Y), (UWord)(Z));                   \
+        }                                                                     \
+        WSTACK_PUSH3(stack, (X), (Y), (Z));                                   \
+    } while (0)
+
 /* erts_cmp(Eterm a, Eterm b, int exact)
  * exact = 1 -> term-based compare
  * exact = 0 -> arith-based compare
  */
-Sint erts_cmp_compound(Eterm a, Eterm b, int exact, int eq_only)
+/* The comparison itself. Most comparisons never save work for later, so this
+ * is first run without stacks (with_stacks is 0), where everything using
+ * them is dead code. Otherwise it runs with stacks (with_stacks is 1),
+ * starting by saving the n words x, y, z. */
+static ERTS_FORCE_INLINE Sint cmp_body(Eterm a, Eterm b, int exact,
+                                       int eq_only, const int with_stacks,
+                                       int n, UWord x, UWord y, UWord z)
 {
 #define PSTACK_TYPE struct cmp_map_state
     struct cmp_map_state {
@@ -1725,6 +1852,14 @@ Sint erts_cmp_compound(Eterm a, Eterm b, int exact, int eq_only)
 	}								\
     } while (0)
 
+
+    if (with_stacks) {
+        if (n == 3) {
+            WSTACK_PUSH3(stack, x, y, z);
+        } else if (n == 2) {
+            WSTACK_PUSH2(stack, x, y);
+        }
+    }
 
 bodyrecur:
     j = 0;
@@ -1838,9 +1973,14 @@ tailrecur_ne:
 	    Eterm atmp = CAR(aa);
 	    Eterm btmp = CAR(bb);
 	    if (!is_same(atmp,btmp)) {
-		WSTACK_PUSH2(stack,(UWord) CDR(bb),(UWord) CDR(aa));
+		Eterm atail = CDR(aa);
+		Eterm btail = CDR(bb);
+
 		a = atmp;
 		b = btmp;
+		if (!is_same(atail, btail)) {
+		    CMP_PUSH2(btail, atail);
+		}
 		goto tailrecur_ne;
 	    }
 	    atmp = CDR(aa);
@@ -1945,15 +2085,37 @@ tailrecur_ne:
                     values_a = inst_a->values;
                     values_b = inst_b->values;
 
-                    for (int i = field_count-1; i >= 0; i--) {
-                        a = values_a[unsigned_val(order_a[i])];
-                        b = values_b[unsigned_val(order_b[i])];
-                        if (!is_same(a, b)) {
-                            WSTACK_PUSH3(stack, (UWord)b, (UWord)a,
-                                         OP_ARG_WORD(RECORD_VALUE_PAIR, 0));
+                    {
+                        int first, k;
+
+                        /* Compare the first differing field now, and save
+                         * any other differing fields for later. */
+                        for (first = 0; first < field_count; first++) {
+                            if (!is_same(values_a[unsigned_val(order_a[first])],
+                                         values_b[unsigned_val(order_b[first])])) {
+                                break;
+                            }
                         }
+
+                        if (first == field_count) {
+                            goto pop_next;
+                        }
+
+                        for (k = field_count - 1; k > first; k--) {
+                            Eterm va = values_a[unsigned_val(order_a[k])];
+                            Eterm vb = values_b[unsigned_val(order_b[k])];
+
+                            if (!is_same(va, vb)) {
+                                CMP_NEED_STACKS();
+                                WSTACK_PUSH3(stack, (UWord)vb, (UWord)va,
+                                             OP_ARG_WORD(RECORD_VALUE_PAIR, 0));
+                            }
+                        }
+
+                        a = values_a[unsigned_val(order_a[first])];
+                        b = values_b[unsigned_val(order_b[first])];
+                        goto tailrecur_ne;
                     }
-                    goto pop_next;
                 }
             case (_TAG_HEADER_MAP >> _TAG_PRIMARY_SIZE) :
 		{
@@ -1997,6 +2159,8 @@ tailrecur_ne:
                             int n_atoms;
                             int n_rest;     /* sorted after atoms */
                             int n = 0;
+
+                            CMP_NEED_STACKS();
 
 			    /*
 			     * All keys are sorted in term order except atoms
@@ -2103,6 +2267,7 @@ tailrecur_ne:
                      one lagging behind key-wise.
                 */
 
+                    CMP_NEED_STACKS();
                     sp = PSTACK_PUSH(map_stack);
                     IF_DEBUG(sp->is_hashmap = 1);
                     hashmap_iterator_init(&stack, a, 0);
@@ -2129,18 +2294,14 @@ tailrecur_ne:
 		    FloatDef bf;
 
                     GET_DOUBLE(a, af);
-                    GET_DOUBLE(b, bf);
 
                     if (exact) {
-                        Uint64 sortable_a, sortable_b;
-
-                        sortable_a = erts_float_exact_sortable(&af);
-                        sortable_b = erts_float_exact_sortable(&bf);
-
-                        ON_CMP_GOTO(erts_float_comp(sortable_a, sortable_b));
-                    } else {
-                        ON_CMP_GOTO(erts_float_comp(af.fd, bf.fd));
+                        ON_CMP_GOTO(erts_cmp_float_exact(
+                                        erts_float_exact_sortable(&af), b));
                     }
+
+                    GET_DOUBLE(b, bf);
+                    ON_CMP_GOTO(erts_float_comp(af.fd, bf.fd));
 		}
 	    case (_TAG_HEADER_POS_BIG >> _TAG_PRIMARY_SIZE):
 	    case (_TAG_HEADER_NEG_BIG >> _TAG_PRIMARY_SIZE):
@@ -2264,30 +2425,7 @@ tailrecur_ne:
 
 	    ref_common:
 		CMP_NODES(anode, bnode);
-
-		ASSERT(alen > 0 && blen > 0);
-		if (alen != blen) {
-		    if (alen > blen) {
-			do {
-			    if (anum[alen - 1] != 0)
-				RETURN_NEQ(1);
-			    alen--;
-			} while (alen > blen);
-		    }
-		    else {
-			do {
-			    if (bnum[blen - 1] != 0)
-				RETURN_NEQ(-1);
-			    blen--;
-			} while (alen < blen);
-		    }
-		}
-
-		ASSERT(alen == blen);
-		for (i = (Sint) alen - 1; i >= 0; i--)
-		    if (anum[i] != bnum[i])
-			RETURN_NEQ(anum[i] < bnum[i] ? -1 : 1);
-		goto pop_next;
+		ON_CMP_GOTO(erts_cmp_ref_numbers(anum, alen, bnum, blen));
 	    case (_TAG_HEADER_EXTERNAL_REF >> _TAG_PRIMARY_SIZE):
 		if (is_internal_ref(b)) {
 		    bnode = erts_this_node;
@@ -2318,24 +2456,10 @@ tailrecur_ne:
 		} else {
                     Uint a_offset, a_size;
                     byte *a_base;
-                    Uint b_offset, b_size;
-                    byte *b_base;
-                    int cmp;
 
                     ERTS_GET_BITSTRING(a, a_base, a_offset, a_size);
-                    ERTS_GET_BITSTRING(b, b_base, b_offset, b_size);
-
-                    if (!eq_only || a_size == b_size) {
-                        cmp = erts_cmp_bits(a_base, a_offset,
-                                            b_base, b_offset,
-                                            MIN(a_size, b_size));
-                        if (cmp != 0) {
-                            RETURN_NEQ(cmp);
-                        }
-                    }
-
-                    cmp = a_size < b_size ? -1 : (a_size == b_size ? 0 : 1);
-                    ON_CMP_GOTO(cmp);
+                    ON_CMP_GOTO(erts_cmp_bitstrings(a_base, a_offset, a_size,
+                                                    b, eq_only));
                 }
             }
         }
@@ -2349,13 +2473,8 @@ tailrecur_ne:
 
     {
 	FloatDef f1, f2;
-	Eterm big;
 	Eterm aw = a;
 	Eterm bw = b;
-#define MAX_LOSSLESS_FLOAT ((double)((1LL << 53) - 2))
-#define MIN_LOSSLESS_FLOAT ((double)(((1LL << 53) - 2)*-1))
-#define BIG_ARITY_FLOAT_MAX (1024 / D_EXP) /* arity of max float as a bignum */
-	Eterm big_buf[BIG_NEED_SIZE(BIG_ARITY_FLOAT_MAX)];
 
 	b_tag = tag_val_def(bw);
 
@@ -2404,29 +2523,7 @@ tailrecur_ne:
 	case BIG_FLOAT:
 	    if (exact) goto exact_fall_through;
 	    GET_DOUBLE(bw, f2);
-	    if ((f2.fd < (double) (MAX_SMALL + 1))
-		    && (f2.fd > (double) (MIN_SMALL - 1))) {
-		/* Float is a Sint */
-		j = big_sign(aw) ? -1 : 1;
-	    } else if (big_arity(aw) > BIG_ARITY_FLOAT_MAX
-		       || pow(2.0,(big_arity(aw)-1)*D_EXP) > fabs(f2.fd)) {
-		/* If bignum size shows that it is bigger than the abs float */
-		j = big_sign(aw) ? -1 : 1;
-	    } else if (big_arity(aw) < BIG_ARITY_FLOAT_MAX
-		       && (pow(2.0,(big_arity(aw))*D_EXP)-1.0) < fabs(f2.fd)) {
-		/* If bignum size shows that it is smaller than the abs float */
-		j = f2.fd < 0 ? 1 : -1;
-	    } else if (f2.fd < MAX_LOSSLESS_FLOAT && f2.fd > MIN_LOSSLESS_FLOAT) {
-		/* Float is within the no loss limit */
-		if (big_to_double(aw, &f1.fd) < 0) {
-		    j = big_sign(aw) ? -1 : 1;
-		} else {
-		    j = erts_float_comp(f1.fd, f2.fd);
-		}
-	    } else {
-		big = double_to_big(f2.fd, big_buf, sizeof(big_buf)/sizeof(Eterm));
-		j = big_comp(aw, big);
-	    }
+	    j = cmp_big_float(aw, f2.fd);
 	    if (_NUMBER_CODE(a_tag, b_tag) == FLOAT_BIG) {
 		j = -j;
 	    }
@@ -2483,8 +2580,7 @@ term_array: /* arrays in 'aa' and 'bb', length in 'i' */
 		    goto not_equal;
 		}
 	    } else {
-		WSTACK_PUSH3(stack, (UWord)bb, (UWord)aa,
-                             OP_ARG_WORD(TERM_ARRAY_OP,i));
+		CMP_PUSH3((UWord)bb, (UWord)aa, OP_ARG_WORD(TERM_ARRAY_OP,i));
 		goto tailrecur_ne;
 	    }
 	}
@@ -2494,7 +2590,7 @@ term_array: /* arrays in 'aa' and 'bb', length in 'i' */
     goto tailrecur;
 
 pop_next:
-    if (!WSTACK_ISEMPTY(stack)) {
+    if (with_stacks && !WSTACK_ISEMPTY(stack)) {
 	UWord something = WSTACK_POP(stack);
         struct cmp_map_state* sp;
 	if (primary_tag((Eterm) something) == TAG_PRIMARY_HEADER) { /* an operation */
@@ -2732,23 +2828,45 @@ pop_next:
 	goto tailrecur;
     }
 
-    ASSERT(PSTACK_IS_EMPTY(map_stack));
-    PSTACK_DESTROY(map_stack);
-    WSTACK_DESTROY(stack);
-    WSTACK_DESTROY(b_stack);
+    if (with_stacks) {
+        ASSERT(PSTACK_IS_EMPTY(map_stack));
+        PSTACK_DESTROY(map_stack);
+        WSTACK_DESTROY(stack);
+        WSTACK_DESTROY(b_stack);
+    }
     return 0;
 
 not_equal:
-    if (!PSTACK_IS_EMPTY(map_stack) && !eq_only) {
-        WSTACK_ROLLBACK(stack, PSTACK_TOP(map_stack)->wstack_rollback);
-        goto pop_next;
+    if (with_stacks) {
+        if (!PSTACK_IS_EMPTY(map_stack) && !eq_only) {
+            WSTACK_ROLLBACK(stack, PSTACK_TOP(map_stack)->wstack_rollback);
+            goto pop_next;
+        }
+        PSTACK_DESTROY(map_stack);
+        WSTACK_DESTROY(stack);
+        WSTACK_DESTROY(b_stack);
     }
-    PSTACK_DESTROY(map_stack);
-    WSTACK_DESTROY(stack);
-    WSTACK_DESTROY(b_stack);
     return j;
 
 #undef CMP_NODES
+}
+
+#undef CMP_NEED_STACKS
+#undef CMP_PUSH2
+#undef CMP_PUSH3
+
+Sint erts_cmp_compound(Eterm a, Eterm b, int exact, int eq_only)
+{
+    return cmp_body(a, b, exact, eq_only, 0, 0, 0, 0, 0);
+}
+
+/* Continues a comparison that needs to save work for later: saves the n
+ * words x, y, z, then compares a and b. */
+static ERTS_NOINLINE Sint cmp_with_stacks(Eterm a, Eterm b, int exact,
+                                          int eq_only, int n, UWord x,
+                                          UWord y, UWord z)
+{
+    return cmp_body(a, b, exact, eq_only, 1, n, x, y, z);
 }
 
 
