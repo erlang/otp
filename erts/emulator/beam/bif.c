@@ -369,8 +369,10 @@ static BIF_RETTYPE link_opt(Process *c_p, Eterm other, Eterm opts)
             erts_de_runlock(dep);
 
             code = erts_dsig_send_link(&ctx, c_p->common.id, other);
-            if (code == ERTS_DSIG_SEND_YIELD)
+            if (code == ERTS_DSIG_SEND_YIELD) {
+                erts_dsig_ctx_fini(&ctx);
                 ERTS_BIF_YIELD_RETURN(c_p, am_true);
+            }
             ASSERT(code == ERTS_DSIG_SEND_OK);
             break;
         }
@@ -389,6 +391,8 @@ static BIF_RETTYPE link_opt(Process *c_p, Eterm other, Eterm opts)
             erts_link_release(rlnk);
 
         elnk->unlinking = 0;
+
+        erts_dsig_ctx_fini(&ctx);
 
         goto done;
     }
@@ -586,6 +590,8 @@ demonitor(Process *c_p, Eterm ref, Eterm *multip)
            erts_monitor_release(&mdp->u.target);
 
        erts_monitor_release(mon);
+       erts_dsig_ctx_fini(&ctx);
+
        return code == ERTS_DSIG_SEND_YIELD ? am_yield : am_true;
    }
 
@@ -864,6 +870,8 @@ static BIF_RETTYPE monitor(Process *c_p, Eterm type, Eterm target,
                 break;
             }
 
+            erts_dsig_ctx_fini(&ctx);
+
             if (byname)
                 erts_deref_dist_entry(dep);
 
@@ -1004,7 +1012,7 @@ BIF_RETTYPE spawn_link_3(BIF_ALIST_3)
 {
     ErlSpawnOpts so;
     Eterm pid;
-    Eterm tmp_heap[2];
+    DeclareUseTmpHeapProc(tmp_heap, 2, BIF_P);
 
     ERTS_SET_DEFAULT_SPAWN_OPTS(&so);
 
@@ -1012,6 +1020,9 @@ BIF_RETTYPE spawn_link_3(BIF_ALIST_3)
     so.opts = CONS(&tmp_heap[0], am_link, so.opts);
 
     pid = erl_create_process(BIF_P, BIF_ARG_1, BIF_ARG_2, BIF_ARG_3, &so);
+
+    UnUseTmpHeapProc(tmp_heap, BIF_P);
+
     if (is_non_value(pid)) {
 	BIF_ERROR(BIF_P, so.error_code);
     } else {
@@ -1299,6 +1310,7 @@ BIF_RETTYPE unlink_1(BIF_ALIST_1)
         Uint64 unlink_id;
 	int code;
 	ErtsDSigSendContext ctx;
+        BIF_RETTYPE retval;
 
 	dep = external_pid_dist_entry(BIF_ARG_1);
 	if (dep == erts_this_dist_entry)
@@ -1324,8 +1336,9 @@ BIF_RETTYPE unlink_1(BIF_ALIST_1)
 				 ERTS_DSP_NO_LOCK, 0, 1, 0);
 	switch (code) {
 	case ERTS_DSIG_PREP_NOT_ALIVE:
-	case ERTS_DSIG_PREP_NOT_CONNECTED:
-	    BIF_RET(am_true);
+        case ERTS_DSIG_PREP_NOT_CONNECTED:
+            ERTS_BIF_PREP_RET(retval, am_true);
+            break;
 	case ERTS_DSIG_PREP_PENDING:
 	case ERTS_DSIG_PREP_CONNECTED:
             /*
@@ -1335,16 +1348,20 @@ BIF_RETTYPE unlink_1(BIF_ALIST_1)
             if (elnk->dist->connection_id == ctx.connection_id) {
                 code = erts_dsig_send_unlink(&ctx, BIF_P->common.id, BIF_ARG_1,
                                              unlink_id);
-                if (code == ERTS_DSIG_SEND_YIELD)
-                    ERTS_BIF_YIELD_RETURN(BIF_P, am_true);
+                if (code == ERTS_DSIG_SEND_YIELD) {
+                    ERTS_BIF_PREP_YIELD_RETURN(retval, BIF_P, am_true);
+                    break;
+                }
             }
+            ERTS_BIF_PREP_RET(retval, am_true);
             break;
 	default:
 	    ASSERT(! "Invalid dsig prepare result");
-	    BIF_ERROR(BIF_P, EXC_INTERNAL_ERROR);
+            ERTS_BIF_PREP_ERROR(retval, BIF_P, EXC_INTERNAL_ERROR);
 	}
+        erts_dsig_ctx_fini(&ctx);
 
-        BIF_RET(am_true);
+        return retval;
     }
 
     if (is_external_port(BIF_ARG_1)
@@ -1852,6 +1869,7 @@ static BIF_RETTYPE send_exit_signal_bif(Process *c_p, Eterm id, Eterm reason,
                  ERTS_BIF_PREP_ERROR(ret_val, c_p, EXC_INTERNAL_ERROR);
                  break;
              }
+             erts_dsig_ctx_fini(&ctx);
          }
      }
      else if (is_external_port(id)) {
@@ -2451,6 +2469,8 @@ static Sint remote_send(Process *p, DistEntry *dep,
 	if (ERTS_PROC_GET_SAVED_CALLS_BUF(p))
 	    save_calls(p, &exp_send);
     }
+
+    erts_dsig_ctx_fini(&ctx);
 
     return res;
 }
@@ -4694,7 +4714,7 @@ BIF_RETTYPE list_to_port_1(BIF_ALIST_1)
       etp->header = make_external_port_header();
       etp->next = MSO(BIF_P).first;
       etp->node = enp;
-#ifdef ARCH_64
+#if ERTS_SIZEOF_ETERM == 8
       etp->data.port.id = num;
 #else
       etp->data.port.low = (Uint32) (num & 0xffffffff);
@@ -4816,7 +4836,7 @@ BIF_RETTYPE list_to_ref_1(BIF_ALIST_1)
 	  goto bad;
       
       hsz = EXTERNAL_THING_HEAD_SIZE;
-#if defined(ARCH_64)
+#if ERTS_SIZEOF_ETERM == 8
       hsz += n/2 + 1;
 #else
       hsz += n;
@@ -4828,7 +4848,7 @@ BIF_RETTYPE list_to_ref_1(BIF_ALIST_1)
                                      make_boxed(&etp->header));
       ASSERT(enp != erts_this_node);
 
-#if defined(ARCH_64)
+#if ERTS_SIZEOF_ETERM == 8
       etp->header = make_external_ref_header(n/2 + 1);
 #else
       etp->header = make_external_ref_header(n);
@@ -4836,7 +4856,7 @@ BIF_RETTYPE list_to_ref_1(BIF_ALIST_1)
       etp->next = BIF_P->off_heap.first;
       etp->node = enp;
       i = 0;
-#if defined(ARCH_64)
+#if ERTS_SIZEOF_ETERM == 8
       etp->data.ui32[i++] = n;
 #endif
       for (j = 0; j < n; j++) {
@@ -4995,6 +5015,8 @@ BIF_RETTYPE erts_internal_group_leader_2(BIF_ALIST_2)
 	DistEntry *dep;
 	int code;
 	ErtsDSigSendContext ctx;
+        BIF_RETTYPE retval;
+
 	dep = external_pid_dist_entry(BIF_ARG_2);
 	ERTS_ASSERT(dep);
 	if(dep == erts_this_dist_entry)
@@ -5005,16 +5027,23 @@ BIF_RETTYPE erts_internal_group_leader_2(BIF_ALIST_2)
 	switch (code) {
 	case ERTS_DSIG_PREP_NOT_ALIVE:
 	case ERTS_DSIG_PREP_NOT_CONNECTED:
-	    BIF_RET(am_true);
-	case ERTS_DSIG_PREP_PENDING:
+            ERTS_BIF_PREP_RET(retval, am_true);
+            break;
+        case ERTS_DSIG_PREP_PENDING:
 	case ERTS_DSIG_PREP_CONNECTED:
 	    code = erts_dsig_send_group_leader(&ctx, BIF_ARG_1, BIF_ARG_2);
-	    if (code == ERTS_DSIG_SEND_YIELD)
-		ERTS_BIF_YIELD_RETURN(BIF_P, am_true);
-	    BIF_RET(am_true);
+            if (code == ERTS_DSIG_SEND_YIELD) {
+                ERTS_BIF_PREP_YIELD_RETURN(retval, BIF_P, am_true);
+            } else {
+                ERTS_BIF_PREP_RET(retval, am_true);
+            }
+            break;
 	default:
 	    ERTS_ASSERT(! "Invalid dsig prepare result");
 	}
+        erts_dsig_ctx_fini(&ctx);
+
+        return retval;
     }
 
     BIF_RET(am_badarg);
@@ -5391,11 +5420,11 @@ BIF_RETTYPE phash_2(BIF_ALIST_2)
 	 * XXX In this case, there will still be a ArithAlloc() in erts_mixed_plus().
 	 */
 	BIF_RET(erts_mixed_plus(BIF_P,
-				erts_make_integer(hash, BIF_P),
+                                erts_make_uword(hash, BIF_P),
 				make_small(1)));
     }
 
-    BIF_RET(erts_make_integer(final_hash, BIF_P));
+    BIF_RET(erts_make_uword(final_hash, BIF_P));
 }
 
 BIF_RETTYPE phash2_1(BIF_ALIST_1)
@@ -5439,7 +5468,7 @@ BIF_RETTYPE phash2_2(BIF_ALIST_2)
     /*
      * Return either a small or a big. Use the heap for bigs if there is room.
      */
-#if defined(ARCH_64)
+#if ERTS_SIZEOF_ETERM == 8
     BIF_RET(make_small(final_hash));
 #else
     if (IS_USMALL(0, final_hash)) {

@@ -40,6 +40,14 @@
 #include "big.h"
 #include "atom.h"
 
+#if !HEAP_ON_C_STACK
+#  define DECLARE_TMP(VariableName,N,P)  \
+     Eterm *VariableName = (((P)->scheduler_data->erl_arith_tmp_heap) + (2 * N))
+#else
+#  define DECLARE_TMP(VariableName,N,P) \
+     Eterm VariableName[2]
+#endif
+
 static ERTS_INLINE void maybe_shrink(Process* p, Eterm* hp, Eterm res, Uint alloc)
 {
     Uint actual;
@@ -191,7 +199,7 @@ erts_shift(Process* p, Eterm arg1, Eterm arg2, int right)
 {
     Sint i;
     Sint ires;
-    Eterm tmp_big1[2];
+    DECLARE_TMP(tmp_big1,0,p);
     Eterm* bigp;
     Uint need;
 
@@ -357,7 +365,8 @@ BIF_RETTYPE bnot_1(BIF_ALIST_1)
 Eterm
 erts_mixed_plus(Process* p, Eterm arg1, Eterm arg2)
 {
-    Eterm tmp_big1[2], tmp_big2[2];
+    DECLARE_TMP(tmp_big1,0,p);
+    DECLARE_TMP(tmp_big2,1,p);
     Eterm res;
     Eterm hdr;
     FloatDef f1, f2;
@@ -539,8 +548,10 @@ erts_unary_minus(Process* p, Eterm arg)
         switch ((hdr & _TAG_HEADER_MASK) >> _TAG_PRIMARY_SIZE) {
         case (_TAG_HEADER_POS_BIG >> _TAG_PRIMARY_SIZE):
         case (_TAG_HEADER_NEG_BIG >> _TAG_PRIMARY_SIZE): {
-            Eterm zero_buf[2] = {make_pos_bignum_header(1), 0};
+            DECLARE_TMP(zero_buf,0,p);
             Eterm zero = make_big(zero_buf);
+            zero_buf[0] = make_pos_bignum_header(1);
+            zero_buf[1] = 0;
             sz = big_size(arg);
             need_heap = BIG_NEED_SIZE(sz);
             hp = HeapFragOnlyAlloc(p, need_heap);
@@ -570,7 +581,8 @@ erts_unary_minus(Process* p, Eterm arg)
 Eterm
 erts_mixed_minus(Process* p, Eterm arg1, Eterm arg2)
 {
-    Eterm tmp_big1[2], tmp_big2[2];
+    DECLARE_TMP(tmp_big1,0,p);
+    DECLARE_TMP(tmp_big2,1,p);
     Eterm hdr;
     Eterm res;
     FloatDef f1, f2;
@@ -715,7 +727,8 @@ erts_mixed_minus(Process* p, Eterm arg1, Eterm arg2)
 Eterm
 erts_mixed_times(Process* p, Eterm arg1, Eterm arg2)
 {
-    Eterm tmp_big1[2], tmp_big2[2];
+    DECLARE_TMP(tmp_big1,0,p);
+    DECLARE_TMP(tmp_big2,1,p);
     Eterm hdr;
     Eterm res;
     FloatDef f1, f2;
@@ -739,7 +752,7 @@ erts_mixed_times(Process* p, Eterm arg1, Eterm arg2)
 		    } else if (arg2 == SMALL_ONE) {
 			return(arg1);
 		    } else {
-                        Eterm big_res[3];
+                        DeclareUseTmpHeapProc(big_res,3,p);
 
 			/*
 			 * The following code is optimized for the case that
@@ -747,9 +760,7 @@ erts_mixed_times(Process* p, Eterm arg1, Eterm arg2)
 			 * in practice).
 			 */
 			res = small_times(signed_val(arg1), signed_val(arg2), big_res);
-			if (is_small(res)) {
-			    return res;
-			} else {
+                        if (is_not_small(res)) {
 			    /*
 			     * The result is a big number.
 			     * Allocate a heap fragment and copy the result.
@@ -769,8 +780,9 @@ erts_mixed_times(Process* p, Eterm arg1, Eterm arg2)
 			    if (arity > 1) {
 				*hp = big_res[2];
 			    }
-			    return res;
 			}
+                        UnUseTmpHeapProc(big_res,p);
+                        return res;
 		    }
 		default:
 		badarith:
@@ -918,9 +930,9 @@ erts_mixed_times(Process* p, Eterm arg1, Eterm arg2)
 Eterm
 erts_mul_add(Process* p, Eterm arg1, Eterm arg2, Eterm arg3, Eterm* pp)
 {
-    Eterm tmp_big1[2];
-    Eterm tmp_big2[2];
-    Eterm tmp_big3[2];
+    DECLARE_TMP(tmp_big1,0,p);
+    DECLARE_TMP(tmp_big2,1,p);
+    DECLARE_TMP(tmp_big3,2,p);
     Eterm hdr;
     Eterm res;
     Eterm big_arg1, big_arg2, big_arg3;
@@ -1174,7 +1186,8 @@ int erts_int_div_rem(Process* p, Eterm arg1, Eterm arg2, Eterm *q, Eterm *r)
     Eterm quotient, remainder;
     Eterm lhs, rhs;
     int cmp;
-    Eterm tmp_big1[2], tmp_big2[2];
+    DECLARE_TMP(tmp_big1,0,p);
+    DECLARE_TMP(tmp_big2,1,p);
 
     lhs = arg1;
     rhs = arg2;
@@ -1251,7 +1264,8 @@ int erts_int_div_rem(Process* p, Eterm arg1, Eterm arg2, Eterm *q, Eterm *r)
 
 Eterm erts_band(Process* p, Eterm arg1, Eterm arg2)
 {
-    Eterm tmp_big1[2], tmp_big2[2];
+    DECLARE_TMP(tmp_big1,0,p);
+    DECLARE_TMP(tmp_big2,1,p);
     Eterm* hp;
     int need;
 
@@ -1279,7 +1293,8 @@ Eterm erts_band(Process* p, Eterm arg1, Eterm arg2)
 
 Eterm erts_bor(Process* p, Eterm arg1, Eterm arg2)
 {
-    Eterm tmp_big1[2], tmp_big2[2];
+    DECLARE_TMP(tmp_big1,0,p);
+    DECLARE_TMP(tmp_big2,1,p);
     Eterm* hp;
     int need;
 
@@ -1307,7 +1322,8 @@ Eterm erts_bor(Process* p, Eterm arg1, Eterm arg2)
 
 Eterm erts_bxor(Process* p, Eterm arg1, Eterm arg2)
 {
-    Eterm tmp_big1[2], tmp_big2[2];
+    DECLARE_TMP(tmp_big1,0,p);
+    DECLARE_TMP(tmp_big2,1,p);
     Eterm* hp;
     int need;
 
@@ -1410,11 +1426,15 @@ BIF_RETTYPE integer_signed_width_1(BIF_ALIST_1)
 static inline unsigned count_trailing_zeros_digit(ErtsDigit d)
 {
 #if ERTS_AT_LEAST_GCC_VSN__(3, 4, 0) || __has_builtin(__builtin_ctzll)
-#if (SIZEOF_VOID_P == 8)
-    return __builtin_ctzll((unsigned long long)d);
-#else
+# if ERTS_SIZEOF_ETERM == SIZEOF_INT
     return __builtin_ctz((unsigned int)d);
-#endif
+# elif ERTS_SIZEOF_ETERM == SIZEOF_LONG
+    return __builtin_ctzl((unsigned long)d);
+# elif ERTS_SIZEOF_ETERM == SIZEOF_LONG_LONG
+    return __builtin_ctzll((unsigned long long)d);
+# else
+#   error "No builtin_ctz variant found"
+# endif
 #else
     unsigned res = 0;
     while ((d & 1) == 0) { res++; d >>= 1; }
@@ -1471,11 +1491,15 @@ erts_ctz(Eterm arg)
 static inline unsigned popcount_digit_local(ErtsDigit d)
 {
 #if ERTS_AT_LEAST_GCC_VSN__(3, 4, 0) || __has_builtin(__builtin_popcountll)
-#if (SIZEOF_VOID_P == 8)
-    return __builtin_popcountll((unsigned long long)d);
-#else
+# if (ERTS_SIZEOF_ETERM == SIZEOF_INT)
     return __builtin_popcount((unsigned int)d);
-#endif
+# elif (ERTS_SIZEOF_ETERM == SIZEOF_LONG)
+    return __builtin_popcountl((unsigned long)d);
+# elif (ERTS_SIZEOF_ETERM == SIZEOF_LONG_LONG)
+    return __builtin_popcountll((unsigned long long)d);
+# else
+#   error "No builtin_popcount variant found"
+# endif
 #else
     unsigned cnt = 0;
     while (d) {
@@ -1527,19 +1551,23 @@ erts_popcount(Eterm arg)
 
 /* Helper: count setleading zeros in a big digit (limb) */
 static inline unsigned clz_digit_local(ErtsDigit d)
-  {
-  #if ERTS_AT_LEAST_GCC_VSN__(3, 4, 0) || __has_builtin(__builtin_clzll)
-  #if (SIZEOF_VOID_P == 8)
-      return __builtin_clzll((unsigned long long)d);
-  #else
-      return __builtin_clz((unsigned int)d);
-  #endif
-  #else
-      unsigned res = 0;
-      while ((d & ((ErtsDigit)1 << (D_EXP-1))) == 0) { res++; d <<= 1; }
-      return res;
-  #endif
-  }
+{
+#if ERTS_AT_LEAST_GCC_VSN__(3, 4, 0) || __has_builtin(__builtin_clzll)
+# if (ERTS_SIZEOF_ETERM == SIZEOF_INT)
+    return __builtin_clz((unsigned int)d);
+# elif (ERTS_SIZEOF_ETERM == SIZEOF_LONG)
+    return __builtin_clzl((unsigned long)d);
+# elif (ERTS_SIZEOF_ETERM == SIZEOF_LONG_LONG)
+    return __builtin_clzll((unsigned long long)d);
+# else
+#   error "No builtin_clz variant found"
+# endif
+#else
+    unsigned res = 0;
+    while ((d & ((ErtsDigit)1 << (D_EXP-1))) == 0) { res++; d <<= 1; }
+    return res;
+#endif
+}
 
 Eterm
 erts_unsigned_width(Eterm arg)
