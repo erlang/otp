@@ -3004,7 +3004,8 @@ int enif_monitor_process(
 Starts monitoring a process from a resource. When a process is monitored, a
 process exit results in a call to the provided
 [`down`](erl_nif.md#ErlNifResourceDown) callback associated with the resource
-type.
+type. If a resource type takeover removes the callback, a monitor that
+triggers while the callback is absent is removed without a call.
 
 Argument `obj` is pointer to the resource to hold the monitor and `*target_pid`
 identifies the local process to be monitored.
@@ -3021,7 +3022,8 @@ Argument `caller_env` is the environment of the calling thread
 [callback](erl_nif.md#callback_env) environment) or `NULL` if calling from a
 custom thread not spawned by ERTS.
 
-Returns `0` on success, < 0 if no `down` callback is provided, and > 0 if the
+Returns `0` on success, < 0 if the resource type currently has no `down`
+callback or the resource was allocated without one, and > 0 if the
 process is no longer alive or if `target_pid` is
 [undefined](erl_nif.md#enif_set_pid_undefined).
 
@@ -3168,6 +3170,12 @@ callbacks [`load`](erl_nif.md#load) and [`upgrade`](erl_nif.md#upgrade). The
 resource type is only created or taken over if the calling `load`/`upgrade`
 function returns successfully.
 
+This function returns `NULL` when taking over a resource type that has a
+[`stop`](erl_nif.md#ErlNifResourceStop) callback. Use
+[`enif_open_resource_type_x`](erl_nif.md#enif_open_resource_type_x) or
+[`enif_init_resource_type`](erl_nif.md#enif_init_resource_type) to supply the
+callback for the takeover.
+
 See also [`enif_open_resource_type_x`](erl_nif.md#enif_open_resource_type_x).
 
 Available since OTP R13B04
@@ -3192,6 +3200,11 @@ Argument `init` is a pointer to an
 [`ErlNifResourceTypeInit`](erl_nif.md#ErlNifResourceTypeInit) structure that
 contains the function pointers for destructor, down and stop callbacks for the
 resource type.
+
+When taking over a resource type with a
+[`stop`](erl_nif.md#ErlNifResourceStop) callback, `init->stop` must be non-`NULL`.
+Otherwise the function returns `NULL`. The callback is needed to close events
+passed to [`enif_select`](erl_nif.md#enif_select) before the takeover.
 
 > #### Note {: .info }
 >
@@ -3224,7 +3237,10 @@ contains the callback function pointers `dtor`, `down`, `stop` and the new
 `dyncall`. The struct also contains the field `members` that must be set to the
 number of initialized callbacks counted from the top of the struct. For example,
 to initialize all callbacks including `dyncall`, `members` should be set to 4.
-All callbacks are optional and may be set to `NULL`.
+All callbacks are optional when creating a resource type. When taking over a
+type with a [`stop`](erl_nif.md#ErlNifResourceStop) callback, `members` must
+include `stop` and `init->stop` must be non-`NULL`. Otherwise the function
+returns `NULL`.
 
 Available since OTP 24.0
 
