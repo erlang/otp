@@ -515,8 +515,16 @@ verify_signature(?TLS_1_3, Msg, {_, mldsa65}, Signature,
 verify_signature(?TLS_1_3, Msg, {_, mldsa87}, Signature,
                  {?'id-ml-dsa-87', #'ML-DSAPublicKey'{algorithm = mldsa87} = PubKey,_}) ->
     public_key:verify(Msg, none, Signature, PubKey);
-verify_signature(?TLS_1_3, Msg, {_ , slhdsa}, Signature, {_, #'SLH-DSAPublicKey'{} = PubKey,_}) ->
+verify_signature(?TLS_1_3, Msg, {Scheme, slhdsa}, Signature,
+                 {_, #'SLH-DSAPublicKey'{algorithm = Scheme} = PubKey, _}) ->
+    %% RFC 8446 4.4.3: the signature scheme must be compatible with the
+    %% key in the end-entity certificate. Each SLH-DSA signature scheme
+    %% names one parameter set, so it must equal the parameter set of
+    %% the certificate key.
     public_key:verify(Msg, none, Signature, PubKey);
+verify_signature(?TLS_1_3, _Msg, {_, slhdsa}, _Signature, {_, #'SLH-DSAPublicKey'{}, _}) ->
+    %% Announced SLH-DSA scheme does not match the certificate key.
+    false;
 verify_signature(?TLS_1_3, Msg, {_, eddsa}, Signature, {?'id-Ed25519', PubKey, PubKeyParams}) ->
     public_key:verify(Msg, none, Signature, {PubKey, PubKeyParams});
 verify_signature(?TLS_1_3, Msg, {_, eddsa}, Signature, {?'id-Ed448', PubKey, PubKeyParams}) ->
