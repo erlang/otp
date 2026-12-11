@@ -1860,6 +1860,16 @@ try_catch(Config) when is_list(Config) ->
 		"                      catch error:undefined -> 5 "
 		"                      after put(try_catch, 6) end end, "
 		"      get(try_catch) end. ", 6),
+    %% Variables bound inside try or catch are not exported
+    check(fun() -> X = try Y = 1, Y after ok end, X end,
+          "X = try Y = 1, Y after ok end, X.", 1, ['X'], none, none),
+    check(fun() -> X = try Y = 1, Y of Z -> Z + 1 catch _:_ -> 0 end, X end,
+          "X = try Y = 1, Y of Z -> Z + 1 catch _:_ -> 0 end, X.",
+          2, ['X'], none, none),
+    check(fun() -> X = try throw(a) catch throw:T -> T end, X end,
+          "X = try throw(a) catch throw:T -> T end, X.", a, ['X'], none, none),
+    check(fun() -> X = (catch begin Y = 1, Y end), X end,
+          "X = (catch begin Y = 1, Y end), X.", 1, ['X'], none, none),
     ok.
 
 
@@ -2161,6 +2171,9 @@ eep49(Config) when is_list(Config) ->
           error),
     error_check("maybe ok ?= simply_wrong else {error,_} -> error end.",
                 {else_clause,simply_wrong}),
+    %% Variables bound inside else are not exported
+    check(fun() -> X = maybe ok ?= other else E -> E end, X end,
+          "X = maybe ok ?= other else E -> E end, X.", other, ['X'], none, none),
     ok.
 
 %% GH-6348/OTP-18297: Lift restrictions for matching of binaries and maps.

@@ -778,8 +778,9 @@ expr({call,Anno,Func0,As0}, Bs0, Lf, Ef, RBs, FUVs) -> % function or {Mod,Fun}
     end;
 expr({'catch',_,Expr}, Bs0, Lf, Ef, RBs, FUVs) ->
     try expr(Expr, Bs0, Lf, Ef, none, FUVs) of
-        {value,V,Bs} ->
-            ret_expr(V, Bs, RBs)
+        %% Variables bound inside catch are unsafe outside of it
+        {value,V,_Bs} ->
+            ret_expr(V, Bs0, RBs)
     catch
         throw:Term ->
             ret_expr(Term, Bs0, RBs);
@@ -803,9 +804,14 @@ expr({'maybe',Anno,Es,{'else',_,Cs}}, Bs0, Lf, Ef, RBs, FUVs) ->
         {success,Val} ->
             ret_expr(Val, Bs0, RBs);
         {failure,Val} ->
+            %% Variables bound in else clauses are not exported
+            NRBs = if
+                       RBs =:= none -> Bs0;
+                       true -> RBs
+                   end,
             case match_clause(Cs, [Val], Bs0, Lf, Ef) of
                 {B, Bs} ->
-                    exprs(B, Bs, Lf, Ef, RBs, FUVs);
+                    exprs(B, Bs, Lf, Ef, NRBs, FUVs);
                 nomatch ->
                     apply_error({else_clause,Val}, ?STACKTRACE, Anno, Bs0, Ef, RBs)
             end
@@ -1687,13 +1693,19 @@ if_clauses([], Anno, Bs, _Lf, Ef, RBs, _FUVs) ->
 
 try_clauses(B, Cases, Catches, AB, Anno, Bs, Lf, Ef, RBs, FUVs) ->
     check_stacktrace_vars(Catches, Anno, Bs, Ef, RBs),
+    %% Variables bound inside try are unsafe outside of it,
+    %% so we return the bindings from before the try.
+    NRBs = if
+               RBs =:= none -> Bs;
+               true -> RBs
+           end,
     try exprs(B, Bs, Lf, Ef, none, FUVs) of
-	{value,V,Bs1} when Cases =:= [] ->
-	    ret_expr(V, Bs1, RBs);
+        {value,V,_Bs1} when Cases =:= [] ->
+            ret_expr(V, Bs, NRBs);
 	{value,V,Bs1} ->
 	    case match_clause(Cases, [V], Bs1, Lf, Ef) of
 		{B2,Bs2} ->
-		    exprs(B2, Bs2, Lf, Ef, RBs, FUVs);
+                    exprs(B2, Bs2, Lf, Ef, NRBs, FUVs);
 		nomatch ->
                     apply_error({try_clause, V}, ?STACKTRACE, Anno, Bs, Ef, RBs)
 	    end
@@ -1704,7 +1716,7 @@ try_clauses(B, Cases, Catches, AB, Anno, Bs, Lf, Ef, RBs, FUVs) ->
             V = {Class,Reason,Stacktrace},
 	    case match_clause(Catches, [V], Bs, Lf, Ef) of
 		{B2,Bs2} ->
-		    exprs(B2, Bs2, Lf, Ef, RBs, FUVs);
+                    exprs(B2, Bs2, Lf, Ef, NRBs, FUVs);
 		nomatch ->
 		    erlang:raise(Class, Reason, Stacktrace)
 	    end
