@@ -3,8 +3,8 @@
   "@id": "https://erlang.org/download/vex/otp-29.openvex.json",
   "author": "vexctl",
   "timestamp": "2026-10-16T13:51:15.218346+02:00",
-  "last_updated": "2026-10-21T10:41:12.901136233+02:00",
-  "version": 115,
+  "last_updated": "2026-12-11T01:15:32.35601907Z",
+  "version": 149,
   "statements": [
     {
       "vulnerability": {
@@ -2951,6 +2951,1297 @@
       ],
       "status": "not_affected",
       "justification": "vulnerable_code_not_present"
+    },
+    {
+      "vulnerability": {
+        "name": "CVE-2026-125415"
+      },
+      "timestamp": "2026-12-11T01:15:31.727324279Z",
+      "products": [
+        {
+          "@id": "pkg:github/erlang/otp@OTP-29.0"
+        },
+        {
+          "@id": "pkg:github/erlang/otp@OTP-29.0.1"
+        },
+        {
+          "@id": "pkg:github/erlang/otp@OTP-29.0.2"
+        },
+        {
+          "@id": "pkg:github/erlang/otp@OTP-29.0.3"
+        },
+        {
+          "@id": "pkg:github/erlang/otp@OTP-29.0.4"
+        },
+        {
+          "@id": "pkg:github/erlang/otp@OTP-29.0.5"
+        },
+        {
+          "@id": "pkg:github/erlang/otp@OTP-29.0.6"
+        },
+        {
+          "@id": "pkg:github/erlang/otp@OTP-29.1"
+        },
+        {
+          "@id": "pkg:github/erlang/otp@OTP-29.1.1"
+        },
+        {
+          "@id": "pkg:github/erlang/otp@OTP-29.1.2"
+        },
+        {
+          "@id": "pkg:github/erlang/otp@OTP-29.1.3"
+        },
+        {
+          "@id": "pkg:otp/erts@17.0"
+        },
+        {
+          "@id": "pkg:otp/erts@17.0.1"
+        },
+        {
+          "@id": "pkg:otp/erts@17.0.2"
+        },
+        {
+          "@id": "pkg:otp/erts@17.0.3"
+        },
+        {
+          "@id": "pkg:otp/erts@17.0.4"
+        },
+        {
+          "@id": "pkg:otp/erts@17.0.5"
+        },
+        {
+          "@id": "pkg:otp/erts@17.0.6"
+        },
+        {
+          "@id": "pkg:otp/erts@17.1"
+        },
+        {
+          "@id": "pkg:otp/erts@17.1.1"
+        },
+        {
+          "@id": "pkg:otp/erts@17.1.2"
+        }
+      ],
+      "status": "affected",
+      "action_statement": "Update to any of the following versions: pkg:otp/erts@17.1.3",
+      "action_statement_timestamp": "2026-12-11T01:15:31.727324279Z"
+    },
+    {
+      "vulnerability": {
+        "name": "CVE-2026-125415"
+      },
+      "timestamp": "2026-12-11T01:15:31.747285875Z",
+      "products": [
+        {
+          "@id": "pkg:github/erlang/otp@OTP-29.2"
+        },
+        {
+          "@id": "pkg:otp/erts@17.1.3"
+        }
+      ],
+      "status": "fixed"
+    },
+    {
+      "vulnerability": {
+        "name": "CVE-2026-130425"
+      },
+      "timestamp": "2026-12-11T01:15:31.767888255Z",
+      "products": [
+        {
+          "@id": "pkg:github/erlang/otp@OTP-29.0"
+        },
+        {
+          "@id": "pkg:github/erlang/otp@OTP-29.0.1"
+        },
+        {
+          "@id": "pkg:github/erlang/otp@OTP-29.0.2"
+        },
+        {
+          "@id": "pkg:github/erlang/otp@OTP-29.0.3"
+        },
+        {
+          "@id": "pkg:github/erlang/otp@OTP-29.0.4"
+        },
+        {
+          "@id": "pkg:github/erlang/otp@OTP-29.0.5"
+        },
+        {
+          "@id": "pkg:github/erlang/otp@OTP-29.0.6"
+        },
+        {
+          "@id": "pkg:github/erlang/otp@OTP-29.1"
+        },
+        {
+          "@id": "pkg:github/erlang/otp@OTP-29.1.1"
+        },
+        {
+          "@id": "pkg:github/erlang/otp@OTP-29.1.2"
+        },
+        {
+          "@id": "pkg:github/erlang/otp@OTP-29.1.3"
+        },
+        {
+          "@id": "pkg:otp/public_key@1.21"
+        },
+        {
+          "@id": "pkg:otp/public_key@1.21.1"
+        },
+        {
+          "@id": "pkg:otp/public_key@1.21.2"
+        },
+        {
+          "@id": "pkg:otp/public_key@1.21.3"
+        },
+        {
+          "@id": "pkg:otp/public_key@1.21.4"
+        },
+        {
+          "@id": "pkg:otp/public_key@1.21.5"
+        },
+        {
+          "@id": "pkg:otp/public_key@1.21.6"
+        },
+        {
+          "@id": "pkg:otp/public_key@1.21.7"
+        },
+        {
+          "@id": "pkg:otp/public_key@1.21.8"
+        },
+        {
+          "@id": "pkg:otp/public_key@1.21.9"
+        }
+      ],
+      "status": "affected",
+      "action_statement": "Update to any of the following versions: pkg:otp/public_key@1.21.10",
+      "action_statement_timestamp": "2026-12-11T01:15:31.767888255Z"
+    },
+    {
+      "vulnerability": {
+        "name": "CVE-2026-130425"
+      },
+      "timestamp": "2026-12-11T01:15:31.787115572Z",
+      "products": [
+        {
+          "@id": "pkg:github/erlang/otp@OTP-29.2"
+        },
+        {
+          "@id": "pkg:otp/public_key@1.21.10"
+        }
+      ],
+      "status": "fixed"
+    },
+    {
+      "vulnerability": {
+        "name": "CVE-2026-123639"
+      },
+      "timestamp": "2026-12-11T01:15:31.804746527Z",
+      "products": [
+        {
+          "@id": "pkg:github/erlang/otp@OTP-29.0.4"
+        },
+        {
+          "@id": "pkg:github/erlang/otp@OTP-29.0.5"
+        },
+        {
+          "@id": "pkg:github/erlang/otp@OTP-29.0.6"
+        },
+        {
+          "@id": "pkg:github/erlang/otp@OTP-29.1"
+        },
+        {
+          "@id": "pkg:github/erlang/otp@OTP-29.1.1"
+        },
+        {
+          "@id": "pkg:github/erlang/otp@OTP-29.1.2"
+        },
+        {
+          "@id": "pkg:github/erlang/otp@OTP-29.1.3"
+        },
+        {
+          "@id": "pkg:otp/ssl@11.7.4"
+        },
+        {
+          "@id": "pkg:otp/ssl@11.7.5"
+        },
+        {
+          "@id": "pkg:otp/ssl@11.7.6"
+        },
+        {
+          "@id": "pkg:otp/ssl@11.7.7"
+        },
+        {
+          "@id": "pkg:otp/ssl@11.7.8"
+        },
+        {
+          "@id": "pkg:otp/ssl@11.7.9"
+        }
+      ],
+      "status": "affected",
+      "action_statement": "Update to any of the following versions: pkg:otp/ssl@11.8",
+      "action_statement_timestamp": "2026-12-11T01:15:31.804746527Z"
+    },
+    {
+      "vulnerability": {
+        "name": "CVE-2026-123639"
+      },
+      "timestamp": "2026-12-11T01:15:31.821766914Z",
+      "products": [
+        {
+          "@id": "pkg:github/erlang/otp@OTP-29.2"
+        },
+        {
+          "@id": "pkg:otp/ssl@11.8"
+        }
+      ],
+      "status": "fixed"
+    },
+    {
+      "vulnerability": {
+        "name": "CVE-2026-133560"
+      },
+      "timestamp": "2026-12-11T01:15:31.841401313Z",
+      "products": [
+        {
+          "@id": "pkg:github/erlang/otp@OTP-29.0"
+        },
+        {
+          "@id": "pkg:github/erlang/otp@OTP-29.0.1"
+        },
+        {
+          "@id": "pkg:github/erlang/otp@OTP-29.0.2"
+        },
+        {
+          "@id": "pkg:github/erlang/otp@OTP-29.0.3"
+        },
+        {
+          "@id": "pkg:github/erlang/otp@OTP-29.0.4"
+        },
+        {
+          "@id": "pkg:github/erlang/otp@OTP-29.0.5"
+        },
+        {
+          "@id": "pkg:github/erlang/otp@OTP-29.0.6"
+        },
+        {
+          "@id": "pkg:github/erlang/otp@OTP-29.1"
+        },
+        {
+          "@id": "pkg:github/erlang/otp@OTP-29.1.1"
+        },
+        {
+          "@id": "pkg:github/erlang/otp@OTP-29.1.2"
+        },
+        {
+          "@id": "pkg:github/erlang/otp@OTP-29.1.3"
+        },
+        {
+          "@id": "pkg:otp/compiler@10.0"
+        },
+        {
+          "@id": "pkg:otp/compiler@10.0.1"
+        },
+        {
+          "@id": "pkg:otp/compiler@10.0.2"
+        },
+        {
+          "@id": "pkg:otp/compiler@10.0.3"
+        },
+        {
+          "@id": "pkg:otp/compiler@10.0.4"
+        },
+        {
+          "@id": "pkg:otp/compiler@10.0.5"
+        },
+        {
+          "@id": "pkg:otp/compiler@10.0.6"
+        },
+        {
+          "@id": "pkg:otp/compiler@10.0.7"
+        },
+        {
+          "@id": "pkg:otp/compiler@10.0.8"
+        }
+      ],
+      "status": "affected",
+      "action_statement": "Update to any of the following versions: pkg:otp/compiler@10.0.9",
+      "action_statement_timestamp": "2026-12-11T01:15:31.841401313Z"
+    },
+    {
+      "vulnerability": {
+        "name": "CVE-2026-133560"
+      },
+      "timestamp": "2026-12-11T01:15:31.860043481Z",
+      "products": [
+        {
+          "@id": "pkg:github/erlang/otp@OTP-29.2"
+        },
+        {
+          "@id": "pkg:otp/compiler@10.0.9"
+        }
+      ],
+      "status": "fixed"
+    },
+    {
+      "vulnerability": {
+        "name": "CVE-2026-129343"
+      },
+      "timestamp": "2026-12-11T01:15:31.877789715Z",
+      "products": [
+        {
+          "@id": "pkg:github/erlang/otp@OTP-29.0"
+        },
+        {
+          "@id": "pkg:github/erlang/otp@OTP-29.0.1"
+        },
+        {
+          "@id": "pkg:github/erlang/otp@OTP-29.0.2"
+        },
+        {
+          "@id": "pkg:github/erlang/otp@OTP-29.0.3"
+        },
+        {
+          "@id": "pkg:github/erlang/otp@OTP-29.0.4"
+        },
+        {
+          "@id": "pkg:github/erlang/otp@OTP-29.0.5"
+        },
+        {
+          "@id": "pkg:github/erlang/otp@OTP-29.0.6"
+        },
+        {
+          "@id": "pkg:github/erlang/otp@OTP-29.1"
+        },
+        {
+          "@id": "pkg:github/erlang/otp@OTP-29.1.1"
+        },
+        {
+          "@id": "pkg:github/erlang/otp@OTP-29.1.2"
+        },
+        {
+          "@id": "pkg:github/erlang/otp@OTP-29.1.3"
+        },
+        {
+          "@id": "pkg:otp/public_key@1.21"
+        },
+        {
+          "@id": "pkg:otp/public_key@1.21.1"
+        },
+        {
+          "@id": "pkg:otp/public_key@1.21.2"
+        },
+        {
+          "@id": "pkg:otp/public_key@1.21.3"
+        },
+        {
+          "@id": "pkg:otp/public_key@1.21.4"
+        },
+        {
+          "@id": "pkg:otp/public_key@1.21.5"
+        },
+        {
+          "@id": "pkg:otp/public_key@1.21.6"
+        },
+        {
+          "@id": "pkg:otp/public_key@1.21.7"
+        },
+        {
+          "@id": "pkg:otp/public_key@1.21.8"
+        },
+        {
+          "@id": "pkg:otp/public_key@1.21.9"
+        }
+      ],
+      "status": "affected",
+      "action_statement": "Update to any of the following versions: pkg:otp/public_key@1.21.10",
+      "action_statement_timestamp": "2026-12-11T01:15:31.877789715Z"
+    },
+    {
+      "vulnerability": {
+        "name": "CVE-2026-129343"
+      },
+      "timestamp": "2026-12-11T01:15:31.895911944Z",
+      "products": [
+        {
+          "@id": "pkg:github/erlang/otp@OTP-29.2"
+        },
+        {
+          "@id": "pkg:otp/public_key@1.21.10"
+        }
+      ],
+      "status": "fixed"
+    },
+    {
+      "vulnerability": {
+        "name": "CVE-2026-116963"
+      },
+      "timestamp": "2026-12-11T01:15:31.915259792Z",
+      "products": [
+        {
+          "@id": "pkg:github/erlang/otp@OTP-29.0"
+        },
+        {
+          "@id": "pkg:github/erlang/otp@OTP-29.0.1"
+        },
+        {
+          "@id": "pkg:github/erlang/otp@OTP-29.0.2"
+        },
+        {
+          "@id": "pkg:github/erlang/otp@OTP-29.0.3"
+        },
+        {
+          "@id": "pkg:github/erlang/otp@OTP-29.0.4"
+        },
+        {
+          "@id": "pkg:github/erlang/otp@OTP-29.0.5"
+        },
+        {
+          "@id": "pkg:github/erlang/otp@OTP-29.0.6"
+        },
+        {
+          "@id": "pkg:github/erlang/otp@OTP-29.1"
+        },
+        {
+          "@id": "pkg:github/erlang/otp@OTP-29.1.1"
+        },
+        {
+          "@id": "pkg:github/erlang/otp@OTP-29.1.2"
+        },
+        {
+          "@id": "pkg:github/erlang/otp@OTP-29.1.3"
+        },
+        {
+          "@id": "pkg:otp/ssh@6.0"
+        },
+        {
+          "@id": "pkg:otp/ssh@6.0.1"
+        },
+        {
+          "@id": "pkg:otp/ssh@6.0.2"
+        },
+        {
+          "@id": "pkg:otp/ssh@6.0.3"
+        },
+        {
+          "@id": "pkg:otp/ssh@6.0.4"
+        },
+        {
+          "@id": "pkg:otp/ssh@6.0.5"
+        },
+        {
+          "@id": "pkg:otp/ssh@6.0.6"
+        },
+        {
+          "@id": "pkg:otp/ssh@6.0.7"
+        },
+        {
+          "@id": "pkg:otp/ssh@6.0.8"
+        }
+      ],
+      "status": "affected",
+      "action_statement": "Update to any of the following versions: pkg:otp/ssh@6.1",
+      "action_statement_timestamp": "2026-12-11T01:15:31.915259792Z"
+    },
+    {
+      "vulnerability": {
+        "name": "CVE-2026-116963"
+      },
+      "timestamp": "2026-12-11T01:15:31.933634204Z",
+      "products": [
+        {
+          "@id": "pkg:github/erlang/otp@OTP-29.2"
+        },
+        {
+          "@id": "pkg:otp/ssh@6.1"
+        }
+      ],
+      "status": "fixed"
+    },
+    {
+      "vulnerability": {
+        "name": "CVE-2026-124286"
+      },
+      "timestamp": "2026-12-11T01:15:31.952693434Z",
+      "products": [
+        {
+          "@id": "pkg:github/erlang/otp@OTP-29.0"
+        },
+        {
+          "@id": "pkg:github/erlang/otp@OTP-29.0.1"
+        },
+        {
+          "@id": "pkg:github/erlang/otp@OTP-29.0.2"
+        },
+        {
+          "@id": "pkg:otp/ssl@11.7"
+        },
+        {
+          "@id": "pkg:otp/ssl@11.7.1"
+        },
+        {
+          "@id": "pkg:otp/ssl@11.7.2"
+        }
+      ],
+      "status": "affected",
+      "action_statement": "Update to any of the following versions: pkg:otp/ssl@11.7.3",
+      "action_statement_timestamp": "2026-12-11T01:15:31.952693434Z"
+    },
+    {
+      "vulnerability": {
+        "name": "CVE-2026-124286"
+      },
+      "timestamp": "2026-12-11T01:15:31.97051203Z",
+      "products": [
+        {
+          "@id": "pkg:github/erlang/otp@OTP-29.0.3"
+        },
+        {
+          "@id": "pkg:otp/ssl@11.7.3"
+        }
+      ],
+      "status": "fixed"
+    },
+    {
+      "vulnerability": {
+        "name": "CVE-2026-120961"
+      },
+      "timestamp": "2026-12-11T01:15:31.990064854Z",
+      "products": [
+        {
+          "@id": "pkg:github/erlang/otp@OTP-29.0"
+        },
+        {
+          "@id": "pkg:github/erlang/otp@OTP-29.0.1"
+        },
+        {
+          "@id": "pkg:github/erlang/otp@OTP-29.0.2"
+        },
+        {
+          "@id": "pkg:github/erlang/otp@OTP-29.0.3"
+        },
+        {
+          "@id": "pkg:github/erlang/otp@OTP-29.0.4"
+        },
+        {
+          "@id": "pkg:github/erlang/otp@OTP-29.0.5"
+        },
+        {
+          "@id": "pkg:github/erlang/otp@OTP-29.0.6"
+        },
+        {
+          "@id": "pkg:github/erlang/otp@OTP-29.1"
+        },
+        {
+          "@id": "pkg:github/erlang/otp@OTP-29.1.1"
+        },
+        {
+          "@id": "pkg:github/erlang/otp@OTP-29.1.2"
+        },
+        {
+          "@id": "pkg:otp/erts@17.0"
+        },
+        {
+          "@id": "pkg:otp/erts@17.0.1"
+        },
+        {
+          "@id": "pkg:otp/erts@17.0.2"
+        },
+        {
+          "@id": "pkg:otp/erts@17.0.3"
+        },
+        {
+          "@id": "pkg:otp/erts@17.0.4"
+        },
+        {
+          "@id": "pkg:otp/erts@17.0.5"
+        },
+        {
+          "@id": "pkg:otp/erts@17.0.6"
+        },
+        {
+          "@id": "pkg:otp/erts@17.1"
+        },
+        {
+          "@id": "pkg:otp/erts@17.1.1"
+        }
+      ],
+      "status": "affected",
+      "action_statement": "Update to any of the following versions: pkg:otp/erts@17.1.2",
+      "action_statement_timestamp": "2026-12-11T01:15:31.990064854Z"
+    },
+    {
+      "vulnerability": {
+        "name": "CVE-2026-120961"
+      },
+      "timestamp": "2026-12-11T01:15:32.008725424Z",
+      "products": [
+        {
+          "@id": "pkg:github/erlang/otp@OTP-29.1.3"
+        },
+        {
+          "@id": "pkg:otp/erts@17.1.2"
+        }
+      ],
+      "status": "fixed"
+    },
+    {
+      "vulnerability": {
+        "name": "CVE-2026-117642"
+      },
+      "timestamp": "2026-12-11T01:15:32.027224589Z",
+      "products": [
+        {
+          "@id": "pkg:github/erlang/otp@OTP-29.0"
+        },
+        {
+          "@id": "pkg:github/erlang/otp@OTP-29.0.1"
+        },
+        {
+          "@id": "pkg:github/erlang/otp@OTP-29.0.2"
+        },
+        {
+          "@id": "pkg:github/erlang/otp@OTP-29.0.3"
+        },
+        {
+          "@id": "pkg:github/erlang/otp@OTP-29.0.4"
+        },
+        {
+          "@id": "pkg:github/erlang/otp@OTP-29.0.5"
+        },
+        {
+          "@id": "pkg:github/erlang/otp@OTP-29.0.6"
+        },
+        {
+          "@id": "pkg:github/erlang/otp@OTP-29.1"
+        },
+        {
+          "@id": "pkg:github/erlang/otp@OTP-29.1.1"
+        },
+        {
+          "@id": "pkg:github/erlang/otp@OTP-29.1.2"
+        },
+        {
+          "@id": "pkg:otp/erts@17.0"
+        },
+        {
+          "@id": "pkg:otp/erts@17.0.1"
+        },
+        {
+          "@id": "pkg:otp/erts@17.0.2"
+        },
+        {
+          "@id": "pkg:otp/erts@17.0.3"
+        },
+        {
+          "@id": "pkg:otp/erts@17.0.4"
+        },
+        {
+          "@id": "pkg:otp/erts@17.0.5"
+        },
+        {
+          "@id": "pkg:otp/erts@17.0.6"
+        },
+        {
+          "@id": "pkg:otp/erts@17.1"
+        },
+        {
+          "@id": "pkg:otp/erts@17.1.1"
+        }
+      ],
+      "status": "affected",
+      "action_statement": "Update to any of the following versions: pkg:otp/erts@17.1.2",
+      "action_statement_timestamp": "2026-12-11T01:15:32.027224589Z"
+    },
+    {
+      "vulnerability": {
+        "name": "CVE-2026-117642"
+      },
+      "timestamp": "2026-12-11T01:15:32.044915836Z",
+      "products": [
+        {
+          "@id": "pkg:github/erlang/otp@OTP-29.1.3"
+        },
+        {
+          "@id": "pkg:otp/erts@17.1.2"
+        }
+      ],
+      "status": "fixed"
+    },
+    {
+      "vulnerability": {
+        "name": "CVE-2026-133565"
+      },
+      "timestamp": "2026-12-11T01:15:32.063803498Z",
+      "products": [
+        {
+          "@id": "pkg:github/erlang/otp@OTP-29.0.6"
+        },
+        {
+          "@id": "pkg:github/erlang/otp@OTP-29.1"
+        },
+        {
+          "@id": "pkg:github/erlang/otp@OTP-29.1.1"
+        },
+        {
+          "@id": "pkg:github/erlang/otp@OTP-29.1.2"
+        },
+        {
+          "@id": "pkg:github/erlang/otp@OTP-29.1.3"
+        },
+        {
+          "@id": "pkg:otp/erts@17.0.6"
+        },
+        {
+          "@id": "pkg:otp/erts@17.1"
+        },
+        {
+          "@id": "pkg:otp/erts@17.1.1"
+        },
+        {
+          "@id": "pkg:otp/erts@17.1.2"
+        }
+      ],
+      "status": "affected",
+      "action_statement": "Update to any of the following versions: pkg:otp/erts@17.1.3",
+      "action_statement_timestamp": "2026-12-11T01:15:32.063803498Z"
+    },
+    {
+      "vulnerability": {
+        "name": "CVE-2026-133565"
+      },
+      "timestamp": "2026-12-11T01:15:32.082565427Z",
+      "products": [
+        {
+          "@id": "pkg:github/erlang/otp@OTP-29.2"
+        },
+        {
+          "@id": "pkg:otp/erts@17.1.3"
+        }
+      ],
+      "status": "fixed"
+    },
+    {
+      "vulnerability": {
+        "name": "CVE-2026-125658"
+      },
+      "timestamp": "2026-12-11T01:15:32.103314485Z",
+      "products": [
+        {
+          "@id": "pkg:github/erlang/otp@OTP-29.0"
+        },
+        {
+          "@id": "pkg:github/erlang/otp@OTP-29.0.1"
+        },
+        {
+          "@id": "pkg:github/erlang/otp@OTP-29.0.2"
+        },
+        {
+          "@id": "pkg:github/erlang/otp@OTP-29.0.3"
+        },
+        {
+          "@id": "pkg:github/erlang/otp@OTP-29.0.4"
+        },
+        {
+          "@id": "pkg:github/erlang/otp@OTP-29.0.5"
+        },
+        {
+          "@id": "pkg:github/erlang/otp@OTP-29.0.6"
+        },
+        {
+          "@id": "pkg:github/erlang/otp@OTP-29.1"
+        },
+        {
+          "@id": "pkg:github/erlang/otp@OTP-29.1.1"
+        },
+        {
+          "@id": "pkg:github/erlang/otp@OTP-29.1.2"
+        },
+        {
+          "@id": "pkg:otp/erts@17.0"
+        },
+        {
+          "@id": "pkg:otp/erts@17.0.1"
+        },
+        {
+          "@id": "pkg:otp/erts@17.0.2"
+        },
+        {
+          "@id": "pkg:otp/erts@17.0.3"
+        },
+        {
+          "@id": "pkg:otp/erts@17.0.4"
+        },
+        {
+          "@id": "pkg:otp/erts@17.0.5"
+        },
+        {
+          "@id": "pkg:otp/erts@17.0.6"
+        },
+        {
+          "@id": "pkg:otp/erts@17.1"
+        },
+        {
+          "@id": "pkg:otp/erts@17.1.1"
+        }
+      ],
+      "status": "affected",
+      "action_statement": "Update to any of the following versions: pkg:otp/erts@17.1.2",
+      "action_statement_timestamp": "2026-12-11T01:15:32.103314485Z"
+    },
+    {
+      "vulnerability": {
+        "name": "CVE-2026-125658"
+      },
+      "timestamp": "2026-12-11T01:15:32.122509047Z",
+      "products": [
+        {
+          "@id": "pkg:github/erlang/otp@OTP-29.1.3"
+        },
+        {
+          "@id": "pkg:otp/erts@17.1.2"
+        }
+      ],
+      "status": "fixed"
+    },
+    {
+      "vulnerability": {
+        "name": "CVE-2026-116225"
+      },
+      "timestamp": "2026-12-11T01:15:32.142316918Z",
+      "products": [
+        {
+          "@id": "pkg:github/erlang/otp@OTP-29.0"
+        },
+        {
+          "@id": "pkg:github/erlang/otp@OTP-29.0.1"
+        },
+        {
+          "@id": "pkg:github/erlang/otp@OTP-29.0.2"
+        },
+        {
+          "@id": "pkg:github/erlang/otp@OTP-29.0.3"
+        },
+        {
+          "@id": "pkg:github/erlang/otp@OTP-29.0.4"
+        },
+        {
+          "@id": "pkg:github/erlang/otp@OTP-29.0.5"
+        },
+        {
+          "@id": "pkg:github/erlang/otp@OTP-29.0.6"
+        },
+        {
+          "@id": "pkg:github/erlang/otp@OTP-29.1"
+        },
+        {
+          "@id": "pkg:github/erlang/otp@OTP-29.1.1"
+        },
+        {
+          "@id": "pkg:github/erlang/otp@OTP-29.1.2"
+        },
+        {
+          "@id": "pkg:otp/snmp@5.20.3"
+        },
+        {
+          "@id": "pkg:otp/snmp@5.20.4"
+        },
+        {
+          "@id": "pkg:otp/snmp@5.20.5"
+        },
+        {
+          "@id": "pkg:otp/snmp@5.20.6"
+        }
+      ],
+      "status": "affected",
+      "action_statement": "Update to any of the following versions: pkg:otp/snmp@5.20.7",
+      "action_statement_timestamp": "2026-12-11T01:15:32.142316918Z"
+    },
+    {
+      "vulnerability": {
+        "name": "CVE-2026-116225"
+      },
+      "timestamp": "2026-12-11T01:15:32.160854604Z",
+      "products": [
+        {
+          "@id": "pkg:github/erlang/otp@OTP-29.2"
+        },
+        {
+          "@id": "pkg:github/erlang/otp@OTP-29.1.3"
+        },
+        {
+          "@id": "pkg:otp/snmp@5.20.7"
+        }
+      ],
+      "status": "fixed"
+    },
+    {
+      "vulnerability": {
+        "name": "CVE-2026-119443"
+      },
+      "timestamp": "2026-12-11T01:15:32.180440543Z",
+      "products": [
+        {
+          "@id": "pkg:github/erlang/otp@OTP-29.0"
+        },
+        {
+          "@id": "pkg:github/erlang/otp@OTP-29.0.1"
+        },
+        {
+          "@id": "pkg:github/erlang/otp@OTP-29.0.2"
+        },
+        {
+          "@id": "pkg:github/erlang/otp@OTP-29.0.3"
+        },
+        {
+          "@id": "pkg:github/erlang/otp@OTP-29.0.4"
+        },
+        {
+          "@id": "pkg:github/erlang/otp@OTP-29.0.5"
+        },
+        {
+          "@id": "pkg:github/erlang/otp@OTP-29.0.6"
+        },
+        {
+          "@id": "pkg:github/erlang/otp@OTP-29.1"
+        },
+        {
+          "@id": "pkg:github/erlang/otp@OTP-29.1.1"
+        },
+        {
+          "@id": "pkg:github/erlang/otp@OTP-29.1.2"
+        },
+        {
+          "@id": "pkg:otp/xmerl@2.2"
+        }
+      ],
+      "status": "affected",
+      "action_statement": "Update to any of the following versions: pkg:otp/xmerl@2.2.1",
+      "action_statement_timestamp": "2026-12-11T01:15:32.180440543Z"
+    },
+    {
+      "vulnerability": {
+        "name": "CVE-2026-119443"
+      },
+      "timestamp": "2026-12-11T01:15:32.19903112Z",
+      "products": [
+        {
+          "@id": "pkg:github/erlang/otp@OTP-29.2"
+        },
+        {
+          "@id": "pkg:github/erlang/otp@OTP-29.1.3"
+        },
+        {
+          "@id": "pkg:otp/xmerl@2.2.1"
+        }
+      ],
+      "status": "fixed"
+    },
+    {
+      "vulnerability": {
+        "name": "CVE-2026-116293"
+      },
+      "timestamp": "2026-12-11T01:15:32.217809121Z",
+      "products": [
+        {
+          "@id": "pkg:github/erlang/otp@OTP-29.0"
+        },
+        {
+          "@id": "pkg:github/erlang/otp@OTP-29.0.1"
+        },
+        {
+          "@id": "pkg:github/erlang/otp@OTP-29.0.2"
+        },
+        {
+          "@id": "pkg:github/erlang/otp@OTP-29.0.3"
+        },
+        {
+          "@id": "pkg:github/erlang/otp@OTP-29.0.4"
+        },
+        {
+          "@id": "pkg:github/erlang/otp@OTP-29.0.5"
+        },
+        {
+          "@id": "pkg:github/erlang/otp@OTP-29.0.6"
+        },
+        {
+          "@id": "pkg:github/erlang/otp@OTP-29.1"
+        },
+        {
+          "@id": "pkg:github/erlang/otp@OTP-29.1.1"
+        },
+        {
+          "@id": "pkg:github/erlang/otp@OTP-29.1.2"
+        },
+        {
+          "@id": "pkg:otp/erts@17.0"
+        },
+        {
+          "@id": "pkg:otp/erts@17.0.1"
+        },
+        {
+          "@id": "pkg:otp/erts@17.0.2"
+        },
+        {
+          "@id": "pkg:otp/erts@17.0.3"
+        },
+        {
+          "@id": "pkg:otp/erts@17.0.4"
+        },
+        {
+          "@id": "pkg:otp/erts@17.0.5"
+        },
+        {
+          "@id": "pkg:otp/erts@17.0.6"
+        },
+        {
+          "@id": "pkg:otp/erts@17.1"
+        },
+        {
+          "@id": "pkg:otp/erts@17.1.1"
+        }
+      ],
+      "status": "affected",
+      "action_statement": "Update to any of the following versions: pkg:otp/erts@17.1.2",
+      "action_statement_timestamp": "2026-12-11T01:15:32.217809121Z"
+    },
+    {
+      "vulnerability": {
+        "name": "CVE-2026-116293"
+      },
+      "timestamp": "2026-12-11T01:15:32.237144922Z",
+      "products": [
+        {
+          "@id": "pkg:github/erlang/otp@OTP-29.1.3"
+        },
+        {
+          "@id": "pkg:otp/erts@17.1.2"
+        }
+      ],
+      "status": "fixed"
+    },
+    {
+      "vulnerability": {
+        "name": "CVE-2026-115747"
+      },
+      "timestamp": "2026-12-11T01:15:32.257436765Z",
+      "products": [
+        {
+          "@id": "pkg:github/erlang/otp@OTP-29.0"
+        },
+        {
+          "@id": "pkg:github/erlang/otp@OTP-29.0.1"
+        },
+        {
+          "@id": "pkg:github/erlang/otp@OTP-29.0.2"
+        },
+        {
+          "@id": "pkg:github/erlang/otp@OTP-29.0.3"
+        },
+        {
+          "@id": "pkg:github/erlang/otp@OTP-29.0.4"
+        },
+        {
+          "@id": "pkg:github/erlang/otp@OTP-29.0.5"
+        },
+        {
+          "@id": "pkg:github/erlang/otp@OTP-29.0.6"
+        },
+        {
+          "@id": "pkg:github/erlang/otp@OTP-29.1"
+        },
+        {
+          "@id": "pkg:github/erlang/otp@OTP-29.1.1"
+        },
+        {
+          "@id": "pkg:github/erlang/otp@OTP-29.1.2"
+        },
+        {
+          "@id": "pkg:otp/erts@17.0"
+        },
+        {
+          "@id": "pkg:otp/erts@17.0.1"
+        },
+        {
+          "@id": "pkg:otp/erts@17.0.2"
+        },
+        {
+          "@id": "pkg:otp/erts@17.0.3"
+        },
+        {
+          "@id": "pkg:otp/erts@17.0.4"
+        },
+        {
+          "@id": "pkg:otp/erts@17.0.5"
+        },
+        {
+          "@id": "pkg:otp/erts@17.0.6"
+        },
+        {
+          "@id": "pkg:otp/erts@17.1"
+        },
+        {
+          "@id": "pkg:otp/erts@17.1.1"
+        }
+      ],
+      "status": "affected",
+      "action_statement": "Update to any of the following versions: pkg:otp/erts@17.1.2",
+      "action_statement_timestamp": "2026-12-11T01:15:32.257436765Z"
+    },
+    {
+      "vulnerability": {
+        "name": "CVE-2026-115747"
+      },
+      "timestamp": "2026-12-11T01:15:32.276931112Z",
+      "products": [
+        {
+          "@id": "pkg:github/erlang/otp@OTP-29.1.3"
+        },
+        {
+          "@id": "pkg:otp/erts@17.1.2"
+        }
+      ],
+      "status": "fixed"
+    },
+    {
+      "vulnerability": {
+        "name": "CVE-2026-116295"
+      },
+      "timestamp": "2026-12-11T01:15:32.297020182Z",
+      "products": [
+        {
+          "@id": "pkg:github/erlang/otp@OTP-29.0"
+        },
+        {
+          "@id": "pkg:github/erlang/otp@OTP-29.0.1"
+        },
+        {
+          "@id": "pkg:github/erlang/otp@OTP-29.0.2"
+        },
+        {
+          "@id": "pkg:github/erlang/otp@OTP-29.0.3"
+        },
+        {
+          "@id": "pkg:github/erlang/otp@OTP-29.0.4"
+        },
+        {
+          "@id": "pkg:github/erlang/otp@OTP-29.0.5"
+        },
+        {
+          "@id": "pkg:github/erlang/otp@OTP-29.0.6"
+        },
+        {
+          "@id": "pkg:github/erlang/otp@OTP-29.1"
+        },
+        {
+          "@id": "pkg:github/erlang/otp@OTP-29.1.1"
+        },
+        {
+          "@id": "pkg:github/erlang/otp@OTP-29.1.2"
+        },
+        {
+          "@id": "pkg:otp/inets@9.7"
+        },
+        {
+          "@id": "pkg:otp/inets@9.7.1"
+        },
+        {
+          "@id": "pkg:otp/inets@9.7.2"
+        },
+        {
+          "@id": "pkg:otp/inets@9.8"
+        },
+        {
+          "@id": "pkg:otp/inets@9.8.1"
+        }
+      ],
+      "status": "affected",
+      "action_statement": "Update to any of the following versions: pkg:otp/inets@9.8.2",
+      "action_statement_timestamp": "2026-12-11T01:15:32.297020182Z"
+    },
+    {
+      "vulnerability": {
+        "name": "CVE-2026-116295"
+      },
+      "timestamp": "2026-12-11T01:15:32.316014189Z",
+      "products": [
+        {
+          "@id": "pkg:github/erlang/otp@OTP-29.1.3"
+        },
+        {
+          "@id": "pkg:otp/inets@9.8.2"
+        }
+      ],
+      "status": "fixed"
+    },
+    {
+      "vulnerability": {
+        "name": "CVE-2026-116382"
+      },
+      "timestamp": "2026-12-11T01:15:32.335962679Z",
+      "products": [
+        {
+          "@id": "pkg:github/erlang/otp@OTP-29.0"
+        },
+        {
+          "@id": "pkg:github/erlang/otp@OTP-29.0.1"
+        },
+        {
+          "@id": "pkg:github/erlang/otp@OTP-29.0.2"
+        },
+        {
+          "@id": "pkg:github/erlang/otp@OTP-29.0.3"
+        },
+        {
+          "@id": "pkg:github/erlang/otp@OTP-29.0.4"
+        },
+        {
+          "@id": "pkg:github/erlang/otp@OTP-29.0.5"
+        },
+        {
+          "@id": "pkg:github/erlang/otp@OTP-29.0.6"
+        },
+        {
+          "@id": "pkg:github/erlang/otp@OTP-29.1"
+        },
+        {
+          "@id": "pkg:github/erlang/otp@OTP-29.1.1"
+        },
+        {
+          "@id": "pkg:github/erlang/otp@OTP-29.1.2"
+        },
+        {
+          "@id": "pkg:otp/inets@9.7"
+        },
+        {
+          "@id": "pkg:otp/inets@9.7.1"
+        },
+        {
+          "@id": "pkg:otp/inets@9.7.2"
+        },
+        {
+          "@id": "pkg:otp/inets@9.8"
+        },
+        {
+          "@id": "pkg:otp/inets@9.8.1"
+        }
+      ],
+      "status": "affected",
+      "action_statement": "Update to any of the following versions: pkg:otp/inets@9.8.2",
+      "action_statement_timestamp": "2026-12-11T01:15:32.335962679Z"
+    },
+    {
+      "vulnerability": {
+        "name": "CVE-2026-116382"
+      },
+      "timestamp": "2026-12-11T01:15:32.356020003Z",
+      "products": [
+        {
+          "@id": "pkg:github/erlang/otp@OTP-29.1.3"
+        },
+        {
+          "@id": "pkg:otp/inets@9.8.2"
+        }
+      ],
+      "status": "fixed"
     }
   ]
 }
