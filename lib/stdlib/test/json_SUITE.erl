@@ -710,6 +710,9 @@ test_decode_numbers(_Config) ->
     ?assertEqual(-0.1, decode(<<"-0.1">>)),
     ?assertEqual(0.0, decode(<<"0e0">>)),
     ?assertEqual(0.0, decode(<<"0E0">>)),
+    ?assertEqual(-0.0, decode(<<"-0e0">>)),
+    ?assertEqual(-0.0, decode(<<"-0E+5">>)),
+    ?assertEqual([-0.0, 0.0], decode(<<"[-0e-3,0e-3]">>)),
     ?assertEqual(1.0, decode(<<"1e0">>)),
     ?assertEqual(1.0, decode(<<"1E0">>)),
     ?assertEqual(1.0, decode(<<"1.0e0">>)),
@@ -719,7 +722,12 @@ test_decode_numbers(_Config) ->
     ?assertEqual(0.1e-1, decode(<<"0.1e-1">>)),
     ?assertEqual(99.99e99, decode(<<"99.99e99">>)),
     ?assertEqual(-99.99e-99, decode(<<"-99.99e-99">>)),
-    ?assertEqual(123456789.123456789e123, decode(<<"123456789.123456789e123">>)).
+    ?assertEqual(123456789.123456789e123, decode(<<"123456789.123456789e123">>)),
+
+    %% a custom integer decoder receives the integer as written, sign included
+    Integer = fun(Bin) -> {integer, Bin} end,
+    ?assertEqual({[{integer, <<"0">>}, {integer, <<"-0">>}], ok, <<>>},
+                 json:decode(<<"[0,-0]">>, ok, #{integer => Integer})).
 
 test_decode_strings(_Config) ->
     ?assertError(unexpected_end, decode(<<"\"">>)),
