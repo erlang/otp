@@ -1329,7 +1329,11 @@ keyfind(Export *Bif, Process* p, Eterm Key, Eterm Pos, Eterm List)
 			FloatDef f;
 
 			GET_DOUBLE(element, f);
-			if (f.fd == float_key) {
+			/* The conversion of the key to a double may have
+			 * rounded it, so compare the float to the key exactly
+			 * as == does. A float equal to float_key is integral
+			 * and within the range of Sint. */
+			if (f.fd == float_key && (Sint) f.fd == signed_val(Key)) {
 			    return term;
 			}
 		    }
