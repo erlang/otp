@@ -7823,6 +7823,12 @@ follows:
   If option `eof` is specified also, the messages `eof` and `exit_status` appear
   in an unspecified order.
 
+  If writing to the port fails because the external process has exited or
+  closed its standard input, the port is kept open until the exit status has
+  been sent, and is then closed with the write error. Data sent to the port in
+  the meantime is discarded. This requires that the port reads the output of
+  the external process, that is, that option `out` is not given.
+
 - **`use_stdio`** - Only valid for `{spawn, Command}` and
   `{spawn_executable, FileName}`. It allows the standard input and output (file
   descriptors 0 and 1) of the spawned (Unix) process for communication with
