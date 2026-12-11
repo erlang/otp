@@ -87,6 +87,14 @@ considered as _untrusted_ as something given to you by a malicious actor.
   
   Furthermore, using undocumented functionality, whether it is a function,
   option, et cetera, can result in almost anything happening.
+* Related to the above, functionality that is not documented as being secure
+  should not be assumed to be secure.
+  
+  There is a lot of code in Erlang/OTP that was not written with untrusted
+  input in mind. A function that decompresses data, for instance, may not
+  protect against uncontrolled expansion, and a function that deals with files
+  may not protect against link following attacks. Great care should be taken
+  when dealing with user-supplied data, see also [`DSG-007`].
 
 [TLS with client certificate verification]: `e:ssl:ssl_distribution.html`
 ["cookie" mechanism]: `e:system:distributed.html#security`
