@@ -68,7 +68,8 @@ groups() ->
      {fixed_binary_char, [], [binary_char_fixed_lower_limit,
 			      binary_char_fixed_upper_limit,
 			      binary_char_fixed_padding]},
-     {unicode, [], [utf8, nchar, nvarchar]},
+     {unicode, [], [utf8, nchar, nvarchar, nvarchar_max,
+		    uniqueidentifier, sql_variant]},
      {int, [],
       [tiny_int_lower_limit, tiny_int_upper_limit,
        small_int_lower_limit, small_int_upper_limit,
@@ -181,7 +182,10 @@ init_per_testcase(param_insert_tiny_int = Case, Config) ->
     end;
 
 init_per_testcase(Case, Config) when Case == nchar;
-				     Case == nvarchar ->
+				     Case == nvarchar;
+				     Case == nvarchar_max;
+				     Case == uniqueidentifier;
+				     Case == sql_variant ->
     case ?RDBMS of
 	sqlserver ->
 	    common_init_per_testcase(Case, Config);
@@ -1454,6 +1458,71 @@ nvarchar(Config) when is_list(Config) ->
 			   "(FIELD nvarchar(50))"),
 
     w_char_support(Ref, Table, sql_wlongvarchar, 50).
+
+%%------------------------------------------------------------------------
+
+nvarchar_max() ->
+    [{doc, "Test nvarchar(max) support"}].
+nvarchar_max(suit) ->
+    [];
+nvarchar_max(Config) when is_list(Config) ->
+    Ref = proplists:get_value(connection_ref, Config),
+    Table = proplists:get_value(tableName, Config),
+    Text = lists:duplicate(100, $a),
+    Expected = unicode:characters_to_binary(Text, latin1, {utf16, little}),
+
+    {updated, _} =
+	odbc:sql_query(Ref, "CREATE TABLE " ++ Table ++
+			   " (FIELD nvarchar(max))"),
+    {updated, _} =
+	odbc:param_query(Ref, "INSERT INTO " ++ Table ++
+			      " (FIELD) VALUES (?)",
+			  [{{sql_wlongvarchar, 100}, [Expected]}]),
+    {selected, _, [{Expected}]} =
+	odbc:sql_query(Ref, "SELECT FIELD FROM " ++ Table).
+
+%%------------------------------------------------------------------------
+
+uniqueidentifier() ->
+    [{doc, "Test uniqueidentifier support"}].
+uniqueidentifier(suit) ->
+    [];
+uniqueidentifier(Config) when is_list(Config) ->
+    Ref = proplists:get_value(connection_ref, Config),
+    Guid = "00112233-4455-6677-8899-aabbccddeeff",
+
+    {selected, _, []} =
+	odbc:sql_query(Ref, "SELECT CAST('" ++ Guid ++
+			   "' AS uniqueidentifier) WHERE 1 = 0"),
+    {selected, _, [{Value}]} =
+	odbc:sql_query(Ref, "SELECT CAST('" ++ Guid ++
+			   "' AS uniqueidentifier)"),
+    Guid = string:lowercase(string:trim(column_text(Value), both, " {}")).
+
+%%------------------------------------------------------------------------
+
+sql_variant() ->
+    [{doc, "Test sql_variant support"}].
+sql_variant(suit) ->
+    [];
+sql_variant(Config) when is_list(Config) ->
+    Ref = proplists:get_value(connection_ref, Config),
+
+    {selected, _, [{Value}]} =
+	odbc:sql_query(Ref, "SELECT CAST(N'3' AS sql_variant)"),
+    "3" = string:trim(column_text(Value)).
+
+%%------------------------------------------------------------------------
+
+column_text(Bin) when is_binary(Bin) ->
+    case unicode:characters_to_list(Bin, {utf16, little}) of
+	List when is_list(List) ->
+	    List;
+	_ ->
+	    binary_to_list(Bin)
+    end;
+column_text(List) when is_list(List) ->
+    List.
 
 %%------------------------------------------------------------------------
 timestamp(suit) ->
