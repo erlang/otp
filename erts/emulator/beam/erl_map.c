@@ -209,7 +209,7 @@ erts_maps_get(Eterm key, Eterm map)
 	    }
 	} else {
             for (i = 0; i < n; i++) {
-                if (EQ(ks[i], key)) {
+                if (ERTS_EQ_NOT_IMMED(ks[i], key)) {
                     return &vs[i];
                 }
             }
@@ -1997,7 +1997,7 @@ int erts_maps_take(Process *p, Eterm key, Eterm map,
 	    }
 	} else {
 	    while(1) {
-		if (EQ(*ks, key)) {
+		if (ERTS_EQ_NOT_IMMED(*ks, key)) {
                     if (value) *value = *vs;
 		    goto found_key;
 		} else if (--n) {
@@ -2070,7 +2070,7 @@ int erts_maps_update(Process *p, Eterm key, Eterm value, Eterm map, Eterm *res) 
 	    }
 	} else {
 	    for( i = 0; i < n; i ++) {
-		if (EQ(ks[i], key)) {
+		if (ERTS_EQ_NOT_IMMED(ks[i], key)) {
 		    goto found_key;
 		} else {
 		    *hp++ = *vs++;
@@ -2154,7 +2154,7 @@ Eterm erts_maps_put(Process *p, Eterm key, Eterm value, Eterm map) {
 	    }
 	} else {
 	    for( i = 0; i < n; i ++) {
-		if (EQ(ks[i], key)) {
+		if (ERTS_EQ_NOT_IMMED(ks[i], key)) {
 		    goto found_key;
 		} else {
 		    *hp++ = *vs++;
