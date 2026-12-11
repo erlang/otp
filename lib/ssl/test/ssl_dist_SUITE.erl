@@ -73,7 +73,10 @@
          verify_fun_pass/0,
          verify_fun_pass/1,
          epmd_module/0,
-         epmd_module/1
+         epmd_module/1,
+         optfile_term_only/0,
+         optfile_term_only/1,
+         verify_fun_always/3
          ]).
 
 %% Apply export
@@ -132,7 +135,8 @@ all() ->
      use_interface,
      verify_fun_fail,
      verify_fun_pass,
-     epmd_module
+     epmd_module,
+     optfile_term_only
     ].
 
 init_per_suite(Config0) ->
@@ -631,8 +635,52 @@ epmd_module(Config0) when is_list(Config0) ->
 	    ct:fail(Reason)
     end,
     stop_ssl_node(NH1),
-    stop_ssl_node(NH2),	
+    stop_ssl_node(NH2),
     success(Config).
+
+%%--------------------------------------------------------------------
+optfile_term_only() ->
+    [{doc,"Test that a -ssl_dist_optfile file is read as data and never evaluated"}].
+optfile_term_only(Config) when is_list(Config) ->
+    PrivDir = proplists:get_value(priv_dir, Config),
+    %% The documented shape of an options file, with a fun reference
+    Opts = [{server, [{verify, verify_peer},
+                      {certfile, "/some/cert.pem"},
+                      {verify_fun, {fun ?MODULE:verify_fun_always/3, <<"init">>}}]},
+            {client, [{depth, 1}, {hibernate_after, 500}]}],
+    Good = filename:join(PrivDir, "optfile_good.conf"),
+    ok = file:write_file(Good, io_lib:format("~tp.~n", [Opts])),
+    Opts = ssl_dist_sup:consult(Good),
+    %% Anything that is not a plain term is rejected without being run
+    Marker = filename:join(PrivDir, "optfile_marker"),
+    Bad = [{"call",
+            io_lib:format("os:cmd(\"touch ~s\").~n", [Marker])},
+           {"call inside a term",
+            io_lib:format("[{server, [{certfile, os:cmd(\"touch ~s\")}]}].~n",
+                          [Marker])},
+           {"binding",
+            io_lib:format("X = [{server, []}].~n", [])},
+           {"arithmetic",
+            io_lib:format("[{client, [{depth, 1 + 1}]}].~n", [])},
+           {"two terms",
+            io_lib:format("[{server, []}]. [{client, []}].~n", [])}],
+    lists:foreach(
+      fun({Name, Content}) ->
+              File = filename:join(PrivDir, "optfile_bad.conf"),
+              ok = file:write_file(File, Content),
+              try ssl_dist_sup:consult(File) of
+                  Result ->
+                      ct:fail({accepted, Name, Result})
+              catch
+                  error:{bad_ssl_dist_optfile, {parse_error, _}} ->
+                      ok
+              end
+      end, Bad),
+    false = filelib:is_file(Marker),
+    success(Config).
+
+verify_fun_always(_, _, State) ->
+    {valid, State}.
 
 start_link() ->
     ignore.
