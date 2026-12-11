@@ -3033,6 +3033,11 @@ pat_alias(P1, #c_alias{pat=P2}=Alias) ->
 
 pat_alias(#ibinary{segments=[]}=P, #ibinary{segments=[]}) ->
     P;
+pat_alias(#ibinary{segments=[]}=P, #ibinary{segments=[S0|Segs1]}) ->
+    %% Example: f(<<>> = <<Z/binary>>) -> . . .
+    #ibitstr{anno=#a{anno=Anno}=A} = S0,
+    S = S0#ibitstr{anno=A#a{anno=[sequential_match|Anno]}},
+    P#ibinary{segments=[S|Segs1]};
 pat_alias(#ibinary{segments=[_|_]=Segs1}=P, #ibinary{segments=[S0|Segs2]}) ->
     %% Handle aliases of binary patterns in a clause. Example:
     %%     f(<<A:8,B:8>> = <<C:16>>) -> . . .
