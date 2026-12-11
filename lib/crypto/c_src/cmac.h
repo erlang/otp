@@ -25,6 +25,16 @@
 
 #if defined(HAVE_CMAC) && !defined(HAVE_EVP_PKEY_new_CMAC_key)
 
+extern ErlNifResourceType* cmac_context_rtype;
+struct cmac_context;
+
+int init_cmac_ctx(ErlNifEnv* env, ErlNifBinary* rt_buf);
+
+ERL_NIF_TERM cmac_init_nif(ErlNifEnv* env, int argc, const ERL_NIF_TERM argv[]);
+ERL_NIF_TERM cmac_update_nif(ErlNifEnv* env, ERL_NIF_TERM state, struct cmac_context* obj,
+                             ERL_NIF_TERM data, int ref_arg_num, int text_arg_num);
+ERL_NIF_TERM cmac_final_nif(ErlNifEnv* env, struct cmac_context* obj, int ref_arg_num);
+
 int cmac_low_level(ErlNifEnv* env,
                    ErlNifBinary key_bin, const EVP_CIPHER* cipher, ErlNifBinary text,
                    ErlNifBinary *ret_bin, int *ret_bin_alloc, ERL_NIF_TERM *return_term);

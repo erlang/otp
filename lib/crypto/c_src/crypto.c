@@ -44,6 +44,7 @@
 #include "hash.h"
 #include "hash_equals.h"
 #include "hmac.h"
+#include "cmac.h"
 #include "info.h"
 #include "math.h"
 #include "pbkdf2_hmac.h"
@@ -213,9 +214,15 @@ static int initialize(ErlNifEnv* env, ERL_NIF_TERM load_info)
     if (!init_mac_ctx(env, &rt_buf)) {
         ret = __LINE__; goto done;
     }
-#else
+#endif
+#if !defined(HAS_EVP_PKEY_CTX) || DISABLE_EVP_HMAC
     if (!init_hmac_ctx(env, &rt_buf)) {
-	ret = __LINE__; goto done;
+        ret = __LINE__; goto done;
+    }
+#endif
+#if defined(HAVE_CMAC) && !defined(HAVE_EVP_PKEY_new_CMAC_key)
+    if (!init_cmac_ctx(env, &rt_buf)) {
+        ret = __LINE__; goto done;
     }
 #endif
     if (!init_hash_ctx(env, &rt_buf)) {

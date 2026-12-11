@@ -1198,9 +1198,12 @@ Uses the [3-tuple style](`m:crypto#error_3tup`) for error handling.
                           Data :: iodata(),
                           Mac :: binary().
 
-mac(Type, SubType, Key0, Data) ->
+mac(Type, SubType, Key0, Data0) ->
     Key = iolist_to_binary(Key0),
-    ?nif_call(mac_nif(Type, alias(SubType,Key), Key, Data)).
+    Data = iolist_to_binary(Data0),
+    Size = erlang:byte_size(Data),
+    Max = max_bytes(),
+    mac(Type, SubType, Key, Data, Size, Max).
 
 
 -doc """
@@ -1271,7 +1274,7 @@ Uses the [3-tuple style](`m:crypto#error_3tup`) for error handling.
                           when Key :: iodata(),
                                State :: mac_state() .
 mac_init(poly1305, Key) ->
-    ?nif_call(mac_init_nif(poly1305, undefined, Key)).
+    ?nif_call(mac_init_nif(poly1305, undefined, iolist_to_binary(Key))).
 
 
 -doc """
@@ -1327,6 +1330,14 @@ The `State0` is the State value originally from a MAC init function, that is
 internal state. Hence, it is not possible to branch off a data stream by reusing
 old states.
 
+A state that has been finalized with `mac_final/1` or `mac_finalN/2` can not be
+updated any more. Doing so raises a `badarg` error.
+
+A state should only be used by one process at a time. Concurrent calls with the
+same state from several processes are safe, but large `Data` is processed in
+several steps, so the data of concurrent calls may be interleaved and the
+resulting MAC is then undefined.
+
 Uses the [3-tuple style](`m:crypto#error_3tup`) for error handling.
 """.
 -doc(#{title => <<"MAC API">>,
@@ -1335,8 +1346,11 @@ Uses the [3-tuple style](`m:crypto#error_3tup`) for error handling.
                      when Data :: iodata(),
                           State0 :: mac_state(),
                           State :: mac_state().
-mac_update(Ref, Data) ->
-    ?nif_call(mac_update_nif(Ref, Data)).
+mac_update(Ref, Data0) ->
+    Data = iolist_to_binary(Data0),
+    Size = byte_size(Data),
+    Max = max_bytes(),
+    mac_update(Ref, Data, Size, Max).
 
 
 
@@ -1350,6 +1364,9 @@ The `Mac` result will have a default length depending on the `Type` and `SubType
 instead. The default length is documented in
 [Algorithm Details](algorithm_details.md#message-authentication-codes-macs) in
 the User's Guide.
+
+A state can only be finalized once. Calling `mac_update/2`, `mac_final/1` or
+`mac_finalN/2` with an already finalized state raises a `badarg` error.
 
 Uses the [3-tuple style](`m:crypto#error_3tup`) for error handling.
 """.
@@ -1375,6 +1392,8 @@ The max `MacLength` is documented in
 [Algorithm Details](algorithm_details.md#message-authentication-codes-macs) in
 the User's Guide.
 
+As for `mac_final/1`, a state can only be finalized once.
+
 Uses the [3-tuple style](`m:crypto#error_3tup`) for error handling.
 """.
 -doc(#{title => <<"MAC API">>,
@@ -1388,7 +1407,21 @@ mac_finalN(Ref, MacLength) ->
 
 
 %%%----------------------------------------------------------------
-%%% NIFs for the functions above
+%%% Internal functions for the functions above
+
+mac(Type, SubType, Key, Data, Size, Max) when Size =< Max ->
+    ?nif_call(mac_nif(Type, alias(SubType, Key), Key, Data));
+mac(Type, SubType, Key, Data, Size, Max) ->
+    State0 = ?nif_call(mac_init_nif(Type, alias(SubType, Key), Key)),
+    State1 = mac_update(State0, Data, Size, Max),
+    mac_final(State1).
+
+mac_update(State, Data, Size, Max) when Size =< Max ->
+    ?nif_call(mac_update_nif(State, Data));
+mac_update(State0, Data, _Size, Max) ->
+    <<Increment:Max/binary, Rest/binary>> = Data,
+    State = ?nif_call(mac_update_nif(State0, Increment)),
+    mac_update(State, Rest, erlang:byte_size(Rest), Max).
 
 mac_nif(_Type, _SubType, _Key, _Data) -> ?nif_stub.
 
