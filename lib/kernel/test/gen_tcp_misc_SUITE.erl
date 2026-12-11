@@ -121,7 +121,8 @@
          cve_2026_75538/1,
          cve_2026_128875/1,
          cve_2026_128875_b/1,
-         cve_2026_133565/1
+         cve_2026_133565/1,
+         gen_tcp_line_length/1
 	]).
 
 %% Internal exports.
@@ -132,6 +133,9 @@
 	 %% oct_acceptor/1,
          otp_3924_sender/5,
          zombie_server/4]).
+
+%% Debug exports
+-export([gen_tcp_line_length/2]).
 
 init_per_testcase(_Func, Config) ->
     ?P("init_per_testcase -> entry with"
@@ -258,7 +262,8 @@ all_std_cases() ->
      cve_2026_75538,
      cve_2026_128875,
      cve_2026_128875_b,
-     cve_2026_133565
+     cve_2026_133565,
+     gen_tcp_line_length
     ].
 
 ticket_cases() ->
@@ -5949,10 +5954,17 @@ do_several_accepts_in_one_go(Config, Addr) ->
     ?P("done"),
     ok.
 
+
+flush() ->
+    flush([]).
+%%
 flush(Msgs) ->
+    flush(0, Msgs).
+%%
+flush(Timeout, Msgs) ->
     erlang:yield(),
-    receive Msg -> flush([Msg|Msgs])
-    after     0 -> lists:reverse(Msgs)
+    receive Msg   -> flush(Timeout, [Msg|Msgs])
+    after Timeout -> lists:reverse(Msgs)
     end.
 
 wait_until_accepting(Proc,0) ->
@@ -6962,14 +6974,6 @@ mad_sender(S, N) ->
                "~n   Elapsed (send) time: ~w msec",
                [ERROR4, N2, cmillis(get(elapsed))]),
             ERROR4
-    end.
-
-flush() ->
-    receive
-	_X ->
-	    flush()
-    after 0 ->
-	    ok
     end.
 
 setup_closed_ao(Config, Addr) ->
@@ -8001,9 +8005,9 @@ do_otp_8102(Config, Addr) ->
     ?P("Listening on ~w with port number ~p", [LSocket, PortNum]),
 
     [otp_8102_do(Config, LSocket, Addr, PortNum, otp_8102_packet(Type, Size))
-     || Size <- lists:seq(-10,-1), 
+     || Size <- lists:seq(-10,-1),
 	Type <- [4, {cdr,big}, {cdr,little}]],
-    
+
     gen_tcp:close(LSocket),
     ok.
 
@@ -8029,10 +8033,12 @@ otp_8102_do(Config, LSocket, Addr, PortNum, {Bin,PType}) ->
 
     ?P("Sending complete...",[]),
 
-    {tcp_error,RSocket,emsgsize} = receive M -> M end,
+    Msgs = flush(10, []),
+    ?P("Received: ~p", [Msgs]),
+    [{tcp_error,RSocket,emsgsize}, {tcp_closed,RSocket}] = Msgs,
 
     ?P("Got error msg, ok."),
-    gen_tcp:close(SSocket),    
+    gen_tcp:close(SSocket),
     gen_tcp:close(RSocket).
 
 %% Verify packet_size handles long HTTP header lines.
@@ -10506,6 +10512,42 @@ cve_2026_133565_test() ->
         {error, invalid} ->
             ok
     end.
+
+%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%
+
+gen_tcp_line_length(Config) when is_list(Config) ->
+    gen_tcp_line_length([], []).
+
+gen_tcp_line_length(ListenOpts, ConnectOpts) ->
+    ListenOpts2  =  [binary, {active,false}, {buffer,20}, {packet,line}],
+    ConnectOpts2 = [binary, {active,false}],
+
+    {ok, L} = gen_tcp:listen(0, ListenOpts ++ ListenOpts2),
+    {ok, Port} = inet:port(L),
+    {ok, C} = gen_tcp:connect({127,0,0,1}, Port, ConnectOpts ++ ConnectOpts2),
+    {ok, A} = gen_tcp:accept(L),
+    ok = gen_tcp:close(L),
+
+    Data  = <<"01234567890123456789\n">>,
+    Data2 = <<"01234567890123456789">>,
+    Data3 = <<"\n">>,
+
+    ok = gen_tcp:send(C, Data),
+    {ok, Data2} = gen_tcp:recv(A, 0, 1_000),
+    {ok, Data3} = gen_tcp:recv(A, 0, 1_000),
+
+    ok = inet:setopts(A, [{packet_size,20}]),
+    ok = gen_tcp:send(C, Data),
+    {error,emsgsize} = gen_tcp:recv(A, 0, 1_000),
+    %% The two backends give different error reasons here;
+    %% the 'inet' backend says 'enotconn' and 'socket' says 'einval'.
+    %% I leave that for a rainy week to sort out...
+    {error,_}        = gen_tcp:recv(A, 0, 1_000),
+
+    ok = gen_tcp:close(C),
+    _  = gen_tcp:close(A),
+
+    ok.
 
 %%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%
 
