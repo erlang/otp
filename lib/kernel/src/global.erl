@@ -999,9 +999,11 @@ init([]) ->
 %% 5. Between global_name_server and resolver
 %%    {resolve, NameList, Node} to resolver
 %%    {exchange_ops, Node, Tag, Ops, Resolved} from resolver
-%% 6. sync protocol, between global_name_servers in different partitions
-%%    {in_sync, Node, IsKnown}
-%%          sent by each node to all new nodes (Node becomes known to them)
+%% 6. Between the `global_name_server` processes of two merging partitions
+%%    `{in_sync, Node, IsKnown}`
+%%      Sent by `Node` to each node it has learned of through another node.
+%%      Receivers add `Node` to their list of synchronized nodes and end
+%%      any ongoing synchronization session with it. See `send_in_sync/2`.
 %%-----------------------------------------------------------------
 
 %% ----------------------------------------------------------------
@@ -1378,6 +1380,17 @@ handle_info({nodedown, Node, Info}, S0) ->
     Known = maps:remove({connection_id, Node}, S2#state.known),
     {noreply, S2#state{known = Known}};
 
+handle_info({extra_nodedown, Node}, S)
+  when is_map_key({connection_id, Node}, S#state.known) ->
+    ?trace({'####', extra_nodedown_ignored, {node, Node}}),
+    %% `sync_other/2` sends `{extra_nodedown, ...}` to signal a failed
+    %% connection attempt. `{extra_nodedown, ...}` and `{nodeup, ...}`
+    %% are sent by different processes, so their delivery order is
+    %% not guaranteed. If `{extra_nodedown, ...}` arrives after the
+    %% `{nodeup, ...}` of a later connection, the connection is up, or its
+    %% own `{nodedown, ...}` will follow. Ignore `{extra_nodedown, ...}`.
+    {noreply, S};
+
 handle_info({extra_nodedown, Node}, S0) ->
     ?trace({'####', extra_nodedown, {node,Node}}),
     S1 = trace_message(S0, {extra_nodedown, Node}, []),
@@ -1433,12 +1446,23 @@ handle_info({nodeup, Node, _Info}, S) when Node =:= node() ->
 handle_info({nodeup, Node, #{connection_id := CId}},
             #state{known = Known,
                    conf = #conf{connect_all = false}} = S) ->
-    {noreply, S#state{known = Known#{{connection_id, Node} => CId}}};
+    %% After `{group_nodeup, ...}` or `{prepare_shutdown, ...}`,
+    %% `resolved/5` or `new_nodes/6` may already have added
+    %% `Node` to `known`, and if so, `send_in_sync/2` sent nothing
+    %% over this connection then. Send `{in_sync, ...}` now.
+    S1 = S#state{known = Known#{{connection_id, Node} => CId}},
+    send_in_sync([Node], S1),
+    {noreply, S1};
 
 handle_info({nodeup, Node, #{connection_id := CId}},
             #state{known = Known} = S0) ->
     ?trace({'####', nodeup, {node,Node}}),
     S1 = S0#state{known = Known#{{connection_id, Node} => CId}},
+    %% If `Node` is already in `known`, `resolved/5` or `new_nodes/6` learned
+    %% of it before this `{nodeup, ...}` was handled, so `send_in_sync/2`
+    %% sent nothing over this connection then. `handle_nodeup/2` does
+    %% not start sessions with known nodes. Send `{in_sync, ...}` now.
+    send_in_sync([Node], S1),
     S2 = trace_message(S1, {nodeup, Node}, []),
     S3 = case global_group:group_configured() of
              false ->
@@ -1938,16 +1962,17 @@ resolved(Node, HisResolved, HisKnown, Names_ext, S0) ->
     NewNodes = make_node_vsn_list([Node | HisKnown], S0),
     HisKnownNodes = node_list(HisKnown),
     sync_others(HisKnownNodes),
+    %% `do_ops/5` can take a long time with many registered names.
+    %% `{in_sync, ...}` does not need to wait for that to complete,
+    %% but it does need `known` to include the other partition.
+    %% See also `new_nodes/6`. We are node `b` there.
+    {AddedNodes, S1} = add_to_known(NewNodes, S0),
+    send_in_sync(HisKnownNodes, S1),
     ExtraInfo = [{vsn,get({prot_vsn, Node})}, {lock, get({lock_id, Node})}],
-    S1 = do_ops(Ops, node(), Names_ext, ExtraInfo, S0),
+    S2 = do_ops(Ops, node(), Names_ext, ExtraInfo, S1),
     %% I am synced with Node, but not with HisKnown yet
-    lists:foreach(fun(Pid) -> Pid ! {synced, [Node]} end, S1#state.syncers),
-    S2 = lists:foldl(fun(CnclNode, AccS) ->
-                             F = fun(Tag, CnclS) ->
-                                         cancel_locker(CnclNode, CnclS, Tag)
-                                 end,
-                             cancel_resolved_locker(CnclNode, F, AccS)
-                     end, S1, HisKnownNodes),
+    lists:foreach(fun(Pid) -> Pid ! {synced, [Node]} end, S2#state.syncers),
+    S3 = cancel_resolved_lockers(HisKnownNodes, S2),
     %% The locker that took the lock is asked to send 
     %% the {new_nodes, ...} message. This ensures that
     %% {del_lock, ...} is received after {new_nodes, ...} 
@@ -1970,13 +1995,20 @@ resolved(Node, HisResolved, HisKnown, Names_ext, S0) ->
     F = fun(Tag, CnclS) ->
                 cancel_locker(Node, CnclS, Tag, NewNodesF)
         end,
-    S3 = cancel_resolved_locker(Node, F, S2),
-    %% See (*) below... we're node b in that description
-    {AddedNodes, S4} = add_to_known(NewNodes, S3),
+    S4 = cancel_resolved_locker(Node, F, S3),
     S4#state.the_locker ! {add_to_known, AddedNodes},
     S5 = trace_message(S4, {added, AddedNodes}, 
                        [{new_nodes, NewNodes}, {abcast, Known}, {ops,Ops}]),
     S5#state{synced = [Node | Synced]}.
+
+%% Ends our synchronization session with each of `Nodes`,
+%% which have just become known through a partition merge.
+cancel_resolved_lockers(Nodes, State) ->
+    lists:foldl(
+      fun(Node, AccS) ->
+              F = fun(Tag, S) -> cancel_locker(Node, S, Tag) end,
+              cancel_resolved_locker(Node, F, AccS)
+      end, State, Nodes).
 
 cancel_resolved_locker(Node, CancelFun, #state{known = Known} = S0) ->
     Tag = get({sync_tag_my, Node}),
@@ -1995,11 +2027,17 @@ new_nodes(Ops, ConnNode, Names_ext, Nodes, ExtraInfo, S0) ->
     %% b from c, leading to b sending {new_nodes, [a]} to us (node a).
     %% Therefore, we make sure we never get duplicates in Known.
     {AddedNodes, S1} = add_to_known(Nodes, S0),
+    %% A node we learn of here may already have a synchronization session
+    %% with us, started while it was not in `known`. End our side of that
+    %% session, as `resolved/5` does for the nodes in the other partition.
+    %% The node ends its side when it receives the `{in_sync, ...}` sent below.
+    S2 = cancel_resolved_lockers(AddedNodes, S1),
     sync_others(AddedNodes),
-    S2 = do_ops(Ops, ConnNode, Names_ext, ExtraInfo, S1),
+    send_in_sync(AddedNodes, S2),
+    S3 = do_ops(Ops, ConnNode, Names_ext, ExtraInfo, S2),
     ?trace({added_nodes_in_sync,{added_nodes,AddedNodes}}),
-    S2#state.the_locker ! {add_to_known, AddedNodes},
-    trace_message(S2, {added, AddedNodes}, [{ops,Ops}]).
+    S3#state.the_locker ! {add_to_known, AddedNodes},
+    trace_message(S3, {added, AddedNodes}, [{ops,Ops}]).
 
 do_whereis(Name, From) ->
     case is_global_lock_set() of
@@ -2191,8 +2229,7 @@ do_ops(Ops, ConnNode, Names_ext, ExtraInfo, S0) ->
 %% monitor_node may take some time processes are spawned to avoid
 %% locking up the global_name_server. Should somehow double nodedown
 %% messages occur (one of them artificial), nothing bad can happen
-%% (the second nodedown is a no-op). It is assumed that there cannot
-%% be a nodeup before the artificial nodedown.
+%% (the second nodedown is a no-op).
 %%
 %% The extra nodedown messages generated here also take care of the
 %% case that a nodedown message is received _before_ the operations
@@ -2218,10 +2255,59 @@ sync_other(Node, N) ->
                        [node(), Node]),
             global_name_server ! {extra_nodedown, Node}
     after 0 ->
-            gen_server:cast({global_name_server,Node}, {in_sync,node(),true})
+            %% A `sync_other/2` process released by a later connection
+            %% cannot know whether `global_name_server` still knows
+            %% `Node`. Let `global_name_server` send `{in_sync, ...}`.
+            ok
     end.
     % monitor_node(Node, false),
     % exit(normal).
+
+%% Sends `{in_sync, ...}` to the `global_name_server` on each
+%% `Node` in `Nodes` only if `Node` is in `known` and only over
+%% the connection `known` describes, which is either the `visible`
+%% connection whose `{nodeup, ...}` has been handled but not its
+%% `{nodedown, ...}`, or, if none exists, a `hidden` connection.
+%%
+%% `global_name_server` calls `send_in_sync/2` when it learns of `Node`
+%% and at the `{nodeup, ...}` for `Node`. Whichever call comes second
+%% sends `{in_sync, ...}`. If it learns of `Node` first and then a
+%% `{nodedown, ...}` for `Node` comes before its `{nodeup, ...}`,
+%% it deletes `Node` from `known` and sends no `{in_sync, ...}`.
+send_in_sync(Nodes, #state{known = Known}) ->
+    lists:foreach(
+      fun(Node) ->
+              Handled = maps:get({connection_id, Node}, Known, not_connected),
+              Live = case is_map_key(Node, Known) of
+                         true -> connection(Node);
+                         false -> false
+                     end,
+              case Live of
+                  {Handled, visible} ->
+                      cast_in_sync(Node);
+                  {_, hidden} when Handled =:= not_connected ->
+                      %% No `{nodeup, ...}` for `hidden` connections.
+                      cast_in_sync(Node);
+                  _ ->
+                      %% `Node` is not in `known` or not
+                      %% connected, or a `{nodeup, ...}` or
+                      %% `{nodedown, ...}` for it is not yet handled.
+                      ?trace({'####', in_sync_not_sent, {node, Node}})
+              end
+      end, Nodes).
+
+cast_in_sync(Node) ->
+    _ = erlang:send({global_name_server, Node},
+                    {'$gen_cast', {in_sync, node(), true}},
+                    [noconnect]),
+    ok.
+
+connection(Node) ->
+    Ns = erlang:nodes(connected, #{connection_id => true, node_type => true}),
+    case lists:keyfind(Node, 1, Ns) of
+        {Node, #{connection_id := CId, node_type := Type}} -> {CId, Type};
+        false -> false
+    end.
 
 insert_global_name(Name, Pid, Method, FromPidOrNode, ExtraInfo, S) ->
     Ref = erlang:monitor(process, Pid, [priority]),
