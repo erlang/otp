@@ -153,64 +153,101 @@ void erts_md5(const uint8_t* msg, size_t msg_len, uint8_t* out)
 }
 
 
+/* The 64 steps are unrolled so that the shift amounts, constants and message
+ * word offsets become immediates. Each step adds the message word and the
+ * constant first, as those do not depend on the previous step, which keeps
+ * them off the critical path. */
+#define MD5_ROTL(x, s) (((x) << (s)) | ((x) >> (32 - (s))))
+
+#define MD5_STEP(f, a, b, c, d, i, k, s)        \
+    do {                                        \
+        a += get_little_int32(msg_part + 4*(i)) + (k); \
+        a += f(b, c, d);                        \
+        a = MD5_ROTL(a, s);                     \
+        a += b;                                 \
+    } while (0)
+
+#define MD5_F(b, c, d) ((d) ^ ((b) & ((c) ^ (d))))
+/* (b & d) | (c & ~d), where the two terms have no bits in common, so it can
+ * be computed as an addition and the term not involving b added first. */
+#define MD5_G(b, c, d) (((c) & ~(d)) + ((b) & (d)))
+#define MD5_H(b, c, d) ((b) ^ (c) ^ (d))
+#define MD5_I(b, c, d) ((c) ^ ((b) | ~(d)))
+
 static void hash_part(const uint8_t* msg_part, erts_md5_state *state)
 {
-    static const struct {
-        uint32_t shift;
-        uint32_t k;
-    } sk[] =
-    {{ 7, 0xd76aa478}, {12, 0xe8c7b756}, {17, 0x242070db}, {22, 0xc1bdceee},
-     { 7, 0xf57c0faf}, {12, 0x4787c62a}, {17, 0xa8304613}, {22, 0xfd469501},
-     { 7, 0x698098d8}, {12, 0x8b44f7af}, {17, 0xffff5bb1}, {22, 0x895cd7be},
-     { 7, 0x6b901122}, {12, 0xfd987193}, {17, 0xa679438e}, {22, 0x49b40821},
-     { 5, 0xf61e2562}, { 9, 0xc040b340}, {14, 0x265e5a51}, {20, 0xe9b6c7aa},
-     { 5, 0xd62f105d}, { 9, 0x02441453}, {14, 0xd8a1e681}, {20, 0xe7d3fbc8},
-     { 5, 0x21e1cde6}, { 9, 0xc33707d6}, {14, 0xf4d50d87}, {20, 0x455a14ed},
-     { 5, 0xa9e3e905}, { 9, 0xfcefa3f8}, {14, 0x676f02d9}, {20, 0x8d2a4c8a},
-     { 4, 0xfffa3942}, {11, 0x8771f681}, {16, 0x6d9d6122}, {23, 0xfde5380c},
-     { 4, 0xa4beea44}, {11, 0x4bdecfa9}, {16, 0xf6bb4b60}, {23, 0xbebfbc70},
-     { 4, 0x289b7ec6}, {11, 0xeaa127fa}, {16, 0xd4ef3085}, {23, 0x04881d05},
-     { 4, 0xd9d4d039}, {11, 0xe6db99e5}, {16, 0x1fa27cf8}, {23, 0xc4ac5665},
-     { 6, 0xf4292244}, {10, 0x432aff97}, {15, 0xab9423a7}, {21, 0xfc93a039},
-     { 6, 0x655b59c3}, {10, 0x8f0ccc92}, {15, 0xffeff47d}, {21, 0x85845dd1},
-     { 6, 0x6fa87e4f}, {10, 0xfe2ce6e0}, {15, 0xa3014314}, {21, 0x4e0811a1},
-     { 6, 0xf7537e82}, {10, 0xbd3af235}, {15, 0x2ad7d2bb}, {21, 0xeb86d391}};
-
     uint32_t a = state->a;
     uint32_t b = state->b;
     uint32_t c = state->c;
     uint32_t d = state->d;
 
-    for (int i = 0; i < 64; i++) {
-        uint32_t f;
-        int g;
-        const uint8_t *word_ptr;
+    MD5_STEP(MD5_F, a, b, c, d,  0, 0xd76aa478,  7);
+    MD5_STEP(MD5_F, d, a, b, c,  1, 0xe8c7b756, 12);
+    MD5_STEP(MD5_F, c, d, a, b,  2, 0x242070db, 17);
+    MD5_STEP(MD5_F, b, c, d, a,  3, 0xc1bdceee, 22);
+    MD5_STEP(MD5_F, a, b, c, d,  4, 0xf57c0faf,  7);
+    MD5_STEP(MD5_F, d, a, b, c,  5, 0x4787c62a, 12);
+    MD5_STEP(MD5_F, c, d, a, b,  6, 0xa8304613, 17);
+    MD5_STEP(MD5_F, b, c, d, a,  7, 0xfd469501, 22);
+    MD5_STEP(MD5_F, a, b, c, d,  8, 0x698098d8,  7);
+    MD5_STEP(MD5_F, d, a, b, c,  9, 0x8b44f7af, 12);
+    MD5_STEP(MD5_F, c, d, a, b, 10, 0xffff5bb1, 17);
+    MD5_STEP(MD5_F, b, c, d, a, 11, 0x895cd7be, 22);
+    MD5_STEP(MD5_F, a, b, c, d, 12, 0x6b901122,  7);
+    MD5_STEP(MD5_F, d, a, b, c, 13, 0xfd987193, 12);
+    MD5_STEP(MD5_F, c, d, a, b, 14, 0xa679438e, 17);
+    MD5_STEP(MD5_F, b, c, d, a, 15, 0x49b40821, 22);
 
-        if (i <= 15) {
-            f = d ^ (b & (c ^ d));
-            g = i;
-        }
-        else if (i <= 31) {
-            f = c ^ (d & (b ^ c));
-            g = (5*i + 1) & 0xF;
-        }
-        else if (i <= 47) {
-            f = b ^ c ^ d;
-            g = (3*i + 5) & 0xF;
-        }
-        else {
-            f = c ^ (b | ~d);
-            g = (7*i) & 0xF;
-        }
-        word_ptr = msg_part + g*4;
-        f += (a + sk[i].k + get_little_int32(word_ptr));
-        f = (f << sk[i].shift) | (f >> (32 - sk[i].shift));
+    MD5_STEP(MD5_G, a, b, c, d,  1, 0xf61e2562,  5);
+    MD5_STEP(MD5_G, d, a, b, c,  6, 0xc040b340,  9);
+    MD5_STEP(MD5_G, c, d, a, b, 11, 0x265e5a51, 14);
+    MD5_STEP(MD5_G, b, c, d, a,  0, 0xe9b6c7aa, 20);
+    MD5_STEP(MD5_G, a, b, c, d,  5, 0xd62f105d,  5);
+    MD5_STEP(MD5_G, d, a, b, c, 10, 0x02441453,  9);
+    MD5_STEP(MD5_G, c, d, a, b, 15, 0xd8a1e681, 14);
+    MD5_STEP(MD5_G, b, c, d, a,  4, 0xe7d3fbc8, 20);
+    MD5_STEP(MD5_G, a, b, c, d,  9, 0x21e1cde6,  5);
+    MD5_STEP(MD5_G, d, a, b, c, 14, 0xc33707d6,  9);
+    MD5_STEP(MD5_G, c, d, a, b,  3, 0xf4d50d87, 14);
+    MD5_STEP(MD5_G, b, c, d, a,  8, 0x455a14ed, 20);
+    MD5_STEP(MD5_G, a, b, c, d, 13, 0xa9e3e905,  5);
+    MD5_STEP(MD5_G, d, a, b, c,  2, 0xfcefa3f8,  9);
+    MD5_STEP(MD5_G, c, d, a, b,  7, 0x676f02d9, 14);
+    MD5_STEP(MD5_G, b, c, d, a, 12, 0x8d2a4c8a, 20);
 
-        a = d;
-        d = c;
-        c = b;
-        b += f;
-    }
+    MD5_STEP(MD5_H, a, b, c, d,  5, 0xfffa3942,  4);
+    MD5_STEP(MD5_H, d, a, b, c,  8, 0x8771f681, 11);
+    MD5_STEP(MD5_H, c, d, a, b, 11, 0x6d9d6122, 16);
+    MD5_STEP(MD5_H, b, c, d, a, 14, 0xfde5380c, 23);
+    MD5_STEP(MD5_H, a, b, c, d,  1, 0xa4beea44,  4);
+    MD5_STEP(MD5_H, d, a, b, c,  4, 0x4bdecfa9, 11);
+    MD5_STEP(MD5_H, c, d, a, b,  7, 0xf6bb4b60, 16);
+    MD5_STEP(MD5_H, b, c, d, a, 10, 0xbebfbc70, 23);
+    MD5_STEP(MD5_H, a, b, c, d, 13, 0x289b7ec6,  4);
+    MD5_STEP(MD5_H, d, a, b, c,  0, 0xeaa127fa, 11);
+    MD5_STEP(MD5_H, c, d, a, b,  3, 0xd4ef3085, 16);
+    MD5_STEP(MD5_H, b, c, d, a,  6, 0x04881d05, 23);
+    MD5_STEP(MD5_H, a, b, c, d,  9, 0xd9d4d039,  4);
+    MD5_STEP(MD5_H, d, a, b, c, 12, 0xe6db99e5, 11);
+    MD5_STEP(MD5_H, c, d, a, b, 15, 0x1fa27cf8, 16);
+    MD5_STEP(MD5_H, b, c, d, a,  2, 0xc4ac5665, 23);
+
+    MD5_STEP(MD5_I, a, b, c, d,  0, 0xf4292244,  6);
+    MD5_STEP(MD5_I, d, a, b, c,  7, 0x432aff97, 10);
+    MD5_STEP(MD5_I, c, d, a, b, 14, 0xab9423a7, 15);
+    MD5_STEP(MD5_I, b, c, d, a,  5, 0xfc93a039, 21);
+    MD5_STEP(MD5_I, a, b, c, d, 12, 0x655b59c3,  6);
+    MD5_STEP(MD5_I, d, a, b, c,  3, 0x8f0ccc92, 10);
+    MD5_STEP(MD5_I, c, d, a, b, 10, 0xffeff47d, 15);
+    MD5_STEP(MD5_I, b, c, d, a,  1, 0x85845dd1, 21);
+    MD5_STEP(MD5_I, a, b, c, d,  8, 0x6fa87e4f,  6);
+    MD5_STEP(MD5_I, d, a, b, c, 15, 0xfe2ce6e0, 10);
+    MD5_STEP(MD5_I, c, d, a, b,  6, 0xa3014314, 15);
+    MD5_STEP(MD5_I, b, c, d, a, 13, 0x4e0811a1, 21);
+    MD5_STEP(MD5_I, a, b, c, d,  4, 0xf7537e82,  6);
+    MD5_STEP(MD5_I, d, a, b, c, 11, 0xbd3af235, 10);
+    MD5_STEP(MD5_I, c, d, a, b,  2, 0x2ad7d2bb, 15);
+    MD5_STEP(MD5_I, b, c, d, a,  9, 0xeb86d391, 21);
 
     state->a += a;
     state->b += b;
