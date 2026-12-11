@@ -4100,6 +4100,24 @@ format_error(Config) when is_list(Config) ->
                     Str = [C || C <- Str, is_integer(C)]
             end,
     [Check(Err) || Err <- Errors],
+    FileErrors =
+        [{{options, {keyfile, "TestFileName", {error, enoent}}},
+          "Invalid key file TestFileName: no such file or directory"},
+         {{options, {certfile, "TestFileName", {error, enoent}}},
+          "Invalid certificate file TestFileName: no such file or directory"},
+         {{options, {cacertfile, "TestFileName", {error, enoent}}},
+          "Invalid CA certificate file TestFileName: no such file or directory"},
+         {{options, {keyfile, {"TestFileName", enoent}}},
+          "Invalid key file TestFileName: no such file or directory"},
+         {{options, {certfile, {"TestFileName", enoent}}},
+          "Invalid certificate file TestFileName: no such file or directory"},
+         {{options, {cacertfile, {"TestFileName", enoent}}},
+          "Invalid CA certificate file TestFileName: no such file or directory"},
+         {{options, {keyfile, {"TestFileName", eacces}}},
+          "Invalid key file TestFileName: permission denied"},
+         {{options, {certfile, {"TestFileName", eacces}}},
+          "Invalid certificate file TestFileName: permission denied"}],
+    [Expected = ssl:format_error(Err) || {Err, Expected} <- FileErrors],
     ok.
 
 %%--------------------------------------------------------------------
@@ -4232,18 +4250,50 @@ listen_pem_file_failure(Config) when is_list(Config) ->
     BaseOpts = [{versions, [Version]}, {protocol, tls_or_dtls(Version)}],
     NoCACerts = filename:join(DataDir, "nocacerts.pem"),
     CertAndKey = filename:join(DataDir, "cert_and_key.pem"),
+    PrivDir = proplists:get_value(priv_dir, Config),
     {error, {options, {keyfile, {Key, wrong_password}}}} =
         ssl:listen(0, [{certfile, Cert}, {keyfile, Key}] ++ BaseOpts),
     {error, {options, {certfile, {Key, no_certs}}}} =
         ssl:listen(0, [{certfile, Key}, {keyfile, Key}] ++ BaseOpts),
-    {error, {options, {certfile, {NoCert, enoent}}}} =
+    MissingCertError = {error, {options, {certfile, {NoCert, enoent}}}},
+    MissingCertError =
         ssl:listen(0, [{certfile, NoCert}, {keyfile, Key}] ++ BaseOpts),
-    {error, {options, {keyfile, {NoKey, enoent}}}} =
+    MissingCertText = "Invalid certificate file " ++ NoCert ++ ": no such file or directory",
+    MissingCertText = ssl:format_error(MissingCertError),
+    MissingKeyError = {error, {options, {keyfile, {NoKey, enoent}}}},
+    MissingKeyError =
         ssl:listen(0, [{certfile, Cert}, {keyfile, NoKey}] ++ BaseOpts),
+    MissingKeyText = "Invalid key file " ++ NoKey ++ ": no such file or directory",
+    MissingKeyText = ssl:format_error(MissingKeyError),
     {error, {options, {keyfile, {Cert, {unexpected_content, _}}}}} =
         ssl:listen(0, [{certfile, Cert}, {keyfile, Cert}] ++ BaseOpts),
-    {error, {options, {cacertfile, {NoCACerts, enoent}}}} =
+    MissingCACertsError = {error, {options, {cacertfile, {NoCACerts, enoent}}}},
+    MissingCACertsError =
         ssl:listen(0, [{cacertfile, NoCACerts}, lists:keydelete(cacertfile, 1, ServerOpts)] ++ BaseOpts),
+    MissingCACertsText = "Invalid CA certificate file " ++ NoCACerts ++ ": no such file or directory",
+    MissingCACertsText = ssl:format_error(MissingCACertsError),
+    Unique = integer_to_list(erlang:unique_integer([positive])),
+    UnreadableCert = filename:join(PrivDir, "unreadable_cert_" ++ Unique ++ ".pem"),
+    UnreadableKey = filename:join(PrivDir, "unreadable_key_" ++ Unique ++ ".pem"),
+    {ok, _} = file:copy(Cert, UnreadableCert),
+    {ok, _} = file:copy(CertAndKey, UnreadableKey),
+    ok = file:change_mode(UnreadableCert, 8#000),
+    ok = file:change_mode(UnreadableKey, 8#000),
+    case file:read_file(UnreadableCert) of
+        {error, eacces} ->
+            UnreadableCertError = {error, {options, {certfile, {UnreadableCert, eacces}}}},
+            UnreadableCertError =
+                ssl:listen(0, [{certfile, UnreadableCert}, {keyfile, CertAndKey}] ++ BaseOpts),
+            UnreadableCertText = "Invalid certificate file " ++ UnreadableCert ++ ": permission denied",
+            UnreadableCertText = ssl:format_error(UnreadableCertError),
+            UnreadableKeyError = {error, {options, {keyfile, {UnreadableKey, eacces}}}},
+            UnreadableKeyError =
+                ssl:listen(0, [{certfile, Cert}, {keyfile, UnreadableKey}] ++ BaseOpts),
+            UnreadableKeyText = "Invalid key file " ++ UnreadableKey ++ ": permission denied",
+            UnreadableKeyText = ssl:format_error(UnreadableKeyError);
+        {ok, _} ->
+            ct:comment("Skipping unreadable file assertions: mode 000 files are readable")
+    end,
     %% all atom version except for tlsv1.3 version, inclding dtlsv1.2 will compare less than
     case Version < 'tlsv1.3' of
         true ->
