@@ -360,7 +360,6 @@ bif ets:is_compiled_ms/1
 bif ets:lookup/2
 bif ets:lookup_element/3
 bif ets:lookup_element/4
-bif ets:lookup_elements/3
 bif ets:info/1
 bif ets:info/2
 bif ets:last/1
@@ -845,6 +844,11 @@ bif persistent_term:put_new/2
 #
 ubif erlang:is_integer/3
 bif erlang:exit_signal/3
+
+#
+# New in 30
+#
+bif ets:lookup_elements/3
 
 #
 # Native records.

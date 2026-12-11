@@ -157,8 +157,10 @@ typedef struct db_table_method
                           DbTable* tb, /* [in out] */ 
                           Eterm key,
                           Eterm *indexes,
-                          int index_cnt, 
-                          Eterm* ret);
+                          int index_cnt,
+                          int max_idx,
+                          Eterm* ret,
+                          Uint* words);
     int (*db_member)(DbTable* tb, /* [in out] */ 
 		     Eterm key, 
 		     Eterm* ret);

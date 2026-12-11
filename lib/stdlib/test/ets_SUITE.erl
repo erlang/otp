@@ -4460,14 +4460,18 @@ lookup_elements_do(Opts) ->
     D = lists:reverse(lem_data()),
     lists:foreach(fun(X) -> ets:insert(T, X) end, D),
     ok = lem_crash_3(T),
-    ets:insert(T, {0, "heap_key", immed, {tup, x, y}}),
+    Key = "heap_key",
+    ets:insert(T, {0, Key, immed, {tup, x, y}}),
     Empty = case ets:info(T, type) of
                 set -> {};
                 ordered_set -> {};
                 _ -> [{}]
             end,
-    ?assertEqual(Empty, ets:lookup_elements(T, "heap_key", {})),
-    _ = ets:lookup_elements(T, "heap_key", {2,3,1,4}),
+    ?assertEqual(Empty, ets:lookup_elements(T, Key, {})),
+    PosSpec = {2,3,1,4},
+    _ = ets:lookup_elements(T, Key, PosSpec),
+    ?assertError(badarg, ets:lookup_elements(T, nonexisting_key, PosSpec)),
+    ?assertError(badarg, ets:lookup_elements(T, Key, {9999})),
     true = ets:delete(T),
     verify_etsmem(EtsMem).
 

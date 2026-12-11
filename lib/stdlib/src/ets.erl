@@ -967,6 +967,23 @@ lookup_element(_, _, _, _) ->
   erlang:nif_error(undef).
 
 -doc """
+For a table `Table` of type `set` or `ordered_set`, the function returns a
+tuple consisting of `Pos`:th elements for every `Pos` in `PosSpec`.
+
+For tables of type `bag` or `duplicate_bag`, the functions returns a list
+of tuples where every tuple consists of `Pos`:th elements for every `Pos`
+in `PosSpec`.
+
+If no object with key `Key` exists, the function exits with reason `badarg`.
+
+If any `Pos` in `PosSpec` is larger than the size of any tuple with a
+matching key, the function exits with reason `badarg`.
+
+The difference between `set`, `bag`, and `duplicate_bag` on one hand, and
+`ordered_set` on the other, regarding the fact that `ordered_set` view keys as
+equal when they _compare equal_ whereas the other table types regard them equal
+only when they _match_, holds for [`lookup_element/3`](`lookup_element/3`).
+
 ## Examples
 
 ```erlang
@@ -977,11 +994,12 @@ true
 {k, example, 10}
 ```
 """.
+-doc(#{since => <<"OTP 30.0">>}).
 -spec lookup_elements(Table, Key, PosSpec) -> Elem when
       Table :: table(),
       Key :: term(),
       PosSpec :: tuple(),
-      Elem :: term() | [term()].
+      Elem :: tuple() | [tuple()].
 
 lookup_elements(_, _, _) ->
     erlang:nif_error(undef).

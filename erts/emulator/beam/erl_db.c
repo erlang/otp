@@ -3011,32 +3011,40 @@ BIF_RETTYPE ets_lookup_elements_3(BIF_ALIST_3)
     Eterm* indexes;
     int cret;
     Eterm ret;
-    Eterm* tp;
-    int index_cnt;
+    Eterm *tp = NULL;
+    Uint index_cnt = 0, max_idx = 0;
+    bool bad_idx = false;
+    Uint words = 0;
 
     CHECK_TABLES();
 
-    DB_BIF_GET_TABLE(tb, DB_READ, LCK_READ, BIF_ets_lookup_elements_3);
-
-    if (!is_tuple(BIF_ARG_3)) {
-        db_unlock(tb, LCK_READ);
-        BIF_ERROR(BIF_P, BADARG);
+    if (is_not_tuple(BIF_ARG_3)) {
+        bad_idx = true;
+    } else {
+        tp = tuple_val(BIF_ARG_3);
+        index_cnt = arityval(tp[0]);
+        for (Uint i = 1; i <= index_cnt; i++) {
+            if (is_not_small(tp[i]) || signed_val(tp[i]) < 1) {
+                bad_idx = true;
+                break;
+            }
+            max_idx = MAX(max_idx, unsigned_val(tp[i]));
+        }
     }
 
-    tp = tuple_val(BIF_ARG_3);
-    index_cnt = arityval(tp[0]);
+    DB_BIF_GET_TABLE(tb, DB_READ, LCK_READ, BIF_ets_lookup_elements_3);
 
-    for (int i = 1; i <= index_cnt; i++) {
-        if (is_not_small(tp[i]) || (signed_val(tp[i]) < 1)) {
-            db_unlock(tb, LCK_READ);
-            BIF_ERROR(BIF_P, BADARG);
-        }
+    /* Raised after the table check so that a bad table is reported first. */
+    if (bad_idx) {
+        db_unlock(tb, LCK_READ);
+        BIF_ERROR(BIF_P, BADARG);
     }
 
     indexes = tp+1;
 
     cret = tb->common.meth->db_get_elements(BIF_P, tb, BIF_ARG_2,
-                                            indexes, index_cnt, &ret);
+                                            indexes, index_cnt, max_idx,
+                                            &ret, &words);
     db_unlock(tb, LCK_READ);
     switch (cret) {
     case DB_ERROR_NONE:

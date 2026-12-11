@@ -428,8 +428,8 @@ static int db_get_element_tree(Process *p, DbTable *tbl,
 			       Eterm key,int ndex,
 			       Eterm *ret);
 static int db_get_elements_tree(Process *p, DbTable *tbl, 
-                                Eterm key,Eterm *indexes, int index_cnt,
-                                Eterm *ret);
+                                Eterm key, Eterm *indexes, int index_cnt,
+                                int max_index, Eterm *ret, Uint* words);
 static int db_erase_tree(DbTable *tbl, Eterm key, Eterm *ret);
 static int db_erase_object_tree(DbTable *tbl, Eterm object,Eterm *ret);
 static int db_slot_tree(Process *p, DbTable *tbl, 
