@@ -4069,7 +4069,7 @@ progress(skip, CaseNum, Mod, Func, GrName, Loc, Reason, T,
     TimeStr = io_lib:format("~.fs", [Time]),
     ReasonStr = escape_chars(reason_to_string(Reason1)),
     ReasonStr1 = lists:flatten([string:trim(S,leading,"\s") ||
-				S <- string:lexemes(ReasonStr,[$\n])]),
+                                   S <- string:lines(ReasonStr)]),
     ReasonLength = string:length(ReasonStr1),
     ReasonStr2 =
 	if ReasonLength > 80 ->

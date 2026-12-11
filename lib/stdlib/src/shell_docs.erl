@@ -285,7 +285,7 @@ normalize_trim(Bin,true) when is_binary(Bin) ->
     %% Replace any sequences of \s with a single " "
     re:replace(NoNewLine,"\\s+"," ",[unicode,global,{return,binary}]);
 normalize_trim(Bin,false) when is_binary(Bin) ->
-    Bin;
+    binary:replace(Bin, <<"\r\n">>, <<"\n">>, [global]);
 normalize_trim([{code,Attr,Content}|T],false) ->
     TrimmedContent =
         case lists:reverse(normalize_trim(Content,false)) of
