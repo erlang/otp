@@ -104,6 +104,17 @@ erts_atomic_t sys_misc_mem_sz;
 static void smp_sig_notify(int signum);
 static int sig_notify_fds[2] = {-1, -1};
 
+/*
+ * SIGTERM is caught from early on during boot, but erl_signal_server
+ * can only act on it once kernel has added its handler. Until kernel
+ * says so by calling os:set_signal(sigterm, handle), a received SIGTERM
+ * is held and is then forwarded.
+ */
+#define ERTS_SIGTERM_HELD       0
+#define ERTS_SIGTERM_PENDING    1
+#define ERTS_SIGTERM_FORWARD    2
+static erts_atomic32_t sigterm_state;
+
 #ifdef ERTS_SYS_SUSPEND_SIGNAL
 static int sig_suspend_fds[2] = {-1, -1};
 #endif
@@ -760,6 +771,13 @@ int erts_set_signal(Eterm signal, Eterm type) {
             sys_signal(signum, SIG_DFL);
         } else {
             sys_signal(signum, generic_signal_handler);
+            if (signum == SIGTERM
+                && (erts_atomic32_xchg_mb(&sigterm_state,
+                                          ERTS_SIGTERM_FORWARD)
+                    == ERTS_SIGTERM_PENDING)) {
+                /* Forward the SIGTERM received while it was held */
+                smp_sig_notify(SIGTERM);
+            }
         }
         return 1;
     }
@@ -1165,6 +1183,14 @@ signal_dispatcher_thread_func(void *unused)
             case SIGINT:
                 break_requested();
                 break;
+            case SIGTERM:
+                if (erts_atomic32_cmpxchg_mb(&sigterm_state,
+                                             ERTS_SIGTERM_PENDING,
+                                             ERTS_SIGTERM_HELD)
+                    == ERTS_SIGTERM_FORWARD) {
+                    signal_notify_requested(am_sigterm);
+                }
+                break;
             default:
                 if ((signal = signum_to_signalterm(sb.signum)) == am_error) {
                     erts_exit(ERTS_ABORT_EXIT,
@@ -1185,6 +1211,8 @@ init_smp_sig_notify(void)
     erts_thr_opts_t thr_opts = ERTS_THR_OPTS_DEFAULT_INITER;
     thr_opts.detached = 1;
     thr_opts.name = "erts_ssig_disp";
+
+    erts_atomic32_init_nob(&sigterm_state, ERTS_SIGTERM_HELD);
 
     if (pipe(sig_notify_fds) < 0) {
 	erts_exit(ERTS_ABORT_EXIT,
