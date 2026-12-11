@@ -28,6 +28,9 @@
 %%%-------------------------------------------------------------------
 -module(gl_gen_erl).
 
+%% The generated-file markers below are split so that this module is not
+%% itself seen as generated.
+
 -include("gl_gen.hrl").
 
 -compile([export_all, nowarn_export_all]).
@@ -45,7 +48,7 @@ gl_defines(Defs) ->
     open_write("../include/gl.hrl"),
     erl_gl_copyright(),
     w("~n%% OPENGL DEFINITIONS~n~n", []),
-    w("%% This file is generated DO NOT EDIT~n~n", []),
+    w("%% This file is @" "generated DO NOT EDIT~n~n", []),
     [gen_define(Def) || Def=#def{} <- Defs],
     close(),
     ok.
@@ -54,7 +57,7 @@ glu_defines(Defs) ->
     open_write("../include/glu.hrl"),
     erl_gl_copyright(),
     w("~n%% GLU DEFINITIONS~n~n", []),
-    w("%% This file is generated DO NOT EDIT~n~n", []),
+    w("%% This file is @" "generated DO NOT EDIT~n~n", []),
     [gen_define(Def) || Def=#def{} <- Defs],
     close(),
     ok.
@@ -74,7 +77,7 @@ gl_api(Fs, _GluNifs) ->
     open_write("../src/gen/gl.erl", [{encoding,utf8}]),
     erl_gl_copyright(),
     w("~n%% OPENGL API~n~n", []),
-    w("%% This file is generated DO NOT EDIT~n~n", []),
+    w("%% This file is @" "generated DO NOT EDIT~n~n", []),
     w("%% Booleans are represented by integers 0 and 1.~n~n", []),
 
     w("-module(gl).~n",[]),
@@ -145,7 +148,7 @@ glu_api(Fs) ->
     open_write("../src/gen/glu.erl", [{encoding,utf8}]),
     erl_gl_copyright(),
     w("~n%% OPENGL UTILITY API~n~n", []),
-    w("%% This file is generated DO NOT EDIT~n~n", []),
+    w("%% This file is @" "generated DO NOT EDIT~n~n", []),
     w("%% Booleans are represented by integers 0 and 1.~n~n", []),
 
     w("-module(glu).~n",[]),
@@ -654,7 +657,7 @@ strip2(R) ->          R.
 gen_debug(GL, GLU) ->
     open_write("../src/gen/gl_debug.hrl"),
     erl_copyright(),
-    w("%% This file is generated DO NOT EDIT~n~n", []),
+    w("%% This file is @" "generated DO NOT EDIT~n~n", []),
     w("gldebug_table() ->~n[~n", []),
     [printd(F,gl)  || F <- GL],
     [printd(F,glu) || F <- GLU],
