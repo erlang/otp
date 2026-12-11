@@ -982,6 +982,13 @@ passive_receive(#state{connection_env = #connection_env{socket_tls_closed = #ale
                 StateName, _) ->
     handle_normal_shutdown(Alert, StateName, State),
     {stop, {shutdown, normal}, State};
+passive_receive(#state{connection_env = #connection_env{socket_tls_closed = true},
+                       user_data_buffer = {_,0,_}} = State, StateName, _) ->
+    %% The peer's close_notify arrived before this recv; tls_gen_connection:handle_alerts/2
+    %% lingers to let recv fetch data not yet delivered to the user. All data has
+    %% now been delivered, so answer the caller as the active socket path does.
+    peer_closed_all_delivered(StateName, State),
+    {stop, {shutdown, peer_close}, State};
 passive_receive(#state{user_data_buffer = {Front,BufferSize,Rear},
                        %% Assert! Erl distribution uses active sockets
                        static_env = #static_env{protocol_cb = Connection},
@@ -994,6 +1001,13 @@ passive_receive(#state{user_data_buffer = {Front,BufferSize,Rear},
 	    case read_application_data(State0, Front, BufferSize, Rear) of
                 {stop, _, _} = ShutdownError ->
                     ShutdownError;
+                {no_record, #state{connection_env = #connection_env{socket_tls_closed = true},
+                                   recv = #recv{from = From}} = State}
+                  when From =/= undefined ->
+                    %% The peer has closed; the requested length can never be
+                    %% satisfied. Discard the partial data, as gen_tcp does.
+                    passive_receive(State#state{user_data_buffer = {[],0,[]}},
+                                    StateName, StartTimerAction);
                 {Record, #state{recv = #recv{from = undefined}} = State} ->
                     Connection:next_event(StateName, Record, State,
                                           [{{timeout, recv}, infinity, timeout}]);
@@ -1068,6 +1082,15 @@ handle_normal_shutdown(Alert, StateName,
                              } = State) ->
     maybe_keylog_hs_callback(Alert, StateName, State),
     alert_user(UserSocket, Type, Opts, Pid, RecvFrom, Alert, Role, StateName, Connection).
+
+%% The peer has sent close_notify and all received application data has
+%% been delivered to the user. Answer as for a clean peer shutdown; the
+%% connection process then terminates with {shutdown, peer_close}, which
+%% sends our close_notify back to the peer.
+peer_closed_all_delivered(StateName,
+                          #state{static_env = #static_env{role = Role}} = State) ->
+    Alert = ?ALERT_REC(?FATAL, ?CLOSE_NOTIFY, all_data_delivered),
+    handle_normal_shutdown(Alert#alert{role = Role}, StateName, State).
 
 handle_alert(#alert{level = ?FATAL} = Alert, StateName, State) ->
     handle_fatal_alert(Alert, StateName, State);
@@ -1482,11 +1505,9 @@ handle_active_option(false, connection = StateName, To, Reply, State) ->
     hibernate_after(StateName, State, []);
 
 handle_active_option(_, connection = StateName, To, Reply,
-                     #state{static_env = #static_env{role = Role},
-                            connection_env = #connection_env{socket_tls_closed = true},
+                     #state{connection_env = #connection_env{socket_tls_closed = true},
                             user_data_buffer = {_,0,_}} = State) ->
-    Alert = ?ALERT_REC(?FATAL, ?CLOSE_NOTIFY, all_data_delivered),
-    handle_normal_shutdown(Alert#alert{role = Role}, StateName, State),
+    peer_closed_all_delivered(StateName, State),
     {stop_and_reply,{shutdown, peer_close}, [{reply, To, Reply}]};
 handle_active_option(_, connection = StateName, To, _Reply,
                      #state{static_env = #static_env{role = Role,
