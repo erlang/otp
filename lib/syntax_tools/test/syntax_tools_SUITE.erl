@@ -264,6 +264,7 @@ t_type(Config) when is_list(Config) ->
                     ,{"#ext:r{}", record_type, false}
                     ,{"#r{a :: integer()}", record_type, false}
                     ,{"#ext:r{a :: integer()}", record_type, false}
+                    ,{"record()", type_application, false}
                     ,{"[]", type_application, false}
                     ,{"nil()", type_application, false}
                     ,{"[atom()]", type_application, false}
