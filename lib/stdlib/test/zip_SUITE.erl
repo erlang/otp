@@ -27,7 +27,7 @@
 
 -export([borderline/1, atomic/1,
          bad_zip/1, unzip_from_binary/1, unzip_to_binary/1,
-         zip_to_binary/1, sanitize_filenames/1,
+         zip_to_binary/1, zip_to_binary_many/1, sanitize_filenames/1,
          unzip_options/1, zip_options/1, list_dir_options/1, aliases/1,
          zip_api/1, open_leak/1, unzip_jar/1,
 	 unzip_traversal_exploit/1,
@@ -53,7 +53,7 @@ suite() -> [{ct_hooks,[ts_install_cth]}].
 
 all() -> 
     [borderline, atomic, bad_zip, unzip_from_binary,
-     unzip_to_binary, zip_to_binary, unzip_options,
+     unzip_to_binary, zip_to_binary, zip_to_binary_many, unzip_options,
      zip_options, list_dir_options, aliases,
      zip_api, open_leak, unzip_jar, compress_control, foldl,
      unzip_traversal_exploit, fd_leak, unicode, test_zip_dir,
@@ -815,6 +815,47 @@ zip_to_binary(Config) when is_list(Config) ->
     %% Clean up.
     delete_files([FileName, ZipName]),
 
+    ok.
+
+%% Test that creating an archive with many entries in memory gives
+%% the same result as creating it on disk. Patching the local file
+%% headers must not corrupt earlier or later entries, and its cost
+%% must not depend on the size of the archive built so far
+%% (GH-12351).
+zip_to_binary_many(Config) when is_list(Config) ->
+    PrivDir = proplists:get_value(priv_dir, Config),
+    ZipName = filename:join(PrivDir, "zip_to_binary_many.zip"),
+    Compressible = binary:copy(<<"zip memory option ">>, 2000),
+    Entries = [{integer_to_list(N) ++ ".bin",
+                case N rem 3 of
+                    0 -> Compressible;
+                    1 -> <<N:32, Compressible/binary>>;
+                    2 -> <<N:32>>
+                end} || N <- lists:seq(1, 1000)],
+    {ok, {ZipName, Bin}} = zip:create(ZipName, Entries, [memory]),
+    {ok, ZipName} = zip:create(ZipName, Entries, []),
+    {ok, FileBin} = file:read_file(ZipName),
+    {ok, MemList} = zip:unzip(Bin, [memory]),
+    {ok, FileList} = zip:unzip(FileBin, [memory]),
+    Entries = MemList,
+    Entries = FileList,
+    {ok, MemTable} = zip:table(Bin),
+    {ok, FileTable} = zip:table(FileBin),
+    MemTable = FileTable,
+    ok = file:delete(ZipName),
+
+    %% Creating 8 times as many entries must take roughly 8 times as
+    %% long, not 64 times as long.
+    Data = rand:bytes(50 * 1024),
+    Time = fun(Count) ->
+                   Es = [{integer_to_list(N), Data} || N <- lists:seq(1, Count)],
+                   {Us, {ok, _}} = timer:tc(fun() -> zip:create("z.zip", Es, [memory]) end),
+                   Us
+           end,
+    Small = lists:min([Time(100) || _ <- [1, 2, 3]]),
+    Large = Time(800),
+    ct:log("100 entries: ~p us, 800 entries: ~p us", [Small, Large]),
+    true = Large < 25 * Small,
     ok.
 
 %% Test using the aliases, extract/2, table/2 and create/3.
