@@ -32,27 +32,34 @@
 
 -export([hash/1,
          xof/1,
+         mac/1,
          not_implemented/1]).
 
--export([hash_specs/0, xof_specs/0]).
+-export([hash_specs/0,
+         xof_specs/0,
+         mac_specs/0]).
 
 -record(spec, {name, %% Name of the test
                setup, %% {M, F, A}, fun() -> {M, F, A} or list with any of previous or fun(S) -> {M, F, A}
-               test}). %% Actual test {M, F, A} or fun(S) -> {M, F, A}
+               test}). %% Actual test {M, F, A}, fun(S) -> {M, F, A} or fun(S, I) -> {M, F, A}
 
 -define(DATA, <<16#ff>>).
--define(MAX, binary:copy(?DATA, 20000)). %% Same as MAX_BYTES_TO_NIF
--define(LARGE, binary:copy(?DATA, 16 * 1024 * 1024)). %% 16 MiB
--define(MEDIUM, binary:copy(?DATA, 1 * 1024 * 1024)). %% 1 MiB
--define(SMALL, binary:copy(?DATA, 127)).
+-define(MAX, persistent_term:get({?MODULE, max})). %% Same as MAX_BYTES_TO_NIF
+-define(LARGE, persistent_term:get({?MODULE, large})). %% 16 MiB
+-define(MEDIUM, persistent_term:get({?MODULE, medium})). %% 1 MiB
+-define(SMALL, persistent_term:get({?MODULE, small})).
+-define(IOLIST_CHUNK, 64 * 1024).
+-define(IOLIST_CHUNKS, 2048).
+-define(HUGE_IOLIST, persistent_term:get({?MODULE, huge_iolist})). %% 128 MiB
 -define(CALLS, 3). %% Number of calls per testcase
 
 suite() ->
-    [{timetrap, {minutes, 2}}].
+    [{timetrap, {minutes, 10}}].
 
 all() ->
     [hash,
      xof,
+     mac,
      not_implemented].
 
 init_per_suite(Config) ->
@@ -60,6 +67,14 @@ init_per_suite(Config) ->
     case crypto:info_fips() of
         enabled -> {skip, "Does not run in fips mode."};
         _ ->
+            persistent_term:put({?MODULE, small}, binary:copy(?DATA, 127)),
+            Medium = binary:copy(?DATA, 1024 * 1024),
+            persistent_term:put({?MODULE, medium}, Medium), %% 1 MiB
+            Large = binary:copy(Medium, 16),
+            persistent_term:put({?MODULE, large}, Large), %% 16 MiB
+            persistent_term:put({?MODULE, max}, binary:copy(?DATA, 20000)), %% Same as MAX_BYTES_TO_NIF
+            persistent_term:put({?MODULE, huge_iolist}, %% 128 MiB
+                                lists:duplicate(?IOLIST_CHUNKS, binary:copy(?DATA, ?IOLIST_CHUNK))),
             [{_, _, InfoLib}] = crypto:info_lib(),
             ct:pal("OTP: ~s, crypto: ~s, ~s~n"
                    "schedulers: ~w, dirty cpu: ~w, dirty io: ~w~n",
@@ -76,6 +91,11 @@ is_ok({error, already_started}) -> ok;
 is_ok({error, {already_started, crypto}}) -> ok.
 
 end_per_suite(_Config) ->
+    persistent_term:erase({?MODULE, huge_iolist}),
+    persistent_term:erase({?MODULE, max}),
+    persistent_term:erase({?MODULE, large}),
+    persistent_term:erase({?MODULE, medium}),
+    persistent_term:erase({?MODULE, small}),
     application:stop(crypto).
 
 init_per_testcase(TC, Config) when TC /= not_implemented ->
@@ -87,10 +107,11 @@ init_per_testcase(not_implemented, Config) ->
     Config.
 
 set_schedule_limit(hash, Config) ->
-    %% Hash takes longer on some machines
-    [{limit, 50} | Config];
+    [{limit, 50 * test_server:timetrap_scale_factor()} | Config];
+set_schedule_limit(mac, Config) ->
+    [{limit, 30 * test_server:timetrap_scale_factor()} | Config];
 set_schedule_limit(_TC, Config) ->
-    [{limit, 20} | Config].
+    [{limit, 20 * test_server:timetrap_scale_factor()} | Config].
 
 end_per_testcase(TC, Config) when TC /= not_implemented ->
     Session = proplists:get_value(session, Config),
@@ -107,6 +128,8 @@ hash(Config) ->
     run(fun hash_specs/0, Config).
 xof(Config) ->
     run(fun xof_specs/0, Config).
+mac(Config) ->
+    run(fun mac_specs/0, Config).
 
 not_implemented(_Config) ->
     %% Check that everything exported, but not tested causes a test failure
@@ -178,15 +201,12 @@ not_implemented(_Config) ->
                {strong_rand_range, 1},
                %% Hash - not supposed to be tested
                {hash_init, 1},
-               %% Mac - to be implemented
+               %% Mac - not supposed to be tested
                {mac, 3},
-               {mac, 4},
                {macN, 4},
                {macN, 5},
                {mac_init, 2},
                {mac_init, 3},
-               {mac_update, 2},
-               {mac_final, 1},
                {mac_finalN, 2},
                %% Cipher - to be implemented
                {crypto_init, 3},
@@ -221,9 +241,12 @@ not_implemented(_Config) ->
                {encapsulate_key, 2},
                {decapsulate_key, 3}],
     Exports = crypto:module_info(exports),
-    FAs = lists:flatten([lists:map(fun map_spec_to_fa/1, specs(TC))
-                         || TC <- all() -- [?FUNCTION_NAME]]),
-    ToBeTested = Exports -- Ignored,
+    TCs = all() -- [?FUNCTION_NAME],
+    FAs = lists:flatten([lists:map(fun map_spec_to_fa/1, specs(TC)) || TC <- TCs]),
+    %% Functions whose algorithm family is not supported by this
+    %% cryptolib cannot be measured; don't report them as untested.
+    Unsupported = lists:append([covers(TC) || TC <- TCs, specs(TC) =:= []]),
+    ToBeTested = Exports -- (Ignored ++ Unsupported),
     case ToBeTested -- FAs of
         [] ->
             ok;
@@ -302,12 +325,14 @@ run_spec(#spec{name = Name, setup = Setup, test = Test}, Config) ->
                                     [Name, length(Infos), Max, Limit])
                     end;
                 [Other, _] ->
-                    ct:log("~ts: worker returned: ~0P", [Name, Other, 10])
+                    ct:fail("~ts: worker returned: ~0P", [Name, Other, 10])
             end;
         {'DOWN', MRef, process, Pid, Reason} ->
-            ct:log("~ts: worker crashed: ~0P", [Name, Reason, 10])
+            ct:fail("~ts: worker crashed: ~0P", [Name, Reason, 10])
     end.
 
+run_setup([L | _] = ListOfLists, State) when is_list(L) ->
+    [run_setup(List, State) || List <- ListOfLists];
 run_setup(undefined, State) ->
     State;
 run_setup({M, F, A}, _State) ->
@@ -332,15 +357,18 @@ run_setup([Fun | Rest], State0) when is_function(Fun, 1) ->
 run_test(_Test, _State, 0) ->
     erlang:yield(),
     ok;
-run_test({M, F, A} = Test, State, RemainingCalls) ->
+run_test(Test, State, RemainingCalls) ->
+    I = ?CALLS - RemainingCalls + 1,
     erlang:yield(),
-    apply(M, F, A),
-    run_test(Test, State, RemainingCalls - 1);
-run_test(Fun, State, RemainingCalls) when is_function(Fun, 1) ->
-    erlang:yield(),
-    {M, F, A} = Fun(State),
-    apply(M, F, A),
-    run_test(Fun, State, RemainingCalls - 1).
+    apply_mfa(to_mfa(Test, State, I)),
+    run_test(Test, State, RemainingCalls - 1).
+
+to_mfa({_M, _F, _A} = MFA, _State, _I) ->
+    MFA;
+to_mfa(Fun, State, _I) when is_function(Fun, 1) ->
+    Fun(State);
+to_mfa(Fun, State, I) when is_function(Fun, 2) ->
+    Fun(State, I).
 
 %%%===================================================================
 %%% Specs
@@ -358,7 +386,7 @@ hash_specs() ->
                    #spec{name = fmt("hash_final(~w)", [H]),
                          setup = [{crypto, hash_init, [H]}, fun(S) -> {crypto, hash_update, [S, ?SMALL]} end],
                          test = fun(S) -> {crypto, hash_final, [S]} end}]
-                  || H <- hashes()]).
+                  || H <- non_xof_hashes()]).
 
 xof_specs() ->
     lists:append([[
@@ -367,7 +395,25 @@ xof_specs() ->
                          test = fun(S) -> {crypto, hash_final_xof, [S, Ln * 8]} end},
                    #spec{name = fmt("hash_xof(~w, ~wB in, ~wB out)", [H, byte_size(?MAX), Ln]),
                          test = {crypto, hash_xof, [H, ?MAX, Ln * 8]}}]
-                  || H <- hashes(), Ln <- [byte_size(?MAX), byte_size(?LARGE), byte_size(?MEDIUM)]]).
+                  || H <- xof_hashes(), Ln <- [byte_size(?MAX), byte_size(?LARGE), byte_size(?MEDIUM)]]).
+
+mac_specs() ->
+    lists:append([[
+                   #spec{name = fmt("mac(~w/~w, ~wB)", [T, Sub, byte_size(?MAX)]),
+                         test = {crypto, mac, [T, Sub, Key, ?MAX]}},
+                   #spec{name = fmt("mac(~w/~w, ~wB)", [T, Sub, byte_size(?LARGE)]),
+                         test = {crypto, mac, [T, Sub, Key, ?LARGE]}},
+                   #spec{name = fmt("mac_update(~w/~w, ~wB)", [T, Sub, byte_size(?MAX)]),
+                         setup = {crypto, mac_init, [T, Sub, Key]},
+                         test = fun(S) -> {crypto, mac_update, [S, ?MAX]} end},
+                   #spec{name = fmt("mac_update(~w/~w, ~wB iolist)", [T, Sub, ?IOLIST_CHUNK * ?IOLIST_CHUNKS]),
+                         setup = {crypto, mac_init, [T, Sub, Key]},
+                         test = fun(S) -> {crypto, mac_update, [S, ?HUGE_IOLIST]} end},
+                   #spec{name = fmt("mac_final(~w/~w)", [T, Sub]),
+                         setup = [[{crypto, mac_init, [T, Sub, Key]}, fun(S) -> {crypto, mac_update, [S, ?SMALL]} end] ||
+                                     _ <- lists:seq(1, ?CALLS)],
+                         test = fun(S, I) -> {crypto, mac_final, [lists:nth(I, S)]} end}]
+                  || {T, Sub, Key} <- mac_targets()]).
 
 %%%===================================================================
 %%% Algorithm helpers
@@ -376,6 +422,29 @@ xof_specs() ->
 hashes() ->
     lists:sort(crypto:supports(hashs)).
 
+xof_hashes() ->
+    [H || H <- hashes(), lists:member(H, [shake128, shake256])].
+
+non_xof_hashes() ->
+    hashes() -- xof_hashes().
+
+ciphers() ->
+    [{C, I} || C <- lists:sort(crypto:supports(ciphers)),
+               I <- [crypto:cipher_info(C)],
+               map_size(I) > 0].
+
+mac_targets() ->
+    Macs = crypto:supports(macs),
+    [{hmac, H, binary:copy(?DATA, 32)} ||
+        lists:member(hmac, Macs),
+        H <- non_xof_hashes()] ++
+        [{cmac, C, binary:copy(?DATA, maps:get(key_length, I))} ||
+            lists:member(cmac, Macs),
+            {C, I} <- ciphers(),
+            lists:suffix("_cbc", atom_to_list(C))] ++
+        [{poly1305, undefined, binary:copy(?DATA, 32)} ||
+            lists:member(poly1305, Macs)].
+
 %%%===================================================================
 %%% Helpers
 %%%===================================================================
@@ -383,15 +452,24 @@ hashes() ->
 fmt(Format, Data) ->
     io_lib:format(Format, Data).
 
+apply_mfa({M, F, A}) ->
+    apply(M, F, A).
+
 specs(TC) ->
     SpecFun = list_to_existing_atom(atom_to_list(TC) ++ "_specs"),
     ?MODULE:SpecFun().
+
+covers(hash) -> [{hash, 2}, {hash_update, 2}, {hash_final, 1}];
+covers(xof)  -> [{hash_xof, 3}, {hash_final_xof, 2}];
+covers(mac)  -> [{mac, 4}, {mac_update, 2}, {mac_final, 1}].
 
 map_spec_to_fa(#spec{test = Test}) ->
     map_to_fa(Test).
 
 map_to_fa(Fun) when is_function(Fun, 1) ->
     map_to_fa(Fun(ignore));
+map_to_fa(Fun) when is_function(Fun, 2) ->
+    map_to_fa(Fun([ignore], 1));
 map_to_fa({_M, F, A}) ->
     {F, length(A)}.
 
