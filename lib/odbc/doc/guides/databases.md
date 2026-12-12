@@ -129,6 +129,8 @@ Erlang application._
 | SQL_LONGVARBINARY      | String \| Binary (configurable)                |
 | SQL_TINYINT            | Integer                                        |
 | SQL_BIT                | Boolean                                        |
+| SQL_GUID               | String                                         |
+| SQL_SS_VARIANT         | String                                         |
 
 _Table: Mapping of extended ODBC data types to the Erlang data types returned to
 the Erlang application._

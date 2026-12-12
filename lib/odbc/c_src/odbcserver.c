@@ -140,6 +140,11 @@
 #include "ei.h"
 #include "odbcserver.h"
 
+/* SQL_SS_VARIANT is not in the unixODBC headers. */
+#ifndef SQL_SS_VARIANT
+#define SQL_SS_VARIANT (-150)
+#endif
+
 /* ---------------- Main functions ---------------------------------------*/
 static void spawn_sup(const char *port);
 #ifdef WIN32
@@ -1398,7 +1403,9 @@ static db_result_msg encode_column_name_list(SQLSMALLINT num_of_columns,
 				       &nullable)))
 	    DO_EXIT(EXIT_DESC);
 
-        if(sql_type == SQL_LONGVARCHAR || sql_type == SQL_LONGVARBINARY || sql_type == SQL_WLONGVARCHAR) {
+        if(sql_type == SQL_LONGVARCHAR || sql_type == SQL_LONGVARBINARY ||
+           sql_type == SQL_WLONGVARCHAR || sql_type == SQL_WVARCHAR ||
+           sql_type == SQL_WCHAR || sql_type == SQL_SS_VARIANT) {
             if(size == 0) {
                 size = max_long_column_size(state);
             } else if(size > max_long_column_size(state)) {
@@ -1570,6 +1577,21 @@ static db_result_msg encode_row_count(SQLINTEGER num_of_rows,
     return msg;
 }
  
+/* Description: Do not encode past the bind buffer. */
+static int bounded_indicator(db_column column, SQLULEN unit)
+{
+    SQLLEN n = column.type.strlen_or_indptr;
+    SQLULEN limit = (SQLULEN)column.type.len;
+
+    if (n < 0 || (SQLULEN)n > limit) {
+        if (limit > unit) {
+            return (int)(limit - unit);
+        }
+        return 0;
+    }
+    return (int)n;
+}
+
 /* Description: Encodes the a column value into the "ei_x" - dynamic_buffer
    held by the state variable */
 static void encode_column_dyn(db_column column, int column_nr,
@@ -1595,15 +1617,17 @@ static void encode_column_dyn(db_column column, int column_nr,
             break;
 	case SQL_C_CHAR:
 		if binary_strings(state) {
-			 ei_x_encode_binary(&dynamic_buffer(state), 
-					    column.buffer,column.type.strlen_or_indptr);
+			 ei_x_encode_binary(&dynamic_buffer(state),
+					    column.buffer,
+					    bounded_indicator(column, 1));
 		} else {
 			ei_x_encode_string(&dynamic_buffer(state), column.buffer);
 		}
 	    break;
 	case SQL_C_WCHAR:
-            ei_x_encode_binary(&dynamic_buffer(state), 
-                               column.buffer,column.type.strlen_or_indptr);
+            ei_x_encode_binary(&dynamic_buffer(state),
+                               column.buffer,
+                               bounded_indicator(column, sizeof(SQLWCHAR)));
 	    break;
 	case SQL_C_SLONG:
 	    ei_x_encode_long(&dynamic_buffer(state),
@@ -1740,6 +1764,12 @@ static void encode_data_type(SQLSMALLINT sql_type, SQLINTEGER size,
     case SQL_INTERVAL_MINUTE_TO_SECOND:
 	ei_x_encode_atom(&dynamic_buffer(state),
 			 "SQL_INTERVAL_MINUTE_TO_SECOND");
+	break;
+    case SQL_GUID:
+	ei_x_encode_atom(&dynamic_buffer(state), "sql_guid");
+	break;
+    case SQL_SS_VARIANT:
+	ei_x_encode_atom(&dynamic_buffer(state), "sql_ss_variant");
 	break;
     case SQL_UNKNOWN_TYPE:
 	ei_x_encode_atom(&dynamic_buffer(state), "SQL_UNKNOWN_TYPE");
@@ -2635,6 +2665,7 @@ static db_result_msg map_sql_2_c_column(db_column* column, db_state *state)
 	column -> type.strlen_or_indptr = (SQLLEN)NULL;
 	break;
     case SQL_TYPE_DATE:
+    case SQL_DATE:
     case SQL_TYPE_TIME:
 	column -> type.len = (column -> type.col_size) +
 	    sizeof(byte);
@@ -2642,10 +2673,25 @@ static db_result_msg map_sql_2_c_column(db_column* column, db_state *state)
 	column -> type.strlen_or_indptr = SQL_NTS;
 	break;
     case SQL_TYPE_TIMESTAMP:
+    case SQL_TIMESTAMP:
       column -> type.len = sizeof(TIMESTAMP_STRUCT);
       column -> type.c = SQL_C_TYPE_TIMESTAMP;
       column -> type.strlen_or_indptr = (SQLLEN)NULL;
       break;
+    case SQL_GUID:
+        column -> type.len = 40;
+        column -> type.c = SQL_C_CHAR;
+        column -> type.strlen_or_indptr = SQL_NTS;
+        break;
+    case SQL_SS_VARIANT:
+        if (column -> type.col_size == 0 ||
+            column -> type.col_size > max_long_column_size(state)) {
+            column -> type.col_size = max_long_column_size(state);
+        }
+        column -> type.len = column -> type.col_size + sizeof(byte);
+        column -> type.c = SQL_C_CHAR;
+        column -> type.strlen_or_indptr = SQL_NTS;
+        break;
     case SQL_BIGINT:
 	column -> type.len = DEC_NUM_LENGTH;
 	column -> type.c = SQL_C_CHAR;
