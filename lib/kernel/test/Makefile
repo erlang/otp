@@ -109,6 +109,7 @@ MODULES = \
 	global_group_SUITE \
 	heart_SUITE \
 	inet_SUITE \
+	inet_epmd_socket_SUITE \
 	inet_sockopt_SUITE \
 	inet_res_SUITE \
 	interactive_shell_SUITE \
