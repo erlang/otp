@@ -140,9 +140,6 @@
 #include "ei.h"
 #include "odbcserver.h"
 
-#ifndef SQL_GUID
-#define SQL_GUID (-11)
-#endif
 /* SQL_SS_VARIANT is not in the unixODBC headers. */
 #ifndef SQL_SS_VARIANT
 #define SQL_SS_VARIANT (-150)
