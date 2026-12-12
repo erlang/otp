@@ -27,11 +27,15 @@
 
 #if !defined(HAS_EVP_PKEY_CTX) || DISABLE_EVP_HMAC
 
+extern ErlNifResourceType* hmac_context_rtype;
+struct hmac_context;
+
 int init_hmac_ctx(ErlNifEnv *env, ErlNifBinary* rt_buf);
 
 ERL_NIF_TERM hmac_init_nif(ErlNifEnv* env, int argc, const ERL_NIF_TERM argv[]);
-ERL_NIF_TERM hmac_update_nif(ErlNifEnv* env, int argc, const ERL_NIF_TERM argv[]);
-ERL_NIF_TERM hmac_final_nif(ErlNifEnv* env, int argc, const ERL_NIF_TERM argv[]);
+ERL_NIF_TERM hmac_update_nif(ErlNifEnv* env, ERL_NIF_TERM state, struct hmac_context* obj,
+                             ERL_NIF_TERM data, int ref_arg_num, int text_arg_num);
+ERL_NIF_TERM hmac_final_nif(ErlNifEnv* env, struct hmac_context* obj, int ref_arg_num);
 
 int hmac_low_level(ErlNifEnv* env, const EVP_MD *md,
                    ErlNifBinary key_bin, ErlNifBinary text,
