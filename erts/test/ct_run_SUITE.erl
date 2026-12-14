@@ -47,7 +47,7 @@ missing_argument(Config) when is_list(Config) ->
 missing_argument(CtRun, Opt) ->
     Port = open_port({spawn_executable, CtRun},
                      [{args, [Opt]}, binary, exit_status, stderr_to_stdout]),
-    Expected = iolist_to_binary(["ct_run: Missing argument to ", Opt, "\n"]),
+    Expected = iolist_to_binary(["ct_run: Missing argument to ", Opt, nl()]),
     {1, Expected} = collect_port(Port, <<>>).
 
 collect_port(Port, Acc) ->
@@ -58,3 +58,8 @@ collect_port(Port, Acc) ->
             ct:fail({timeout, Acc})
     end.
 
+nl() ->
+    case os:type() of
+        {win32, _} -> "\r\n";
+        _ -> "\n"
+    end.
