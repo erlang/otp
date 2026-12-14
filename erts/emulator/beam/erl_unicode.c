@@ -1170,121 +1170,283 @@ BIF_RETTYPE unicode_characters_to_list_2(BIF_ALIST_2)
 
 
 /*
- * When input to characters_to_list is a plain binary and the format is 'unicode', we do
- * a faster analyze and size count with this function.
+ * UTF-8 validation with a shift-based DFA, as described in "A Better UTF-8
+ * Automaton" (https://orlp.net/blog/utf8-dfa/). Each byte maps to a 32-bit
+ * word that encodes the transition function of the automaton: the next
+ * state is the word shifted right by the current state (modulo 32). The
+ * state offsets are chosen so that valid states never collide with the 20
+ * invalid ones, and invalid states only transition to invalid states.
+ *
+ * As the table lookups only depend on the input, the only dependency
+ * between steps is a single shift. There is also a SYNC state that skips
+ * continuation bytes, which allows us to validate two overlapping halves of
+ * a block in parallel: the first half validates the 4 bytes of overlap,
+ * which is enough for the second half to synchronize on a sequence start.
+ *
+ * The table below, ERTS_UTF8_DFA_ACCEPT, and ERTS_UTF8_DFA_VALID are taken
+ * as is from the article above, where they were found using a SAT solver
+ * (Z3). The article also has the solver script and a diagram of the
+ * automaton.
  */
-static ERTS_INLINE int
-analyze_utf8(const byte *source, Uint size, const byte **err_pos, Uint *num_chars, int *left,
-	     Sint *num_latin1_chars, Uint max_chars)
+const Uint32 erts_utf8_dfa[256] = {
+    0xcae2bb8a, 0xcae2bb8a, 0xcae2bb8a, 0xcae2bb8a, /* 00 */
+    0xcae2bb8a, 0xcae2bb8a, 0xcae2bb8a, 0xcae2bb8a, /* 04 */
+    0xcae2bb8a, 0xcae2bb8a, 0xcae2bb8a, 0xcae2bb8a, /* 08 */
+    0xcae2bb8a, 0xcae2bb8a, 0xcae2bb8a, 0xcae2bb8a, /* 0C */
+    0xcae2bb8a, 0xcae2bb8a, 0xcae2bb8a, 0xcae2bb8a, /* 10 */
+    0xcae2bb8a, 0xcae2bb8a, 0xcae2bb8a, 0xcae2bb8a, /* 14 */
+    0xcae2bb8a, 0xcae2bb8a, 0xcae2bb8a, 0xcae2bb8a, /* 18 */
+    0xcae2bb8a, 0xcae2bb8a, 0xcae2bb8a, 0xcae2bb8a, /* 1C */
+    0xcae2bb8a, 0xcae2bb8a, 0xcae2bb8a, 0xcae2bb8a, /* 20 */
+    0xcae2bb8a, 0xcae2bb8a, 0xcae2bb8a, 0xcae2bb8a, /* 24 */
+    0xcae2bb8a, 0xcae2bb8a, 0xcae2bb8a, 0xcae2bb8a, /* 28 */
+    0xcae2bb8a, 0xcae2bb8a, 0xcae2bb8a, 0xcae2bb8a, /* 2C */
+    0xcae2bb8a, 0xcae2bb8a, 0xcae2bb8a, 0xcae2bb8a, /* 30 */
+    0xcae2bb8a, 0xcae2bb8a, 0xcae2bb8a, 0xcae2bb8a, /* 34 */
+    0xcae2bb8a, 0xcae2bb8a, 0xcae2bb8a, 0xcae2bb8a, /* 38 */
+    0xcae2bb8a, 0xcae2bb8a, 0xcae2bb8a, 0xcae2bb8a, /* 3C */
+    0xcae2bb8a, 0xcae2bb8a, 0xcae2bb8a, 0xcae2bb8a, /* 40 */
+    0xcae2bb8a, 0xcae2bb8a, 0xcae2bb8a, 0xcae2bb8a, /* 44 */
+    0xcae2bb8a, 0xcae2bb8a, 0xcae2bb8a, 0xcae2bb8a, /* 48 */
+    0xcae2bb8a, 0xcae2bb8a, 0xcae2bb8a, 0xcae2bb8a, /* 4C */
+    0xcae2bb8a, 0xcae2bb8a, 0xcae2bb8a, 0xcae2bb8a, /* 50 */
+    0xcae2bb8a, 0xcae2bb8a, 0xcae2bb8a, 0xcae2bb8a, /* 54 */
+    0xcae2bb8a, 0xcae2bb8a, 0xcae2bb8a, 0xcae2bb8a, /* 58 */
+    0xcae2bb8a, 0xcae2bb8a, 0xcae2bb8a, 0xcae2bb8a, /* 5C */
+    0xcae2bb8a, 0xcae2bb8a, 0xcae2bb8a, 0xcae2bb8a, /* 60 */
+    0xcae2bb8a, 0xcae2bb8a, 0xcae2bb8a, 0xcae2bb8a, /* 64 */
+    0xcae2bb8a, 0xcae2bb8a, 0xcae2bb8a, 0xcae2bb8a, /* 68 */
+    0xcae2bb8a, 0xcae2bb8a, 0xcae2bb8a, 0xcae2bb8a, /* 6C */
+    0xcae2bb8a, 0xcae2bb8a, 0xcae2bb8a, 0xcae2bb8a, /* 70 */
+    0xcae2bb8a, 0xcae2bb8a, 0xcae2bb8a, 0xcae2bb8a, /* 74 */
+    0xcae2bb8a, 0xcae2bb8a, 0xcae2bb8a, 0xcae2bb8a, /* 78 */
+    0xcae2bb8a, 0xcae2bb8a, 0xcae2bb8a, 0xcae2bb8a, /* 7C */
+    0xaef05f22, 0xaef05f22, 0xaef05f22, 0xaef05f22, /* 80 */
+    0xaef05f22, 0xaef05f22, 0xaef05f22, 0xaef05f22, /* 84 */
+    0xaef05f22, 0xaef05f22, 0xaef05f22, 0xaef05f22, /* 88 */
+    0xaef05f22, 0xaef05f22, 0xaef05f22, 0xaef05f22, /* 8C */
+    0xbff05f22, 0xbff05f22, 0xbff05f22, 0xbff05f22, /* 90 */
+    0xbff05f22, 0xbff05f22, 0xbff05f22, 0xbff05f22, /* 94 */
+    0xbff05f22, 0xbff05f22, 0xbff05f22, 0xbff05f22, /* 98 */
+    0xbff05f22, 0xbff05f22, 0xbff05f22, 0xbff05f22, /* 9C */
+    0xbf905f22, 0xbf905f22, 0xbf905f22, 0xbf905f22, /* A0 */
+    0xbf905f22, 0xbf905f22, 0xbf905f22, 0xbf905f22, /* A4 */
+    0xbf905f22, 0xbf905f22, 0xbf905f22, 0xbf905f22, /* A8 */
+    0xbf905f22, 0xbf905f22, 0xbf905f22, 0xbf905f22, /* AC */
+    0xbf905f22, 0xbf905f22, 0xbf905f22, 0xbf905f22, /* B0 */
+    0xbf905f22, 0xbf905f22, 0xbf905f22, 0xbf905f22, /* B4 */
+    0xbf905f22, 0xbf905f22, 0xbf905f22, 0xbf905f22, /* B8 */
+    0xbf905f22, 0xbf905f22, 0xbf905f22, 0xbf905f22, /* BC */
+    0xc6318cbb, 0xc6318cbb, 0xcb8dc637, 0xcb8dc637, /* C0 */
+    0xcb8dc637, 0xcb8dc637, 0xcb8dc637, 0xcb8dc637, /* C4 */
+    0xcb8dc637, 0xcb8dc637, 0xcb8dc637, 0xcb8dc637, /* C8 */
+    0xcb8dc637, 0xcb8dc637, 0xcb8dc637, 0xcb8dc637, /* CC */
+    0xcb8dc637, 0xcb8dc637, 0xcb8dc637, 0xcb8dc637, /* D0 */
+    0xcb8dc637, 0xcb8dc637, 0xcb8dc637, 0xcb8dc637, /* D4 */
+    0xcb8dc637, 0xcb8dc637, 0xcb8dc637, 0xcb8dc637, /* D8 */
+    0xcb8dc637, 0xcb8dc637, 0xcb8dc637, 0xcb8dc637, /* DC */
+    0xc6565dd9, 0xc8c7771d, 0xc8c7771d, 0xc8c7771d, /* E0 */
+    0xc8c7771d, 0xc8c7771d, 0xc8c7771d, 0xc8c7771d, /* E4 */
+    0xc8c7771d, 0xc8c7771d, 0xc8c7771d, 0xc8c7771d, /* E8 */
+    0xc8c7771d, 0xc63318cc, 0xc8c7771d, 0xc8c7771d, /* EC */
+    0xcbbaeeeb, 0xc8c97725, 0xc8c97725, 0xc8c97725, /* F0 */
+    0xc6546551, 0xc6318cbb, 0xc6318cbb, 0xc6318cbb, /* F4 */
+    0xc6318cbb, 0xc6318cbb, 0xc6318cbb, 0xc6318cbb, /* F8 */
+    0xc6318cbb, 0xc6318cbb, 0xc6318cbb, 0xc6318cbb  /* FC */
+};
+
+#define UTF8_DFA_SYNC 16
+#define UTF8_DFA_STEP(State, Byte) \
+    (erts_utf8_dfa[(Byte)] >> ((State) & 31))
+#define UTF8_DFA_IS_ERROR(State) \
+    (!((ERTS_UTF8_DFA_VALID >> ((State) & 31)) & 1))
+#define UTF8_DFA_IS_ACCEPT(State) \
+    (((State) & 31) == ERTS_UTF8_DFA_ACCEPT)
+
+#define UTF8_DFA_BLOCK 32
+#define UTF8_DFA_OVERLAP 4
+
+/* Runs the DFA from *state over buf[0..len). Returns the index of the first
+ * byte that leads to an error, or len, and stores the state before that byte
+ * in *state. */
+static Uint utf8_dfa_run(const byte *buf, Uint len, Uint32 *state)
 {
-    int res = ERTS_UTF8_OK;
-    Uint latin1_count;
-    int is_latin1;
-    Uint nchars = 0;
-    *err_pos = source;
-    if (num_latin1_chars) {
-	is_latin1 = 1;
-	latin1_count = 0;
-    }
-    while (size) {
-	if (((*source) & ((byte) 0x80)) == 0) {
-	    source++;
-	    --size;
-	    if (num_latin1_chars)
-		latin1_count++;
-	} else if (((*source) & ((byte) 0xE0)) == 0xC0) {
-	    if (size < 2) {
-		res = ERTS_UTF8_INCOMPLETE;
-                break;
-	    }
-	    if (((source[1] & ((byte) 0xC0)) != 0x80) ||
-		((*source) < 0xC2) /* overlong */) {
-		res = ERTS_UTF8_ERROR;
-                break;
-	    }
-	    if (num_latin1_chars) {
-		latin1_count++;
-		if ((source[0] & ((byte) 0xFC)) != ((byte) 0xC0))
-		    is_latin1 = 0;
-	    }
-	    source += 2;
-	    size -= 2;
-	} else if (((*source) & ((byte) 0xF0)) == 0xE0) {
-	    if (size < 3) {
-		res = ERTS_UTF8_INCOMPLETE;
-                break;
-	    }
-	    if (((source[1] & ((byte) 0xC0)) != 0x80) ||
-		((source[2] & ((byte) 0xC0)) != 0x80) ||
-		(((*source) == 0xE0) && (source[1] < 0xA0)) /* overlong */ ) {
-		res = ERTS_UTF8_ERROR;
-                break;
-	    }
-	    if ((((*source) & ((byte) 0xF)) == 0xD) && 
-		((source[1] & 0x20) != 0)) {
-		res = ERTS_UTF8_ERROR;
-                break;
-	    }
-	    source += 3;
-	    size -= 3;
-	    if (num_latin1_chars)
-		is_latin1 = 0;
-	} else if (((*source) & ((byte) 0xF8)) == 0xF0) {
-	    if (size < 4) {
-		res = ERTS_UTF8_INCOMPLETE;
-                break;
-	    }
-	    if (((source[1] & ((byte) 0xC0)) != 0x80) ||
-		((source[2] & ((byte) 0xC0)) != 0x80) ||
-		((source[3] & ((byte) 0xC0)) != 0x80) ||
-		(((*source) == 0xF0) && (source[1] < 0x90)) /* overlong */) {
-		res = ERTS_UTF8_ERROR;
-                break;
-	    }
-	    if ((((*source) & ((byte)0x7)) > 0x4U) ||
-		((((*source) & ((byte)0x7)) == 0x4U) && 
-		 ((source[1] & ((byte)0x3F)) > 0xFU))) {
-		res = ERTS_UTF8_ERROR;
-                break;
-	    }
-	    source += 4;
-	    size -= 4; 
-	    if (num_latin1_chars)
-		is_latin1 = 0;
-	} else {
-	    res = ERTS_UTF8_ERROR;
-            break;
-	}
-	++nchars;
-	*err_pos = source;
-	if (max_chars && size > 0 && nchars == max_chars) {
-	    res = ERTS_UTF8_OK_MAX_CHARS;
+    Uint32 s = *state, t;
+    Uint i = 0;
+
+    for (; i + UTF8_DFA_BLOCK <= len; i += UTF8_DFA_BLOCK) {
+        const int half = (UTF8_DFA_BLOCK + UTF8_DFA_OVERLAP) / 2;
+        Uint32 s1 = s, s2 = UTF8_DFA_SYNC;
+        int j;
+
+        if (UTF8_DFA_IS_ACCEPT(s)) {
+            Uint64 w[UTF8_DFA_BLOCK / sizeof(Uint64)];
+
+            sys_memcpy(w, &buf[i], sizeof(w));
+            if (((w[0] | w[1] | w[2] | w[3]) & 0x8080808080808080ull) == 0) {
+                continue;
+            }
+        }
+
+        for (j = 0; j < half; j++) {
+            s1 = UTF8_DFA_STEP(s1, buf[i + j]);
+            s2 = UTF8_DFA_STEP(s2, buf[i + j + half - UTF8_DFA_OVERLAP]);
+        }
+
+        if (UTF8_DFA_IS_ERROR(s1) | UTF8_DFA_IS_ERROR(s2)) {
             break;
         }
-	if (left && --(*left) <= 0 && size) {
-	    res = ERTS_UTF8_ANALYZE_MORE;
-            break;
-	}
+
+        s = s2;
     }
 
-    *num_chars = nchars;
-    if (num_latin1_chars)
-	*num_latin1_chars = is_latin1 ? latin1_count : -1;
+    for (; i < len && !UTF8_DFA_IS_ERROR(t = UTF8_DFA_STEP(s, buf[i])); i++) {
+        s = t;
+    }
+
+    *state = s;
+    return i;
+}
+
+/* Counts the bytes that are not continuation bytes (10xxxxxx). */
+static Uint utf8_count_chars(const byte *p, Uint n)
+{
+    Uint count = n, i = 0;
+
+    for (; i + sizeof(Uint64) <= n; i += sizeof(Uint64)) {
+        Uint64 w, cont;
+
+        sys_memcpy(&w, &p[i], sizeof(w));
+
+        /* One bit per continuation byte. */
+        cont = w & ~(w << 1) & 0x8080808080808080ull;
+#if defined(__GNUC__) || defined(__clang__)
+        count -= __builtin_popcountll(cont);
+#else
+        /* Sum up the bits into the most significant byte. */
+        count -= ((cont >> 7) * 0x0101010101010101ull) >> 56;
+#endif
+    }
+
+    for (; i < n; i++) {
+        count -= (p[i] & 0xC0) == 0x80;
+    }
+
+    return count;
+}
+
+/* Returns the length of the sequence started by lead, or 0 if it cannot
+ * start a sequence. Sequences that are cut short by the end of the input are
+ * reported as incomplete based on their lead byte alone. */
+static ERTS_INLINE Uint utf8_seq_len(byte lead)
+{
+    if ((lead & 0x80) == 0) return 1;
+    if ((lead & 0xE0) == 0xC0) return 2;
+    if ((lead & 0xF0) == 0xE0) return 3;
+    if ((lead & 0xF8) == 0xF0) return 4;
+    return 0;
+}
+
+int erts_analyze_utf8(const byte *source, Uint size,
+                      const byte **err_pos, Uint *num_chars, int *left)
+{
+    const byte *p = source, *end = source + size;
+    Uint nchars = 0;
+
+    for (;;) {
+        Uint avail = end - p, chunk = avail, i, boundary, chars;
+        Uint32 s = ERTS_UTF8_DFA_ACCEPT;
+
+        if (left && (Uint)*left < chunk) {
+            /* Process roughly as many bytes as we may process characters,
+             * but at least one whole sequence so we always make progress. */
+            chunk = MIN(MAX(*left, 4), avail);
+        }
+
+        i = utf8_dfa_run(p, chunk, &s);
+
+        /* Back up to the start of the last sequence if it is partial. */
+        boundary = i;
+        if (!UTF8_DFA_IS_ACCEPT(s)) {
+            while ((p[boundary - 1] & 0xC0) == 0x80) {
+                boundary--;
+            }
+            boundary--;
+        }
+
+        chars = utf8_count_chars(p, boundary);
+        nchars += chars;
+        p += boundary;
+
+        if (i < chunk || chunk == avail) {
+            Uint need;
+
+            *err_pos = p;
+            *num_chars = nchars;
+            if (left) {
+                *left = MAX(*left - (Sint)chars, 0);
+            }
+
+            if (p == end) {
+                return ERTS_UTF8_OK;
+            }
+
+            need = utf8_seq_len(*p);
+            return (need != 0 && (Uint)(end - p) < need) ?
+                ERTS_UTF8_INCOMPLETE : ERTS_UTF8_ERROR;
+        }
+
+        *left -= chars;
+        if (*left <= 0) {
+            *left = 0;
+            *err_pos = p;
+            *num_chars = nchars;
+            return ERTS_UTF8_ANALYZE_MORE;
+        }
+    }
+}
+
+/* As erts_analyze_utf8() but stops after max_chars characters (if non-zero),
+ * returning ERTS_UTF8_OK_MAX_CHARS if there is more input, valid or not.
+ * Also returns the number of characters in *num_latin1_chars if all of them
+ * are below 256, -1 otherwise. */
+int erts_analyze_utf8_x(const byte *source, Uint size,
+                        const byte **err_pos, Uint *num_chars,
+                        Sint *num_latin1_chars, Uint max_chars)
+{
+    const byte *p;
+    int res;
+
+    res = erts_analyze_utf8(source, size, err_pos, num_chars, NULL);
+
+    if (max_chars && *num_chars >= max_chars &&
+        (res != ERTS_UTF8_OK || *num_chars > max_chars)) {
+        if (*num_chars > max_chars) {
+            Uint n = 0;
+
+            /* Find the end of the last character we may take, which is
+             * followed by the start of another valid character. */
+            for (p = source; n < max_chars || (*p & 0xC0) == 0x80; p++) {
+                n += (*p & 0xC0) != 0x80;
+            }
+
+            *err_pos = p;
+            *num_chars = max_chars;
+        }
+
+        res = ERTS_UTF8_OK_MAX_CHARS;
+    }
+
+    /* Bytes from 0xC4 and up start characters above 255. */
+    *num_latin1_chars = *num_chars;
+    for (p = source; p < *err_pos; p++) {
+        if (*p >= 0xC4) {
+            *num_latin1_chars = -1;
+            break;
+        }
+    }
 
     return res;
-}
-
-int erts_analyze_utf8(const byte *source, Uint size, 
-		      const byte **err_pos, Uint *num_chars, int *left)
-{
-    return analyze_utf8(source, size, err_pos, num_chars, left, NULL, 0);
-}
-
-int erts_analyze_utf8_x(const byte *source, Uint size, 
-			const byte **err_pos, Uint *num_chars, int *left,
-			Sint *num_latin1_chars, Uint max_chars)
-{
-    return analyze_utf8(source, size, err_pos, num_chars, left, num_latin1_chars, max_chars);
 }
 
 Eterm
