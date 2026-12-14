@@ -546,6 +546,11 @@ bsr_bounds(_Config) ->
     {0,'+inf'} = do_bsr({17,'+inf'}, any),
     {'-inf',-1} = do_bsr({'-inf',-10}, any),
 
+    %% Shifting 0 by any number of bits gives 0.
+    {0,0} = do_bsr({0,0}, {-128,-128}),
+    {0,'+inf'} = do_bsr({0,10}, {-300,-256}),
+    {0,'+inf'} = do_bsr({0,10}, {'-inf',-256}),
+
     ok.
 
 do_bsr(R0, R1) ->
@@ -584,6 +589,12 @@ bsl_bounds(_Config) ->
 
     {0,'+inf'} = do_bsl({17,'+inf'}, any),
     {'-inf',-1} = do_bsl({'-inf',-10}, any),
+
+    %% Shifting 0 by any number of bits gives 0.
+    {0,0} = do_bsl({0,0}, {128,128}),
+    {0,'+inf'} = do_bsl({0,10}, {256,300}),
+    {0,'+inf'} = do_bsl({0,10}, {500,1024}),
+    {'-inf',0} = do_bsl({-10,0}, {500,1024}),
 
     ok.
 
