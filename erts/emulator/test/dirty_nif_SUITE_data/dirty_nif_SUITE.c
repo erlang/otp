@@ -50,6 +50,36 @@ static ERL_NIF_TERM atom_send;
 static ERL_NIF_TERM atom_set_on_halt_handler;
 static ERL_NIF_TERM atom_delay_halt;
 
+#ifndef __WIN32__
+static ErlNifResourceType *whereis_stop_resource_type;
+
+typedef struct {
+    int pid_found;
+    int port_found;
+    int direct;
+} whereis_stop_resource;
+
+static void whereis_stop(ErlNifEnv *env, void *obj, ErlNifEvent event,
+                         int is_direct_call)
+{
+    whereis_stop_resource *resource = obj;
+    ErlNifPid pid;
+    ErlNifPort port;
+
+    resource->pid_found = enif_whereis_pid(env, enif_make_atom(env, "init"), &pid);
+    resource->port_found = enif_whereis_port(env,
+                                             enif_make_atom(env, "dirty_nif_whereis_stop_port"),
+                                             &port);
+    resource->direct = is_direct_call;
+    close((int)(long)event);
+}
+
+static ErlNifResourceTypeInit whereis_stop_resource_init = {
+    NULL,
+    whereis_stop
+};
+#endif
+
 typedef struct {
     int halting;
     int on_halt_wait;
@@ -91,6 +121,13 @@ static int load(ErlNifEnv* env, void** priv_data, ERL_NIF_TERM load_info)
 {
     int arity;
     const ERL_NIF_TERM *array;
+#ifndef __WIN32__
+    whereis_stop_resource_type = enif_open_resource_type_x(
+        env, "dirty_nif_SUITE.whereis_stop", &whereis_stop_resource_init,
+        ERL_NIF_RT_CREATE | ERL_NIF_RT_TAKEOVER, NULL);
+    if (!whereis_stop_resource_type)
+        return __LINE__;
+#endif
     if (enif_get_tuple(env, load_info, &arity, &array)) {
         char atom_text[32];
         int err;
@@ -559,6 +596,38 @@ dirty_port_command(ErlNifEnv* env, int argc, const ERL_NIF_TERM argv[])
     return enif_port_command(env, &port, NULL, argv[1]) ? atom_ok : atom_false;
 }
 
+static ERL_NIF_TERM
+whereis_from_stop(ErlNifEnv* env, int argc, const ERL_NIF_TERM argv[])
+{
+#ifndef __WIN32__
+    whereis_stop_resource *resource;
+    int fds[2];
+    int select_result;
+    int result;
+
+    assert(argc == 0);
+    if (pipe(fds) != 0)
+        return enif_make_badarg(env);
+
+    resource = enif_alloc_resource(whereis_stop_resource_type, sizeof(*resource));
+    resource->pid_found = 0;
+    resource->port_found = 0;
+    resource->direct = 0;
+    /* An unselected descriptor invokes stop directly on this dirty scheduler. */
+    select_result = enif_select(env, (ErlNifEvent)(long)fds[0],
+                                ERL_NIF_SELECT_STOP, resource, NULL, 0);
+    result = select_result == ERL_NIF_SELECT_STOP_CALLED &&
+             resource->direct && resource->pid_found && resource->port_found;
+    if (select_result < 0)
+        close(fds[0]);
+    close(fds[1]);
+    enif_release_resource(resource);
+    return result ? atom_ok : atom_error;
+#else
+    return atom_ok;
+#endif
+}
+
 static ERL_NIF_TERM dirty_terminating_literal_access(ErlNifEnv* env, int argc, const ERL_NIF_TERM argv[])
 {
     ErlNifPid to, self;
@@ -765,6 +834,7 @@ static ErlNifFunc nif_funcs[] =
     {"dirty_heap_access_nif", 1, dirty_heap_access_nif, ERL_NIF_DIRTY_JOB_CPU_BOUND},
     {"whereis_send", 3, whereis_send, ERL_NIF_DIRTY_JOB_IO_BOUND},
     {"dirty_port_command", 2, dirty_port_command, ERL_NIF_DIRTY_JOB_IO_BOUND},
+    {"whereis_from_stop", 0, whereis_from_stop, ERL_NIF_DIRTY_JOB_IO_BOUND},
     {"whereis_term", 2, whereis_term, ERL_NIF_DIRTY_JOB_CPU_BOUND},
     {"dirty_terminating_literal_access", 2, dirty_terminating_literal_access, ERL_NIF_DIRTY_JOB_CPU_BOUND},
     {"delay_halt_normal", 3, delay_halt, 0},
