@@ -60,7 +60,8 @@
          bs_test_tail/1,
          otp_19019/1,
          gh_10878/1,
-         repeated_native_match/1]).
+         repeated_native_match/1,
+         gh_12310/1]).
 
 -export([coverage_id/1,coverage_external_ignore/2]).
 
@@ -108,7 +109,8 @@ groups() ->
        bs_test_tail,
        otp_19019,
        gh_10878,
-       repeated_native_match]}].
+       repeated_native_match,
+       gh_12310]}].
 
 init_per_suite(Config) ->
     test_lib:recompile(?MODULE),
@@ -3404,6 +3406,38 @@ count_newlines(<<_:1/unit:8,B/binary>>, Count) ->
     count_newlines(B, Count);
 count_newlines(<<>>, Count) ->
     Count.
+
+gh_12310(_Config) ->
+    <<"yz">> = gh_12310_tail(id(<<"Vyz">>)),
+    <<"yz">> = gh_12310_tail(id(<<"xyz">>)),
+    <<>> = gh_12310_tail(id(<<"V">>)),
+    ?assertError(function_clause, gh_12310_tail(id(<<>>))),
+    ?assertError(function_clause, gh_12310_tail(id(<<86,1:4>>))),
+
+    515 = gh_12310_skips(id(<<0,1,2,3>>)),
+    {1,-1,<<>>} = gh_12310_skips(id(<<0,1,255>>)),
+    {1,-1,<<7,8>>} = gh_12310_skips(id(<<0,1,255,7,8>>)),
+    ?assertError(function_clause, gh_12310_skips(id(<<0,1>>))),
+
+    <<4>> = gh_12310_offset(id(<<1,2,3,4>>)),
+    <<1:1>> = gh_12310_offset(id(<<1,2,3,4,1:1>>)),
+    <<5,6:3>> = gh_12310_offset(id(<<1,2,3,4,5,6:3>>)),
+    ?assertError(function_clause, gh_12310_offset(id(<<1,2,3,1:1>>))),
+
+    ok.
+
+gh_12310_tail(<<A:8, C:8, R/binary>>) when A > 300 -> {C, R};
+gh_12310_tail(<<A:8, R/binary>>) when A =:= 86 -> R;
+gh_12310_tail(<<A:8, C:8, R/binary>>) when A > 300 -> {C, R};
+gh_12310_tail(<<_:8, R/binary>>) -> R.
+
+gh_12310_skips(<<_:8, _:8, C:16>>) -> C;
+gh_12310_skips(<<A:8, _/binary>>) when A < 0 -> A;
+gh_12310_skips(<<_:8, B:8, D:8/signed, R/binary>>) -> {B, D, R}.
+
+gh_12310_offset(<<_:8, _:16, R/binary>>) -> R;
+gh_12310_offset(<<A:8, D:8/signed, _/binary>>) when A < 0 -> {A, D};
+gh_12310_offset(<<_:8, _:16, _:8, R/bits>>) -> R.
 
 %%% Utilities.
 
