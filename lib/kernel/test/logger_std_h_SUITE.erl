@@ -1591,9 +1591,10 @@ rotate_on_start_compressed(Config) ->
     application:ensure_all_started(os_mon),
 
     case file_SUITE:disc_free(?config(priv_dir, Config)) of
-        N when N >= 5 * (1 bsl 30), is_integer(N) ->
+        N when N >= 5 * (1 bsl 20), is_integer(N) ->
             ct:pal("Free disk: ~w KByte~n", [N]),
             Log = get_handler_log_name(rotate_on_start_compressed, Config),
+            ok = filelib:ensure_dir(Log),
 
             %% Write a 1 GB file to disk
             {ok, D} = file:open(Log,[write]),
