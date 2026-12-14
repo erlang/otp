@@ -1617,9 +1617,9 @@ static void encode_column_dyn(db_column column, int column_nr,
             break;
 	case SQL_C_CHAR:
 		if binary_strings(state) {
-			 ei_x_encode_binary(&dynamic_buffer(state),
-					    column.buffer,
-					    bounded_indicator(column, 1));
+                         ei_x_encode_binary(&dynamic_buffer(state),
+                                            column.buffer,
+                                            bounded_indicator(column, 1));
 		} else {
 			ei_x_encode_string(&dynamic_buffer(state), column.buffer);
 		}
@@ -1766,11 +1766,11 @@ static void encode_data_type(SQLSMALLINT sql_type, SQLINTEGER size,
 			 "SQL_INTERVAL_MINUTE_TO_SECOND");
 	break;
     case SQL_GUID:
-	ei_x_encode_atom(&dynamic_buffer(state), "sql_guid");
-	break;
+        ei_x_encode_atom(&dynamic_buffer(state), "sql_guid");
+        break;
     case SQL_SS_VARIANT:
-	ei_x_encode_atom(&dynamic_buffer(state), "sql_ss_variant");
-	break;
+        ei_x_encode_atom(&dynamic_buffer(state), "sql_ss_variant");
+        break;
     case SQL_UNKNOWN_TYPE:
 	ei_x_encode_atom(&dynamic_buffer(state), "SQL_UNKNOWN_TYPE");
 	break;
