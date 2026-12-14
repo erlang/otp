@@ -1604,7 +1604,7 @@ int enif_get_string(ErlNifEnv *env, ERL_NIF_TERM list, char *buf, unsigned len,
     }
     if (encoding == ERL_NIF_LATIN1) {
         Eterm *listptr;
-        int n = 0;
+        Uint n = 0;
         while (is_not_nil(list)) {
             if (is_not_list(list)) {
                 buf[n] = '\0';
@@ -1619,15 +1619,22 @@ int enif_get_string(ErlNifEnv *env, ERL_NIF_TERM list, char *buf, unsigned len,
             buf[n++] = unsigned_val(*listptr);
             if (n >= len) {
                 buf[n-1] = '\0'; /* truncate */
-                return -len;
+                if (n - 1 > INT_MAX) {
+                    return 0;
+                }
+                return -(int)(n - 1) - 1;
             }
             list = CDR(listptr);
         }
         buf[n] = '\0';
-        return n + 1;
+        if (n >= INT_MAX) {
+            return 0;
+        }
+        return (int)n + 1;
     } else if (encoding == ERL_NIF_UTF8) {
         int retval;
         Sint written = 0;
+        Sint limit = (Sint)MIN((Uint)len, (Uint)ERTS_SINT_MAX);
         if (is_nil(list)) {
             buf[0] = '\0';
             return 1;
@@ -1636,18 +1643,15 @@ int enif_get_string(ErlNifEnv *env, ERL_NIF_TERM list, char *buf, unsigned len,
             buf[0] = '\0';
             return 0;
         }
-        retval = erts_unicode_list_to_buf(list, (byte *)buf, (Sint)(len - 1), (Sint)len, &written);
-        if (retval == 0) {
-            if (len > 0 && written == 0) {
-                buf[written] = '\0';
-                return 1;
-            }
+        retval = erts_unicode_list_to_buf(list, (byte *)buf, limit - 1, limit, &written);
+        if (retval == 0 && written < INT_MAX) {
             buf[written] = '\0'; /* success */
-            return (int)(written + 1);
+            return (int)written + 1;
         }
-        if (retval == -2) {
+        /* On 32-bit builds, the conversion limit can be smaller than len. */
+        if (retval == -2 && (Uint)limit == len && written <= INT_MAX) {
             buf[written] = '\0'; /* truncate */
-            return -(int)(written + 1);
+            return -(int)written - 1;
         }
         buf[0] = '\0'; /* failure */
         return 0;
@@ -1661,7 +1665,7 @@ int enif_get_string_length(ErlNifEnv *env, ERL_NIF_TERM list, unsigned *len,
     ASSERT(encoding == ERL_NIF_LATIN1 || encoding == ERL_NIF_UTF8);
     if (encoding == ERL_NIF_LATIN1) {
         Eterm *listptr = NULL;
-        unsigned n = 0;
+        Uint n = 0;
         while (is_not_nil(list)) {
             if (is_not_list(list)) {
                 return 0;
@@ -1674,22 +1678,17 @@ int enif_get_string_length(ErlNifEnv *env, ERL_NIF_TERM list, unsigned *len,
             n++;
             list = CDR(listptr);
         }
-        *len = n;
+        if (n > UINT_MAX) {
+            return 0;
+        }
+        *len = (unsigned)n;
         return 1;
     } else if (encoding == ERL_NIF_UTF8) {
-        Sint sz = 0;
-        if (is_nil(list)) {
-            *len = (unsigned)(sz);
-            return 1;
-        }
-        if (is_not_list(list)) {
+        Sint sz = erts_unicode_list_to_buf_len(list);
+        if (sz < 0 || (Uint)sz > UINT_MAX) {
             return 0;
         }
-        sz = erts_unicode_list_to_buf_len(list);
-        if (sz < 0) {
-            return 0;
-        }
-        *len = (unsigned)(sz);
+        *len = (unsigned)sz;
         return 1;
     }
     return 0;
