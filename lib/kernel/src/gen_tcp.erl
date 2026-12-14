@@ -892,7 +892,7 @@ The return value `{error, {timeout, RestData}}` can only be returned when
 > If the user tries to send more data than there is room for in the OS send
 > buffers, the 'rest data' is stored in (inet driver) internal buffers and later
 > sent in the background. The function immediately returns ok (_not_ informing
-> the caller that some date isn'nt sent yet). Any issue while
+> the caller that some date isn't sent yet). Any issue while
 > sending the 'rest data' may be returned later.
 >
 > When using `inet_backend = socket`, the behaviour is different. There is
