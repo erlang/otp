@@ -678,6 +678,7 @@ type(Node) ->
         {type, _, map, _} -> map_type;
         {type, _, map_field_assoc, _} -> map_type_assoc;
         {type, _, map_field_exact, _} -> map_type_exact;
+        {type, _, record, []} -> type_application;
         {type, _, record, _} -> record_type;
         {type, _, field_type, _} -> record_type_field;
         {type, _, range, _} -> integer_range_type;
