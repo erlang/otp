@@ -179,7 +179,7 @@ limit_passive_echo(Config) when is_list(Config) ->
 large_limit_active_echo(Config) when is_list(Config) ->
     echo_test(
       Config, [{packet_size, 10}], fun active_echo/4,
-      [{packet_size, (1 bsl 32)-1}, {echo, fun echo_server/0}]).
+      [{packet_size, (1 bsl 31)-1}, {echo, fun echo_server/0}]).
 
 %% Test sending packets of various sizes and various packet types
 %% to the echo port and receiving them again (socket in passive mode)
@@ -187,7 +187,7 @@ large_limit_active_echo(Config) when is_list(Config) ->
 large_limit_passive_echo(Config) when is_list(Config) ->
     echo_test(
       Config, [{packet_size, 10},{active, false}], fun passive_echo/4,
-      [{packet_size, (1 bsl 32) -1}, {echo, fun echo_server/0}]).
+      [{packet_size, (1 bsl 31)-1}, {echo, fun echo_server/0}]).
 
 echo_test(Config, SockOpts_0, EchoFun, EchoOpts_0) ->
     SockOpts = SockOpts_0 ++ sockopts(Config),
@@ -361,7 +361,7 @@ active_recv(Sock, Type, [PacketEcho|Tail]) ->
 	      http_bin -> http;
 	      _ -> tcp
 	  end,
-    receive Recv->Recv end,
+    receive Recv -> Recv end,
     %%ct:log("Active received: ~p\n",[Recv]),
     case Recv of
 	{Tag, Sock, PacketEcho} ->
@@ -370,7 +370,8 @@ active_recv(Sock, Type, [PacketEcho|Tail]) ->
             ct:log("Packet: ~p", [inet:getopts(Sock, [packet])]),
 	    ct:fail({wrong_data, Bad, PacketEcho});
 	{tcp_error, Sock, Reason} ->
-	    {error, Reason};
+            {tcp_closed, Sock} = receive Closed -> Closed end,
+            {error, Reason};
 	Other ->
             ct:log("Packet: ~p", [inet:getopts(Sock, [packet])]),
 	    ct:fail({unexpected_message, Other, {Tag, Sock, PacketEcho}})
