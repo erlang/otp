@@ -1795,7 +1795,8 @@ Examples:
       Bin :: binary(),
       Options :: [Opt],
       Opt :: {packet_size, non_neg_integer()}
-           | {line_length, non_neg_integer()},
+           | {line_length, non_neg_integer()}
+           | {line_delimiter, 0..255},
       Packet :: binary() | HttpPacket,
       Rest :: binary(),
       Length :: non_neg_integer() | undefined,
