@@ -4812,8 +4812,8 @@ parse_timeout_opts_abs(Opts, Abs) ->
     case Opts of
         [] ->
             Abs;
-        [{abs,Abs_1}|Opts] when is_boolean(Abs_1) ->
-            parse_timeout_opts_abs(Opts, Abs_1);
+        [{abs,Abs_1}|Opts_1] when is_boolean(Abs_1) ->
+            parse_timeout_opts_abs(Opts_1, Abs_1);
         _ ->
             error
     end.
