@@ -247,6 +247,12 @@ static int get_init_args(ErlNifEnv* env,
             goto err;
         }
 
+    if (!ctx_res->key_bin.size)
+        {
+            *return_term = EXCP_BADARG_N(env, key_arg_num, "Bad key size");
+            goto err;
+        }
+
     if ((*cipherp)->flags &  AEAD_CIPHER)
         {
             *return_term = EXCP_BADARG_N(env, cipher_arg_num, "Missing arguments for this cipher");
