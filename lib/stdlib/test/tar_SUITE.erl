@@ -1458,6 +1458,14 @@ ustar_prefix_length(Config) when is_list(Config) ->
 %% Test that a file is overwritten by a later entry with the same name
 %% when the earlier entry is not writable by its owner.
 overwrite_read_only(Config) when is_list(Config) ->
+    case os:type() of
+        {win32, _} ->
+            {skip, "Read-only files can't be deleted on Windows"};
+        {unix, _} ->
+            do_overwrite_read_only(Config)
+    end.
+
+do_overwrite_read_only(Config) ->
     PrivDir = proplists:get_value(priv_dir, Config),
     Dir = filename:join(PrivDir, ?FUNCTION_NAME),
     ok = file:make_dir(Dir),
