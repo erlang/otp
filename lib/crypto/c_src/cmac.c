@@ -38,7 +38,7 @@ int cmac_low_level(ErlNifEnv* env,
                    ErlNifBinary *ret_bin, int *ret_bin_alloc, ERL_NIF_TERM *return_term)
 {
     CMAC_CTX *ctx = NULL;
-    size_t size;
+    int size;
 
     if ((ctx = CMAC_CTX_new()) == NULL)
         goto local_err;
@@ -49,10 +49,10 @@ int cmac_low_level(ErlNifEnv* env,
     if (!CMAC_Update(ctx, text.data, text.size))
         goto local_err;
 
-    if ((size = (size_t)EVP_CIPHER_block_size(cipher)) < 0)
+    if ((size = EVP_CIPHER_block_size(cipher)) < 0)
         goto local_err;
 
-    if (!enif_alloc_binary(size, ret_bin))
+    if (!enif_alloc_binary((size_t)size, ret_bin))
         goto local_err;
     *ret_bin_alloc = 1;
                 
@@ -60,6 +60,8 @@ int cmac_low_level(ErlNifEnv* env,
         goto local_err;
 
     CMAC_CTX_free(ctx);
+
+    CONSUME_REDS(env, text);
     return 1;
 
  local_err:

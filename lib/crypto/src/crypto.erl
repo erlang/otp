@@ -1198,8 +1198,9 @@ Uses the [3-tuple style](`m:crypto#error_3tup`) for error handling.
                           Data :: iodata(),
                           Mac :: binary().
 
-mac(Type, SubType, Key0, Data) ->
+mac(Type, SubType, Key0, Data0) ->
     Key = iolist_to_binary(Key0),
+    Data = iolist_to_binary(Data0),
     ?nif_call(mac_nif(Type, alias(SubType,Key), Key, Data)).
 
 
@@ -1271,7 +1272,7 @@ Uses the [3-tuple style](`m:crypto#error_3tup`) for error handling.
                           when Key :: iodata(),
                                State :: mac_state() .
 mac_init(poly1305, Key) ->
-    ?nif_call(mac_init_nif(poly1305, undefined, Key)).
+    ?nif_call(mac_init_nif(poly1305, undefined, iolist_to_binary(Key))).
 
 
 -doc """
@@ -1327,6 +1328,13 @@ The `State0` is the State value originally from a MAC init function, that is
 internal state. Hence, it is not possible to branch off a data stream by reusing
 old states.
 
+A state that has been finalized with `mac_final/1` or `mac_finalN/2` cannot be
+updated any more. Doing so raises a `badarg` error.
+
+A state must only be used by one process at a time. If several processes call
+`mac_update/2`, `mac_final/1` or `mac_finalN/2` with the same state
+concurrently, the resulting MAC is undefined.
+
 Uses the [3-tuple style](`m:crypto#error_3tup`) for error handling.
 """.
 -doc(#{title => <<"MAC API">>,
@@ -1336,7 +1344,7 @@ Uses the [3-tuple style](`m:crypto#error_3tup`) for error handling.
                           State0 :: mac_state(),
                           State :: mac_state().
 mac_update(Ref, Data) ->
-    ?nif_call(mac_update_nif(Ref, Data)).
+    ?nif_call(mac_update_nif(Ref, iolist_to_binary(Data))).
 
 
 
@@ -1350,6 +1358,9 @@ The `Mac` result will have a default length depending on the `Type` and `SubType
 instead. The default length is documented in
 [Algorithm Details](algorithm_details.md#message-authentication-codes-macs) in
 the User's Guide.
+
+A state can only be finalized once. Calling `mac_update/2`, `mac_final/1` or
+`mac_finalN/2` with an already finalized state raises a `badarg` error.
 
 Uses the [3-tuple style](`m:crypto#error_3tup`) for error handling.
 """.
@@ -1374,6 +1385,8 @@ the returned hash will have that shorter length instead.
 The max `MacLength` is documented in
 [Algorithm Details](algorithm_details.md#message-authentication-codes-macs) in
 the User's Guide.
+
+As for `mac_final/1`, a state can only be finalized once.
 
 Uses the [3-tuple style](`m:crypto#error_3tup`) for error handling.
 """.
@@ -1533,7 +1546,8 @@ Uses the [3-tuple style](`m:crypto#error_3tup`) for error handling.
                                                         Key :: iodata(),
                                                         FlagOrOptions :: crypto_opts() | boolean(),
                                                         State :: crypto_state() .
-crypto_init(Cipher, Key, FlagOrOptions) ->
+crypto_init(Cipher, Key0, FlagOrOptions) ->
+    Key = iolist_to_binary(Key0),
     ?nif_call(ng_crypto_init_nif(alias(Cipher,Key), Key, <<>>, FlagOrOptions),
               {1,2,-1,3}
              ).
@@ -1583,7 +1597,8 @@ See
                                                             IV :: iodata(),
                                                             FlagOrOptions :: crypto_opts(),
                                                             State :: crypto_state() .
-crypto_init(Cipher, Key, IV, FlagOrOptions) ->
+crypto_init(Cipher, Key0, IV, FlagOrOptions) ->
+    Key = iolist_to_binary(Key0),
     ?nif_call(ng_crypto_init_nif(alias(Cipher,Key), Key, IV, FlagOrOptions)).
 
 %%%----------------------------------------------------------------
@@ -1691,7 +1706,8 @@ Uses the [3-tuple style](`m:crypto#error_3tup`) for error handling.
                                       FlagOrOptions :: crypto_opts() | boolean(),
                                       Result :: binary() .
 
-crypto_one_time(Cipher, Key, Data, FlagOrOptions) ->
+crypto_one_time(Cipher, Key0, Data, FlagOrOptions) ->
+    Key = iolist_to_binary(Key0),
     ?nif_call(ng_crypto_one_time_nif(alias(Cipher,Key), Key, <<>>, Data, FlagOrOptions),
               [Cipher, Key, Data, FlagOrOptions],
               {1,2,-1,3,4}
@@ -1721,7 +1737,8 @@ See [examples in the User's Guide.](new_api.md#example-of-crypto_one_time-5)
                                       FlagOrOptions :: crypto_opts() | boolean(),
                                       Result :: binary() .
 
-crypto_one_time(Cipher, Key, IV, Data, FlagOrOptions) ->
+crypto_one_time(Cipher, Key0, IV, Data, FlagOrOptions) ->
+    Key = iolist_to_binary(Key0),
     ?nif_call(ng_crypto_one_time_nif(alias(Cipher,Key), Key, IV, Data, FlagOrOptions),
               [Cipher, Key, IV, Data, FlagOrOptions],
               {}).
@@ -1742,7 +1759,8 @@ crypto_one_time(Cipher, Key, IV, Data, FlagOrOptions) ->
                                       OutCryptoText :: binary(),
                                       OutTag :: binary().
 
-crypto_one_time_aead(Cipher, Key, IV, PlainText, AAD, true) ->
+crypto_one_time_aead(Cipher, Key0, IV, PlainText, AAD, true) ->
+    Key = iolist_to_binary(Key0),
     ?nif_call(aead_cipher_nif(alias(Cipher,Key), Key, IV, PlainText, AAD, aead_tag_len(Cipher), true),
               {1,2,3,4,5,-1,6}
              ).
@@ -1790,7 +1808,8 @@ See
                                       OutTag :: binary(),
                                       OutPlainText :: binary().
 
-crypto_one_time_aead(Cipher, Key, IV, TextIn, AAD, TagOrTagLength, EncFlg) ->
+crypto_one_time_aead(Cipher, Key0, IV, TextIn, AAD, TagOrTagLength, EncFlg) ->
+    Key = iolist_to_binary(Key0),
     ?nif_call(aead_cipher_nif(alias(Cipher,Key), Key, IV, TextIn, AAD, TagOrTagLength, EncFlg),
               [Cipher, Key, IV, TextIn, AAD, TagOrTagLength, EncFlg],
               {}
@@ -1842,13 +1861,13 @@ add_cipher_aliases(Ciphers) ->
                               end
                       end, [], Ciphers)).
 
-alias(aes_cbc, Key)    -> alias1(aes_cbc, iolist_size(Key));
-alias(aes_cfb8, Key)   -> alias1(aes_cfb8, iolist_size(Key));
-alias(aes_cfb128, Key) -> alias1(aes_cfb128, iolist_size(Key));
-alias(aes_ctr, Key)    -> alias1(aes_ctr, iolist_size(Key));
-alias(aes_ecb, Key)    -> alias1(aes_ecb, iolist_size(Key));
-alias(aes_gcm, Key)    -> alias1(aes_gcm, iolist_size(Key));
-alias(aes_ccm, Key)    -> alias1(aes_ccm, iolist_size(Key));
+alias(aes_cbc, Key)    -> alias1(aes_cbc, byte_size(Key));
+alias(aes_cfb8, Key)   -> alias1(aes_cfb8, byte_size(Key));
+alias(aes_cfb128, Key) -> alias1(aes_cfb128, byte_size(Key));
+alias(aes_ctr, Key)    -> alias1(aes_ctr, byte_size(Key));
+alias(aes_ecb, Key)    -> alias1(aes_ecb, byte_size(Key));
+alias(aes_gcm, Key)    -> alias1(aes_gcm, byte_size(Key));
+alias(aes_ccm, Key)    -> alias1(aes_ccm, byte_size(Key));
 alias(Alg, _) -> Alg.
 
 
