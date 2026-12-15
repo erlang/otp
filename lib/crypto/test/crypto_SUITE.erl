@@ -4855,7 +4855,61 @@ api_errors_ecdh(Config) when is_list(Config) ->
 
 bad_key_length(_Config) ->
     ?chk_api_name(crypto:crypto_init(aes_128_ctr, <<1>>, <<0:128>>, true),
-                  error:{badarg,_,"Bad key size"++_}).
+                  error:{badarg,_,"Bad key size"++_}),
+    empty_key_rejected(),
+    empty_hmac_key_accepted().
+
+empty_key_rejected() ->
+    Accepted = [Cipher || Cipher <- crypto:supports(ciphers),
+                          Key <- [<<>>, []],
+                          Call <- empty_key_calls(Cipher, Key),
+                          ?chk_api_name(Call(),
+                                        error:{badarg,_,_},
+                                        error:{error,_,_}) =/= ok],
+    [] = lists:usort(Accepted).
+
+empty_key_calls(Cipher, Key) ->
+    cipher_empty_key_calls(Cipher, Key) ++ cmac_empty_key_calls(Cipher, Key).
+
+cipher_empty_key_calls(Cipher, Key) ->
+    Data = <<0:128>>,
+    case crypto:cipher_info(Cipher) of
+        #{prop_aead := true, iv_length := IvLen} ->
+            IV = binary:copy(<<0>>, IvLen),
+            [fun() -> crypto:crypto_one_time_aead(Cipher, Key, IV, Data, <<>>, true) end];
+        #{iv_length := 0} ->
+            [fun() -> crypto:crypto_init(Cipher, Key, true) end,
+             fun() -> crypto:crypto_one_time(Cipher, Key, Data, true) end];
+        #{iv_length := IvLen} ->
+            IV = binary:copy(<<0>>, IvLen),
+            [fun() -> crypto:crypto_init(Cipher, Key, IV, true) end,
+             fun() -> crypto:crypto_one_time(Cipher, Key, IV, Data, true) end]
+    end.
+
+cmac_empty_key_calls(Cipher, Key) ->
+    Data = <<0:128>>,
+    case lists:member(cmac, crypto:supports(macs))
+        andalso maps:get(mode, crypto:cipher_info(Cipher)) =:= cbc_mode of
+        true ->
+            [fun() -> crypto:mac(cmac, Cipher, Key, Data) end,
+             fun() ->
+                     State = crypto:mac_init(cmac, Cipher, Key),
+                     crypto:mac_final(crypto:mac_update(State, Data))
+             end];
+        false ->
+            []
+    end.
+
+empty_hmac_key_accepted() ->
+    Data = <<0:128>>,
+    Hashes = [H || lists:member(hmac, crypto:supports(macs)),
+                   H <- crypto:supports(hashs),
+                   not lists:member(H, [shake128, shake256])],
+    [begin
+         Mac = crypto:mac(hmac, H, Key, Data),
+         Mac = crypto:mac_final(crypto:mac_update(crypto:mac_init(hmac, H, Key), Data))
+     end || H <- Hashes, Key <- [<<>>, []]],
+    ok.
 
 bad_cipher_name(_Config) ->
     ?chk_api_name(crypto:crypto_init(foobar, <<1:128>>, true),

@@ -317,6 +317,12 @@ ERL_NIF_TERM mac_one_time(ErlNifEnv* env, int argc, const ERL_NIF_TERM argv[])
                         return_term = EXCP_BADARG_N(env, 2, "Bad key size");
                     goto err;
                 }
+
+            if (!key_bin.size)
+                {
+                    return_term = EXCP_BADARG_N(env, 2, "Bad key size");
+                    goto err;
+                }
             
             if (CIPHER_FORBIDDEN_IN_FIPS(cipherp))
                 {
@@ -659,6 +665,12 @@ ERL_NIF_TERM mac_init_nif(ErlNifEnv* env, int argc, const ERL_NIF_TERM argv[])
                     else
                         /* Cipher exists, so it must be the key size that is wrong */
                         return_term = EXCP_BADARG_N(env, 2, "Bad key size");
+                    goto err;
+                }
+
+            if (!key_bin.size)
+                {
+                    return_term = EXCP_BADARG_N(env, 2, "Bad key size");
                     goto err;
                 }
             
