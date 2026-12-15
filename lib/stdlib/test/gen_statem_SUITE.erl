@@ -1325,13 +1325,36 @@ timeout_opts(_Config) ->
               fun ({call, _From}, go, undefined) ->
                       {keep_state_and_data, BadAction}
               end},
-    {ok, STM2} =
+    {ok, BadSTM} =
         gen_statem:start_link(
           ?MODULE, {map_statem, BadMachine, []}, []),
     {{{bad_action_from_state_function, BadAction}, _}, _} =
-        ?EXPECT_FAILURE(gen_statem:call(STM2, go), Reason),
+        ?EXPECT_FAILURE(gen_statem:call(BadSTM, go), Reason),
     receive
-        {'EXIT', STM2, {{bad_action_from_state_function, BadAction}, _}} ->
+        {'EXIT', BadSTM, {{bad_action_from_state_function, BadAction}, _}} ->
+            ok
+    after 500 ->
+            ct:fail(did_not_exit)
+    end,
+
+    %% A negative relative time-out should be rejected
+    BadAction_2 = {state_timeout, -10, bad, [{abs, true}, {abs, false}]},
+    BadMachine_2 =
+        #{init =>
+              fun () ->
+                      {ok, start, undefined}
+              end,
+          start =>
+              fun ({call, _From}, go, undefined) ->
+                      {keep_state_and_data, BadAction_2}
+              end},
+    {ok, BadSTM_2} =
+        gen_statem:start_link(
+          ?MODULE, {map_statem, BadMachine_2, []}, []),
+    {{{bad_action_from_state_function, BadAction_2}, _}, _} =
+        ?EXPECT_FAILURE(gen_statem:call(BadSTM_2, go), Reason_2),
+    receive
+        {'EXIT', STM2b, {{bad_action_from_state_function, BadAction_2}, _}} ->
             ok
     after 500 ->
             ct:fail(did_not_exit)

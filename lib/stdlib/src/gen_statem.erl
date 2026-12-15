@@ -4123,7 +4123,8 @@ loop_actions_list(
                               NextEventsR, Hibernate,
                               [RelativeTimeout|TimeoutsR], Postpone,
                               CallEnter, StateCall, Actions);
-                        error ->
+                        Abs when is_boolean(Abs);
+                                 error =:= Abs ->
                             terminate(
                               error,
                               {bad_action_from_state_function,Timeout},
