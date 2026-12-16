@@ -4123,7 +4123,8 @@ loop_actions_list(
                               NextEventsR, Hibernate,
                               [RelativeTimeout|TimeoutsR], Postpone,
                               CallEnter, StateCall, Actions);
-                        error ->
+                        Abs when is_boolean(Abs);
+                                 error =:= Abs ->
                             terminate(
                               error,
                               {bad_action_from_state_function,Timeout},
@@ -4812,8 +4813,8 @@ parse_timeout_opts_abs(Opts, Abs) ->
     case Opts of
         [] ->
             Abs;
-        [{abs,Abs_1}|Opts] when is_boolean(Abs_1) ->
-            parse_timeout_opts_abs(Opts, Abs_1);
+        [{abs,Abs_1}|Opts_1] when is_boolean(Abs_1) ->
+            parse_timeout_opts_abs(Opts_1, Abs_1);
         _ ->
             error
     end.
