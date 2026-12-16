@@ -645,6 +645,22 @@ special(File,Procs) ->
             Maps = proplists:get_value(maps,Dict),
             io:format("  maps ok",[]),
             ok;
+        ".native_records" ->
+            %% I registered a process as aaaaaaaa_native_records in the map dump
+            %% to make sure it will be the first in the list when sorted
+            %% on names.
+            [#proc{pid=Pid0,name=Name}|_Rest] = lists:keysort(#proc.name,Procs),
+                "aaaaaaaa_native_records" = Name,
+            Pid = pid_to_list(Pid0),
+            {ok,ProcDetails=#proc{},[]} = crashdump_viewer:proc_details(Pid),
+            io:format("  process details ok",[]),
+
+            #proc{dict=Dict} = ProcDetails,
+                %% io:format("~p\n", [Dict]),
+                NativeRecords = crashdump_helper:create_native_records(),
+                NativeRecords = proplists:get_value(native_records,Dict),
+                io:format("  native records ok",[]),
+                ok;
         ".persistent_terms" ->
 	    %% I registered a process as aaaaaaaa_persistent_term in
 	    %% the dump to make sure it will be the first in the list
@@ -802,9 +818,10 @@ do_create_dumps(DataDir,Rel) ->
             CD7 = dump_with_maps(DataDir,Rel,"maps"),
             CD8 = dump_with_persistent_terms(DataDir,Rel,"persistent_terms"),
             CD9 = dump_with_global_literals(DataDir,Rel,"global_literals"),
+            CD10 = dump_with_native_records(DataDir,Rel,"native_records"),
             TruncDumpMod = truncate_dump_mod(CD1),
             TruncatedDumpsBinary = truncate_dump_binary(CD1),
-	    {[CD1,CD2,CD3,CD4,CD5,CD6,CD7,CD8,CD9,
+            {[CD1,CD2,CD3,CD4,CD5,CD6,CD7,CD8,CD9,CD10,
               TruncDumpMod|TruncatedDumpsBinary],
              DosDump};
 	_ ->
@@ -970,6 +987,16 @@ dump_with_maps(DataDir,Rel,DumpName) ->
     PzOpt = [{args,Pz}],
     {ok,N1} = test_server:start_node(n1,peer,Opt ++ PzOpt),
     {ok,_Pid} = rpc:call(N1,crashdump_helper,dump_maps,[]),
+    CD = dump(N1,DataDir,Rel,DumpName),
+    test_server:stop_node(n1),
+    CD.
+
+dump_with_native_records(DataDir,Rel,DumpName) ->
+    Opt = rel_opt(Rel),
+    Pz = "-pz \"" ++ filename:dirname(code:which(?MODULE)) ++ "\"",
+    PzOpt = [{args,Pz}],
+    {ok,N1} = test_server:start_node(n1,peer,Opt ++ PzOpt),
+    {ok,_Pid} = rpc:call(N1,crashdump_helper,dump_native_records,[]),
     CD = dump(N1,DataDir,Rel,DumpName),
     test_server:stop_node(n1),
     CD.
