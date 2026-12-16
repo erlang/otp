@@ -3,7 +3,7 @@
 
 SPDX-License-Identifier: Apache-2.0
 
-Copyright Ericsson AB 2023-2025. All Rights Reserved.
+Copyright Ericsson AB 2023-2026. All Rights Reserved.
 
 Licensed under the Apache License, Version 2.0 (the "License");
 you may not use this file except in compliance with the License.
@@ -22,6 +22,77 @@ limitations under the License.
 # asn1 Release Notes
 
 This document describes the changes made to the asn1 application.
+
+## Asn1 5.5.3
+
+### Fixed Bugs and Malfunctions
+
+- License and copyright updates for a few files.
+
+  Own Id: OTP-20512 Aux Id: [PR-11914]
+
+[PR-11914]: https://github.com/erlang/otp/pull/11914
+
+## Asn1 5.5.2
+
+### Fixed Bugs and Malfunctions
+
+- Fixed a denial-of-service attack in asn1, where abnormally large OID components (arcs) could cause resource exhaustion.
+
+  Own Id: OTP-20272 Aux Id: [CVE-2026-65634], [PR-11655]
+
+- The JER backend will no longer break certain values (true, false, null) when they are typed as ENUMERATED, they will now be encoded as strings as required by the standard.
+
+  Own Id: OTP-20355 Aux Id: ERIERL-1355, [PR-11559]
+
+[CVE-2026-65634]: https://nvd.nist.gov/vuln/detail/2026-65634
+[PR-11655]: https://github.com/erlang/otp/pull/11655
+[PR-11559]: https://github.com/erlang/otp/pull/11559
+
+## Asn1 5.5.1
+
+### Fixed Bugs and Malfunctions
+
+- The modern representation of BITSTRINGs is now always supported for encoding, regardless of any legacy options given. The JER backend would not support the modern representation when any legacy option was given.
+
+  Own Id: OTP-20145 Aux Id: [PR-11097]
+
+- The `make clean` command did not remove all generated `.erl` files.
+
+  Own Id: OTP-20295 Aux Id: [PR-11375]
+
+[PR-11097]: https://github.com/erlang/otp/pull/11097
+[PR-11375]: https://github.com/erlang/otp/pull/11375
+
+## Asn1 5.5
+
+### Improvements and New Features
+
+- Added support for `-unsafe` attributes, which is used to mark functions as unsafe to use. 
+  
+  This is similar to but separate from deprecation, and the compiler will by default now generate warnings for calls to functions in Erlang/OTP that are known to be always unsafe.
+  
+  Furthermore, `m:xref` can now be used to find calls to functions in another application that lack a `-doc` attribute (`undocumented_function_calls`), calls to functions in another application marked `-doc false.` (`private_function_calls`), as well as calls to unsafe functions (`unsafe_function_calls`).
+
+  Own Id: OTP-20066 Aux Id: [PR-10839]
+
+[PR-10839]: https://github.com/erlang/otp/pull/10839
+
+## Asn1 5.4.3.1
+
+### Fixed Bugs and Malfunctions
+
+- Fixed a denial-of-service attack in asn1, where abnormally large OID components (arcs) could cause resource exhaustion.
+
+  Own Id: OTP-20272 Aux Id: [CVE-2026-65634], [PR-11655]
+
+- The JER backend will no longer break certain values (true, false, null) when they are typed as ENUMERATED, they will now be encoded as strings as required by the standard.
+
+  Own Id: OTP-20355 Aux Id: ERIERL-1355, [PR-11559]
+
+[CVE-2026-65634]: https://nvd.nist.gov/vuln/detail/2026-65634
+[PR-11655]: https://github.com/erlang/otp/pull/11655
+[PR-11559]: https://github.com/erlang/otp/pull/11559
 
 ## Asn1 5.4.3
 
@@ -101,6 +172,22 @@ This document describes the changes made to the asn1 application.
 
 [PR-9670]: https://github.com/erlang/otp/pull/9670
 [PR-9774]: https://github.com/erlang/otp/pull/9774
+
+## Asn1 5.3.4.3
+
+### Fixed Bugs and Malfunctions
+
+- Fixed a denial-of-service attack in asn1, where abnormally large OID components (arcs) could cause resource exhaustion.
+
+  Own Id: OTP-20272 Aux Id: [CVE-2026-65634], [PR-11655]
+
+- The JER backend will no longer break certain values (true, false, null) when they are typed as ENUMERATED, they will now be encoded as strings as required by the standard.
+
+  Own Id: OTP-20355 Aux Id: ERIERL-1355, [PR-11559]
+
+[CVE-2026-65634]: https://nvd.nist.gov/vuln/detail/2026-65634
+[PR-11655]: https://github.com/erlang/otp/pull/11655
+[PR-11559]: https://github.com/erlang/otp/pull/11559
 
 ## Asn1 5.3.4.2
 

@@ -472,18 +472,24 @@ configuration in TLS-1.3.
 -type kex_algo()                :: ecdhe_ecdsa
                                  | ecdh_ecdsa
                                  | ecdh_rsa
-                                 | rsa
+                                 | any %% TLS 1.3 (any of TLS-1.3 keyexchanges) , exported
+                                 | legacy_kex().
+
+-doc(#{group => <<"Algorithms Legacy">>}).
+-doc """
+Backwards compatibility and legacy interoperability not recommended.
+""".
+-type legacy_kex()              :: rsa
+                                 | rsa_psk
                                  | dhe_rsa
                                  | dhe_dss
                                  | srp_rsa
                                  | srp_dss
                                  | dhe_psk
-                                 | rsa_psk
                                  | psk
                                  | ecdh_anon
                                  | dh_anon
-                                 | srp_anon
-                                 |  any. %% TLS 1.3 (any of TLS-1.3 keyexchanges) , exported
+                                 | srp_anon.
 
 
 -doc(#{group => <<"Algorithms">>}).
@@ -558,11 +564,20 @@ These curves have been deprecated by RFC 8422.
 -doc """
 TLS-1.3 key exchange configuration.
 """.
--type group()                  :: x25519
+-type group()                  :: x25519mlkem768
+                                | secp384r1mlkem1024
+                                | secp256r1mlkem768
+                                | mlkem1024
+                                | mlkem768
+                                | mlkem512
+                                | x25519
                                 | x448
                                 | secp256r1
                                 | secp384r1
                                 | secp521r1
+                                | brainpoolP512r1tls13
+                                | brainpoolP384r1tls13
+                                | brainpoolP256r1tls13
                                 | ffdhe2048
                                 | ffdhe3072
                                 | ffdhe4096
@@ -577,9 +592,7 @@ SRP cipher suite configuration prior to TLS-1.3.
                                | srp_6144
                                | srp_4096
                                | srp_3072
-                               | srp_2048
-                               | srp_1536
-                               | srp_1024. % exported
+                               | srp_2048.
 
 -doc(#{group => <<"Socket">>}).
 -doc """
@@ -925,6 +938,8 @@ Common certificate related options to both client and server.
 
   - **`best_effort`**
 
+    The `best_effort` check is a legacy behavior and must be considered insecure!
+
     If certificate revocation status cannot be determined it will be accepted as valid.
 
     The CA certificates specified for the connection will be used to construct the
@@ -1227,6 +1242,17 @@ There are two implementations available:
     extensions](`e:public_key:public_key_records.md`). Requires the
     [Inets](`e:inets:introduction.md`) application.
 
+- **`{allowed_hosts, [string()]}`**
+
+    If http fetching is allowed, a list of allowed hosts can be
+    specified as a hardening option. The entries should be
+    "Host:Port". If ":Port" is left out the default port is 80. If the
+    allowed_hosts is not specified only an external hosts using port
+    80 or 8080 will be allowed.
+
+   > #### Note {: .info }
+   Putting the local host on the allow list will of course make the local host allowed.
+
 - **`ssl_crl_hash_dir`** - Implementation 2
 
   This module makes use of a directory where CRLs are
@@ -1428,24 +1454,6 @@ be sent in the same order as they appear in supported_groups.
 Certificate-related options specific to the client side, or with
 different semantics for the client and server.
 
-- **`{verify, Verify}`** - Verification of certificates
-
-  This option specifies whether certificates are to be verified.
-
-  If `Verify` is `verify_peer`, which is the default, it is required
-  to also provide one of the options `cacerts` or `cacertfile` in
-  order for the certificate verification to succeed. For example, an
-  HTTPS client can use option `{cacerts, public_key:cacerts_get()}` to
-  use the trusted CA certificates provided by the operating system.
-
-  If `Verify` is `verify_none`, all X.509-certificate path
-  validation errors will be ignored.
-
-  > #### Change {: .info }
-  >
-  > The default for `Verify` was changed to `verify_peer` in
-  > Erlang/OTP 26.0.
-
 - **`{cacerts, CACerts}`** - Trusted certificates
 
   The DER-encoded trusted certificates. If this option is supplied it overrides
@@ -1549,8 +1557,7 @@ different semantics for the client and server.
   > a `{missing, ocsp_nonce}` logger event.
 """.
 
--type client_option_cert() :: {verify, Verify ::verify_peer | verify_none} |
-                              {cacerts,  CACerts::[public_key:der_encoded()] | [public_key:combined_cert()]} |
+-type client_option_cert() :: {cacerts,  CACerts::[public_key:der_encoded()] | [public_key:combined_cert()]} |
                               {cacertfile, CACertFile::file:filename()} |
                               {server_name_indication, SNI::inet:hostname() | disable} |
                               {customize_hostname_check, HostNameCheckOpts::list()} |
@@ -1753,6 +1760,27 @@ Common options to client and server only valid for DTLS.
 -doc """
 Legacy client options.
 
+- **`{verify, Verify}`** - Verification of certificates
+
+   Clients should always verify the servers certificate, this legacy
+   option should only be used for test or debug purposes.
+
+   This option specifies whether certificates are to be verified.
+
+  If `Verify` is `verify_peer`, which is the default, it is required
+  to also provide one of the options `cacerts` or `cacertfile` in
+  order for the certificate verification to succeed. For example, an
+  HTTPS client can use option `{cacerts, public_key:cacerts_get()}` to
+  use the trusted CA certificates provided by the operating system.
+
+  If `Verify` is `verify_none`, all X.509-certificate path
+  validation errors will be ignored.
+
+  > #### Change {: .info }
+  >
+  > The default for `Verify` was changed to `verify_peer` in
+  > Erlang/OTP 26.0.
+
 - **`{client_preferred_next_protocols, NextAppProtocols}`** - Next Protocol Negotiation
 
   ALPN (Application-Layer Protocol Negotiation)
@@ -1775,6 +1803,7 @@ Legacy client options.
   if no default protocol is supplied.
 """.
 -type client_option_legacy() ::
+        {verify, Verify ::verify_peer | verify_none} |
         {client_preferred_next_protocols, NextAppProtocols:: {Precedence :: server | client,
                                                               ClientPrefs :: [AppProto::binary()]} |
                                                              {Precedence :: server | client,
@@ -1800,6 +1829,11 @@ Options specific to the server side, or with different semantics for the client 
 
   The negotiated protocol can be retrieved using the
   [`negotiated_protocol/1`](`negotiated_protocol/1`) function.
+
+- **`{honor_cipher_order, HonorServerCipherOrder}`** - Trade-off option alters protocol defined behavior
+
+  If `true`, use the server's preference for cipher suite  selection. If `false` (the
+  default), use the client's preference.
 
 - **`{sni_fun, SNIFun}`**
 
@@ -1830,6 +1864,7 @@ Options specific to the server side, or with different semantics for the client 
 -type server_option() ::
         server_option_cert() |
         common_option_cert() |
+        {honor_cipher_order, HonorServerCipherOrder::boolean()} |
         {alpn_preferred_protocols,  AppProtocols::[binary()]}|
         {sni_hosts, SNIHosts::[{inet:hostname(), [server_option() | common_option()]}]} |
         {sni_fun, SNIFun:: fun((string()) -> [server_option() | common_option()] | 'unrecognized' | 'undefined')} |
@@ -1857,14 +1892,6 @@ Certificate related options for a server.
   client. When using `verify_peer` you may also want to specify the options
   `fail_if_no_peer_cert` and `certificate_authorities`.
 
-- **`{fail_if_no_peer_cert, FailNoPeerCert}`** - Legacy trade-off option
-
-  Used together with `{verify, verify_peer}` by an TLS/DTLS server. If set to
-  `true`, the server fails if the client does not have a certificate to send, that
-  is, sends an empty certificate. If set to `false`, it fails only if the client
-  sends an invalid certificate (an empty certificate is considered valid).
-  Defaults to `true`, the default value was changed in OTP 26.0.
-
 - **`{certificate_authorities, ServerCertAuth}`** - Inter-operate hint option
 
   Determines whether a TLS-1.3 server should include the authorities extension in its
@@ -1883,10 +1910,10 @@ Certificate related options for a server.
 """.
 
 -doc(#{group => <<"Server Options">>}).
--type server_option_cert() :: {cacerts,  CACerts::[public_key:der_encoded()] | [public_key:combined_cert()]} |
+-type server_option_cert() :: {cacerts,  CACerts::[public_key:der_encoded()] |
+                                                  [public_key:combined_cert()]} |
                               {cacertfile,  CACertFile::file:filename()} |
                               {verify, Verify:: verify_none | verify_peer} |
-                              {fail_if_no_peer_cert, FailNoPeerCert::boolean()} |
                               {certificate_authorities, ServerCertAuth::boolean()}.
 
 
@@ -1929,11 +1956,6 @@ Options only relevant to TLS versions prior to TLS-1.3.
 
   Specifies the server identity hint that the server presents to the client.
 
-- **`{honor_cipher_order, HonorServerCipherOrder}`** - Trade-off option alters protocol defined behavior
-
-  If `true`, use the server's preference for ECC curve selection. If `false` (the
-  default), use the client's preference.
-
 - **`{honor_ecc_order, HonorServerECCOrder}`** - Trade-off option alters protocol defined behavior
 
   If `true`, use the server's preference for ECC curve selection. If `false` (the
@@ -1944,7 +1966,7 @@ Options only relevant to TLS versions prior to TLS-1.3.
   The DER-encoded Diffie-Hellman parameters. If specified, it overrides option
   `dhfile`.
 
-- **`{dh_file, DHfile}`** - Affects DH key exchange cipher suites
+- **`{dhfile, DHfile}`** - Affects DH key exchange cipher suites
 
   Path to a file containing PEM-encoded Diffie Hellman parameters to be used by
   the server if a cipher suite using Diffie Hellman key exchange is negotiated. If
@@ -1954,7 +1976,6 @@ Options only relevant to TLS versions prior to TLS-1.3.
         {client_renegotiation, ClientRengotiation::boolean()}|
         {reuse_sessions, ReuseSessions::boolean()} |
         {reuse_session, ReuseSession::fun()} |
-        {honor_cipher_order, HonorServerCipherOrder::boolean()} |
         {honor_ecc_order, HonorServerECCOrder::boolean()} |
         {dh, DHDer::public_key:der_encoded()} |
         {dhfile,  DhFile::file:filename()} |
@@ -2053,9 +2074,17 @@ Options only relevant for TLS-1.3.
 
   Configures if the server accepts (`enabled`) or rejects (`disabled`) early data
   sent by a client. The default value is `disabled`.
+
+ > #### Warning {: .warning }
+ >  0-RTT data is inherently replay-vulnerable by TLS 1.3 design. The
+ > mitigation is application-level idempotency or server-side anti-replay.
+ > The server side mechanisms for anti-replay are stateful tickets or stateless
+ > tickets with a configured Bloom filter.
+
 """.
 -type server_option_tls13() :: {session_tickets, SessionTickets:: disabled | stateful | stateless |
-                                                                  stateful_with_cert | stateless_with_cert} |
+                                                                  stateful_with_cert |
+                                                                  stateless_with_cert} |
                                {stateless_tickets_seed, TicketSeed::binary()} |
                                {anti_replay, '10k' | '100k' |
                                 {BloomFilterWindowSize::pos_integer(),
@@ -2078,8 +2107,18 @@ Legacy server options.
   this list. The list of protocols must not contain an empty binary. If the server
   negotiates a Next Protocol, it can be accessed using the
   `negotiated_protocol/1` method.
+
+- **`{fail_if_no_peer_cert, FailNoPeerCert}`** - Legacy trade-off option
+
+  Used together with `{verify, verify_peer}` by an TLS/DTLS server. If set to
+  `true`, the server fails if the client does not have a certificate to send, that
+  is, sends an empty certificate. If set to `false`, it fails only if the client
+  sends an invalid certificate (an empty certificate is considered valid).
+  Defaults to `true`, the default value was changed in OTP 26.0.
+
 """.
 -type server_option_legacy() ::
+        {fail_if_no_peer_cert, FailNoPeerCert::boolean()} |
         {next_protocols_advertised, NextAppProtocols::[binary()]}.
 
 
@@ -2108,6 +2147,7 @@ Key value list convening some information about the established connection.
 -type connection_info() :: [{protocol, protocol_version()} |
                             {session_resumption, boolean()} |
                             {selected_cipher_suite, erl_cipher_suite()} |
+                            {selected_group, group()} |
                             {sni_hostname, term()} |
                             {ciphers, [erl_cipher_suite()]}] |
                            connection_info_pre_tls13() |
@@ -2143,6 +2183,7 @@ TLS connection keys for which information can be retrieved.
 """.
 -type connection_info_keys() :: [ protocol
                                 | selected_cipher_suite
+                                | selected_group
                                 | sni_hostname
                                 | session_resumption
                                 | ciphers
@@ -2464,10 +2505,14 @@ with TLS; otherwise, the behavior of this function is undefined. The
 best way to ensure this is to create the ordinary listen socket in
 passive mode.
 
-If `Socket` is an [`sslsocket()`](`t:sslsocket/0`), provides extra
+If `Socket` is an [`sslsocket()`](`t:sslsocket/0`), provides possible extra
 TLS/DTLS options to those specified in `listen/2` and then performs
 the TLS/DTLS handshake. Returns a new TLS/DTLS socket if the handshake
 is successful.
+
+> #### Note {: .note } Providing extra option means they are amended
+to the options set by `listen/2` (provided + default), and hence no
+new default options are derived.
 
 > #### Warning {: .warning }
 Not setting the timeout makes the server more vulnerable to Denial of
@@ -2503,9 +2548,11 @@ handshake(#sslsocket{connection_cb = tls_gen_connection,
   when is_list(SslOpts), is_list(Trackers), ?IS_TIMEOUT(Timeout) ->
     try
         Tracker = proplists:get_value(option_tracker, Trackers),
-	{ok, EmOpts, _} = tls_socket:get_all_opts(Tracker),
-	ssl_gen_statem:handshake(Socket, {SslOpts,
-					  tls_socket:emulated_socket_options(EmOpts, #socket_options{})}, Timeout)
+        {ok, EmOpts} = tls_socket:get_emulated_opts(Tracker),
+        ssl_gen_statem:handshake(Socket,
+                                 {SslOpts,
+                                  tls_socket:emulated_socket_options(EmOpts,
+                                                                     #socket_options{})}, Timeout)
     catch
 	Error = {error, _Reason} -> Error
     end;
@@ -2647,16 +2694,14 @@ send(#sslsocket{payload_sender = Sender,
     ssl_gen_statem:send(Sender, Data);
 send(#sslsocket{payload_sender = Sender, tab = Tab,
                 connection_cb = tls_gen_connection}, Data0) when is_pid(Sender) ->
-    try
-        Packet = ets:lookup_element(Tab, {socket_options, packet}, 2),
-        case encode_packet(Packet, Data0) of
-            {error, _} = Error ->
-                Error;
-            Data ->
-                tls_sender:send_data(Sender,  erlang:iolist_to_iovec(Data))
-        end
-    catch error:badarg ->
-            {error, closed}
+    %% A closed socket is reported by the sender process: the call to it
+    %% fails with noproc, which tls_sender:call/2 turns into {error, closed}.
+    Header = ssl_shared_opts:get_send_header(Tab),
+    case encode_packet(Header, Data0) of
+        {error, _} = Error ->
+            Error;
+        Data ->
+            tls_sender:send_data(Sender,  erlang:iolist_to_iovec(Data))
     end;
 send(#sslsocket{listener_config = #config{connection_cb = dtls_gen_connection}}, _) ->
     {error,enotconn}; %% Emulate connection behaviour
@@ -2923,7 +2968,7 @@ Equivalent to `cipher_suites/2`, but lists RFC or OpenSSL string names instead o
 -doc(#{group => <<"Utility Functions">>,
        since => <<"OTP 22.0">>}).
 -spec cipher_suites(Description, Version, StringType) -> [string()] when
-      Description :: default | all | exclusive | anonymous,
+      Description :: default | all | exclusive | anonymous | exclusive_anonymous,
       Version :: protocol_version(),
       StringType :: rfc | openssl.
 
@@ -3104,7 +3149,7 @@ Example:
        since => <<"OTP 26.0">>}).
 -spec signature_algs(Description, Version) -> signature_algs() when
       Description :: default | all | exclusive,
-      Version :: protocol_version().
+      Version :: 'tlsv1.3' | 'tlsv1.2' | 'dtlsv1.2'.
 %%--------------------------------------------------------------------
 
 signature_algs(default, 'tlsv1.3') ->
@@ -3430,7 +3475,7 @@ sockname(#sslsocket{connection_handler = Controller,
 Lists information, mainly concerning TLS/DTLS versions, in runtime for debugging
 and testing purposes.
 
-- **`app_vsn`** - The application version of the SSL application.
+- **`ssl_app`** - The application version of the SSL application.
 
 - **`supported`** - TLS versions supported with current application environment
   and crypto library configuration. Overridden by a version option on
@@ -3831,6 +3876,12 @@ do_format_error({options,{FileType, File, Reason}})
        FileType == dhfile ->
     Error = file_error_format(Reason),
     file_desc(FileType) ++ File ++ ": " ++ Error;
+do_format_error({options,{FileType, {File, Reason}}})
+  when FileType == cacertfile;
+       FileType == certfile;
+       FileType == keyfile ->
+    Error = file_error_format(Reason),
+    file_desc(FileType) ++ File ++ ": " ++ Error;
 do_format_error ({options, {socket_options, Option, Error}}) ->
     lists:flatten(io_lib:format("Invalid transport socket option ~p: ~s", [Option, do_format_error(Error)]));
 do_format_error({options, {socket_options, Option}}) ->
@@ -3867,6 +3918,8 @@ unexpected_format(Error) ->
     lists:flatten(io_lib:format("Unexpected error: ~p", [Error])).
 
 file_error_format({error, Error})->
+    file_error_format(Error);
+file_error_format(Error) when is_atom(Error) ->
     case file:format_error(Error) of
 	"unknown POSIX error" ++ _ ->
 	    "decoding error";
@@ -3918,7 +3971,7 @@ encode_packet(Packet, Data) ->
         4 when Len < (1 bsl 32) -> [<<Len:32>>|Data];
         N when N =:= 1; N =:= 2; N =:= 4 ->
             {error,
-             {badarg, {packet_to_large, Len, (1 bsl (Packet bsl 3)) - 1}}};
+             {badarg, {packet_too_large, Len, (1 bsl (Packet bsl 3)) - 1}}};
         _ ->
             Data
     end.

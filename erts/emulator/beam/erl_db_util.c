@@ -692,6 +692,30 @@ static DMCGuardBif guard_tab[] =
 	DBIF_ALL
     },
     {
+        am_integer_set_bits,
+        &integer_set_bits_1,
+        1,
+        DBIF_ALL
+    },
+    {
+        am_integer_signed_width,
+        &integer_signed_width_1,
+        1,
+        DBIF_ALL
+    },
+    {
+        am_integer_trailing_zeroes,
+        &integer_trailing_zeroes_1,
+        1,
+        DBIF_ALL
+    },
+    {
+        am_integer_unsigned_width,
+        &integer_unsigned_width_1,
+        1,
+        DBIF_ALL
+    },
+    {
 	am_length,
 	&db_length_1,
 	1,
@@ -2810,10 +2834,7 @@ restart:
                 Eterm token;
                 Uint token_sz;
 
-                ASSERT(SEQ_TRACE_TOKEN_ARITY(c_p) == 5);
-                ASSERT(is_immed(SEQ_TRACE_TOKEN_FLAGS(c_p)));
-                ASSERT(is_immed(SEQ_TRACE_TOKEN_SERIAL(c_p)));
-                ASSERT(is_immed(SEQ_TRACE_TOKEN_LASTCNT(c_p)));
+                ASSERT(SEQ_TRACE_TOKEN_VALID(c_p));
 
                 token = SEQ_TRACE_TOKEN(c_p);
                 token_sz = size_object(token);

@@ -22,6 +22,7 @@
 
 #include <string>
 #include <vector>
+#include <array>
 #include <unordered_map>
 #include <queue>
 #include <map>
@@ -86,6 +87,9 @@ protected:
     const a64::Gp c_p = a64::x21;
     const a64::Gp FCALLS = a64::w22;
     const a64::Gp HTOP = a64::x23;
+#ifdef ERLANG_FRAME_POINTERS
+    const a64::Gp frame_pointer = a64::x29;
+#endif
 
     /* Local copy of the active code index.
      *
@@ -427,21 +431,48 @@ protected:
     };
 
     void emit_enter_erlang_frame() {
-        a.str(a64::x30, a64::Mem(E, -8).pre());
+        if (ERTS_UNLIKELY(erts_frame_layout == ERTS_FRAME_LAYOUT_FP_RA)) {
+#ifdef ERLANG_FRAME_POINTERS
+            a.stp(frame_pointer, a64::x30, a64::Mem(E, -16).pre());
+            a.mov(frame_pointer, E);
+#endif
+        } else {
+            ASSERT(erts_frame_layout == ERTS_FRAME_LAYOUT_RA);
+            a.str(a64::x30, a64::Mem(E, -8).pre());
+        }
     }
 
     void emit_leave_erlang_frame() {
-        a.ldr(a64::x30, a64::Mem(E).post(8));
+        if (ERTS_UNLIKELY(erts_frame_layout == ERTS_FRAME_LAYOUT_FP_RA)) {
+#ifdef ERLANG_FRAME_POINTERS
+            a.mov(E, frame_pointer);
+            a.ldp(frame_pointer, a64::x30, a64::Mem(E).post(16));
+#endif
+        } else {
+            ASSERT(erts_frame_layout == ERTS_FRAME_LAYOUT_RA);
+            a.ldr(a64::x30, a64::Mem(E).post(8));
+        }
     }
 
     void emit_enter_runtime_frame() {
         a.stp(a64::x29, a64::x30, a64::Mem(a64::sp, -16).pre());
-        a.mov(a64::x29, a64::sp);
+
+        if (ERTS_LIKELY(erts_frame_layout == ERTS_FRAME_LAYOUT_RA)) {
+            a.mov(a64::x29, a64::sp);
+        } else {
+            ASSERT(erts_frame_layout == ERTS_FRAME_LAYOUT_FP_RA);
+        }
     }
 
     void emit_leave_runtime_frame() {
-        a.mov(a64::sp, a64::x29);
-        a.ldp(a64::x29, a64::x30, a64::Mem(a64::sp).post(16));
+        if (ERTS_LIKELY(erts_frame_layout == ERTS_FRAME_LAYOUT_RA)) {
+            a.mov(a64::sp, a64::x29);
+            a.ldp(a64::x29, a64::x30, a64::Mem(a64::sp).post(16));
+        } else {
+            ASSERT(erts_frame_layout == ERTS_FRAME_LAYOUT_FP_RA);
+            a.ldr(a64::x30, a64::Mem(a64::sp, 8));
+            a.add(a64::sp, a64::sp, imm(16));
+        }
     }
 
     /* We keep the first six X registers in machine registers. Some of those
@@ -484,6 +515,14 @@ protected:
 #endif
             }
         }
+
+#ifdef ERLANG_FRAME_POINTERS
+        if ((Spec & Update::eStack) &&
+            erts_frame_layout == ERTS_FRAME_LAYOUT_FP_RA) {
+            a.str(frame_pointer,
+                  a64::Mem(c_p, offsetof(Process, frame_pointer)));
+        }
+#endif
 
         if (Spec & Update::eReductions) {
             a.str(FCALLS, a64::Mem(c_p, offsetof(Process, fcalls)));
@@ -546,10 +585,25 @@ protected:
             /* Load HTOP and E in one go. */
             ERTS_CT_ASSERT_FIELD_PAIR(Process, htop, stop);
             a.ldp(HTOP, E, a64::Mem(c_p, offsetof(Process, htop)));
+#ifdef ERLANG_FRAME_POINTERS
+            if (ERTS_UNLIKELY(erts_frame_layout == ERTS_FRAME_LAYOUT_FP_RA)) {
+                a.ldr(frame_pointer,
+                      a64::Mem(c_p, offsetof(Process, frame_pointer)));
+            }
+#endif
         } else if (Spec & Update::eHeap) {
             a.ldr(HTOP, a64::Mem(c_p, offsetof(Process, htop)));
         } else if (Spec & Update::eStack) {
-            a.ldr(E, a64::Mem(c_p, offsetof(Process, stop)));
+            if (ERTS_UNLIKELY(erts_frame_layout == ERTS_FRAME_LAYOUT_FP_RA)) {
+#ifdef ERLANG_FRAME_POINTERS
+                /* Load E and the frame pointer in one go. */
+                ERTS_CT_ASSERT_FIELD_PAIR(Process, stop, frame_pointer);
+                a.ldp(E, frame_pointer, a64::Mem(c_p, offsetof(Process, stop)));
+#endif
+            } else {
+                ASSERT(erts_frame_layout == ERTS_FRAME_LAYOUT_RA);
+                a.ldr(E, a64::Mem(c_p, offsetof(Process, stop)));
+            }
         }
 
         if (Spec & Update::eReductions) {
@@ -780,9 +834,9 @@ protected:
     }
 
     void subs(a64::Gp to, a64::Gp src, int64_t val) {
-        if (Support::is_uint_n<12>(val)) {
+        if (Bitwise::fits_unsigned<12>(val)) {
             a.subs(to, src, imm(val));
-        } else if (Support::is_uint_n<12>(-val)) {
+        } else if (Bitwise::fits_unsigned<12>(-val)) {
             a.adds(to, src, imm(-val));
         } else {
             a64::Gp super_tmp = follow_size(SUPER_TMP, to);
@@ -793,9 +847,9 @@ protected:
     }
 
     void cmp(a64::Gp src, int64_t val) {
-        if (Support::is_uint_n<12>(val)) {
+        if (Bitwise::fits_unsigned<12>(val)) {
             a.cmp(src, imm(val));
-        } else if (Support::is_uint_n<12>(-val)) {
+        } else if (Bitwise::fits_unsigned<12>(-val)) {
             a.cmn(src, imm(-val));
         } else {
             a64::Gp super_tmp = follow_size(SUPER_TMP, src);
@@ -818,7 +872,7 @@ protected:
 
         ASSERT(mem.has_base_reg() && !mem.has_index());
 
-        if (Support::is_int_n<9>(offset)) {
+        if (Bitwise::fits_signed<9>(offset)) {
             a.emit(instId, reg, mem);
         } else {
             lea(SUPER_TMP, mem);
@@ -842,6 +896,47 @@ protected:
             add(to, a64::Gp::make_x(mem.base_id()), offset);
         }
     }
+
+    template<size_t N>
+    class ImmedRegCache {
+        static_assert(N > 0, "ImmedRegCache requires at least one register");
+
+    private:
+        std::unordered_map<Eterm, a64::Gp> values;
+        std::array<Eterm, N> reg_values;
+        std::array<a64::Gp, N> regs;
+        size_t next_reg = 0;
+        BeamAssembler &ba;
+
+    public:
+        template<typename... Regs>
+        ImmedRegCache(BeamAssembler &ba, Regs... regs) : regs{regs...}, ba(ba) {
+            static_assert(sizeof...(Regs) == N,
+                          "ImmedRegCache register count must match N");
+            reg_values.fill(THE_NON_VALUE);
+        }
+
+        a64::Gp load_value(Eterm value) {
+            auto search = values.find(value);
+            if (search != values.end()) {
+                return search->second;
+            }
+
+            auto new_reg = regs[next_reg];
+
+            if (is_value(reg_values[next_reg])) {
+                values.erase(reg_values[next_reg]);
+            }
+
+            values.emplace(value, new_reg);
+            reg_values[next_reg] = value;
+            ba.mov_imm(new_reg, value);
+
+            next_reg = (next_reg + 1) % N;
+
+            return new_reg;
+        }
+    };
 };
 
 #include "beam_asm_global.hpp"
@@ -1120,6 +1215,9 @@ public:
 
     void codegen(char *buff, size_t len);
 
+    AsmMetadata prepared_metadata;
+    bool metadata_prepared = false;
+    void prepare_metadata(const BeamCodeHeader *header);
     void *register_metadata(const BeamCodeHeader *header);
 
     ErtsCodePtr getCode(unsigned label);
@@ -1207,6 +1305,13 @@ protected:
      *
      * Clobbers v30 and v31. */
     void emit_copy_words_increment(a64::Gp from, a64::Gp to, size_t count);
+
+    void emit_update_any_record(const ArgAtom &Hint,
+                                const size_t size_on_heap,
+                                const ArgSource &Src,
+                                const ArgRegister &Dst,
+                                const ArgWord &UpdateCount,
+                                const Span<const ArgVal> &updates);
 
     void emit_get_list(const a64::Gp boxed_ptr,
                        const ArgRegister &Hd,
@@ -1529,7 +1634,8 @@ protected:
                 auto val = arg.isImmed() ? arg.as<ArgImmed>().get()
                                          : arg.as<ArgWord>().get();
 
-                if (Support::is_int_n<32>(val) || Support::is_uint_n<32>(val)) {
+                if (Bitwise::fits_signed<32>(val) ||
+                    Bitwise::fits_unsigned<32>(val)) {
                     preserve_cache(
                             [&]() {
                                 mov_imm(tmp, val);
@@ -1958,6 +2064,6 @@ protected:
 void *beamasm_metadata_insert(std::string module_name,
                               ErtsCodePtr base_address,
                               size_t code_size,
-                              const std::vector<AsmRange> &ranges);
+                              const AsmMetadata &metadata);
 void beamasm_metadata_early_init();
 void beamasm_metadata_late_init();

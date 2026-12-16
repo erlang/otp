@@ -25,6 +25,9 @@
 -module(ssh_options).
 -moduledoc false.
 
+%% file:consult/1 can create atoms from file content. This is acceptable
+%% here because the file path comes from the daemon operator's dh_gex_groups
+%% configuration — not from wire data.
 -compile([{nowarn_possibly_unsafe_function, {file, consult, 1}}]).
 
 -include("ssh.hrl").
@@ -40,8 +43,7 @@
          no_sensitive/2,
          initial_default_algorithms/2,
          check_preferred_algorithms/1,
-         merge_options/3
-        ]).
+         merge_options/3]).
 
 -export_type([private_options/0
              ]).
@@ -201,9 +203,15 @@ handle_options(Role, OptsList0, Opts0) when is_map(Opts0),
                               %% A value set in config or options. Replace the current.
                               {M#{K => V1,
                                   key_cb_options => [{K,V1} | maps:get(key_cb_options,M)]},
-                               [{K,V1} | PL]
-                              };
-
+                               case lists:keymember(K, 1, PL) of
+                                   true ->
+                                       %% Given in the option list: checked
+                                       %% once, at its own position, in save/3
+                                       PL;
+                                   false ->
+                                       %% From config or application env
+                                       [{K,V1} | PL]
+                               end};
                           {append,V1} ->
                               %% A value set in config or options, but should be
                               %% appended to the existing value
@@ -211,28 +219,19 @@ handle_options(Role, OptsList0, Opts0) when is_map(Opts0),
                               {M#{K => NewVal,
                                   key_cb_options => [{K,NewVal} |
                                                      lists:keydelete(K,1,maps:get(key_cb_options,M))]},
-                               [{K,NewVal} | lists:keydelete(K,1,PL)]
-                              };
-                              
+                               [{K,NewVal} | lists:keydelete(K,1,PL)]};
                           undefined ->
                               %% Use the default value
                               {M#{K => Vd}, PL}
                       end
-                 %%          ;
-                 %% (_,_,Acc) ->
-                 %%      Acc
               end,
               {Opts0#{key_cb_options => maps:get(key_cb_options,Opts0)},
-               [{K,V} || {K,V} <- OptsList1,
-                         not maps:is_key(K,Opts0) % Keep socket opts
-               ]
-              },
+               [{K,V} || {K,V} <- OptsList1, not maps:is_key(K,Opts0)]}, % Keep socket opts
               OptionDefinitions),
-
-
         %% Enter the user's values into the map; unknown keys are
         %% treated as socket options
-        check_and_save(OptsList2, OptionDefinitions, InitialMap)
+        maybe_add_fake_passwd_checker(Role,
+                                      check_and_save(OptsList2, OptionDefinitions, InitialMap))
     catch
         error:{EO, KV, Reason} when EO == eoptions ; EO == eerl_env ->
             if
@@ -250,7 +249,16 @@ check_and_save(OptsList, OptionDefinitions, InitialMap) ->
       lists:foldl(fun(KV, Vals) ->
                           save(KV, OptionDefinitions, Vals)
                   end, InitialMap, OptsList)).
-    
+
+maybe_add_fake_passwd_checker(server, Options) ->
+    case ?GET_OPT(pwdfun, Options) of
+        undefined ->
+            ?PUT_INTERNAL_OPT({fake_passwd_checker, make_fake_passwd_fun()}, Options);
+        _ ->
+            Options
+    end;
+maybe_add_fake_passwd_checker(_Client, Options) ->
+    Options.
 
 cnf_key(server) -> server_options;
 cnf_key(client) -> client_options.
@@ -267,7 +275,6 @@ config_val(modify_algorithms=Key, RoleCnfs, Opts) ->
         [] -> undefined;
         _ -> {append,V}
     end;
-
 config_val(Key, RoleCnfs, Opts) ->
     case lists:keysearch(Key, 1, Opts) of
         {value, {_,V}} ->
@@ -280,7 +287,6 @@ config_val(Key, RoleCnfs, Opts) ->
                     application:get_env(ssh, Key) % returns {ok,V} | undefined
             end
     end.
-
 
 check_fun(Key, Defs) ->
     case ssh_connection_handler:prohibited_sock_option(Key) of
@@ -548,7 +554,7 @@ default(server) ->
            },
 
       dh_gex_limits =>
-          #{default => {0, infinity},
+          #{default => {2047, infinity},
             chk => fun({I1,I2}) ->
                            check_pos_integer(I1) andalso
                                check_pos_integer(I2) andalso
@@ -584,14 +590,14 @@ default(server) ->
            },
 
       max_sessions =>
-          #{default => infinity,
-            chk => fun(V) -> check_pos_integer(V) end,
+          #{default => 1024,
+            chk => fun(V) -> check_max_sessions(V) end,
             class => user_option
            },
 
       max_channels =>
-          #{default => infinity,
-            chk => fun(V) -> check_pos_integer(V) end,
+          #{default => 256,
+            chk => fun(V) -> check_max_channels(V) end,
             class => user_option
            },
 
@@ -624,6 +630,20 @@ default(server) ->
       bannerfun =>
           #{default => fun(_) -> <<>> end,
             chk => fun(V) -> check_function1(V) end,
+            class => user_option
+           },
+
+      max_auth_request_size =>
+          #{default => ?SSH_MAX_PACKET_SIZE,
+            chk => fun(V) -> check_pos_integer(V) end,
+            class => user_option
+           },
+
+      max_auth_tries =>
+          #{default => 6,
+            chk => fun(V) ->
+                           check_pos_integer(V) orelse V =:= infinity
+                   end,
             class => user_option
            },
 
@@ -689,7 +709,7 @@ default(client) ->
            },
 
       dh_gex_limits =>
-          #{default => {1024, 6144, 8192},      % FIXME: Is this true nowadays?
+          #{default => {2047, 6144, 8192},
             chk => fun({Min,I,Max}) ->
                            lists:all(fun check_pos_integer/1,
                                      [Min,I,Max]);
@@ -942,26 +962,43 @@ default(common) ->
             }
      }.
 
+%% Fake checker for unknown users (GHSA-3w6p-vwhf-wvp4): runs one PBKDF2
+%% per check so the timing matches a real checker, but needs no
+%% precomputed hash at daemon start (ERIERL-1375).
+make_fake_passwd_fun() ->
+    make_passwd_fun(false, ignored).
+
 make_passwd_fun(PlainPwd) ->
-    PlainPwdBin = unicode:characters_to_binary(PlainPwd),
+    make_passwd_fun(true, PlainPwd).
+
+make_passwd_fun(Real, PlainPwd) ->
     Salt = crypto:strong_rand_bytes(?SSH_PKBDF2_KEYLENGTH),
-    HashedPwd = crypto:pbkdf2_hmac(?SSH_PKBDF2_DIGEST,
+    HashedPwd =
+        case Real of
+            true ->
+                PlainPwdBin = unicode:characters_to_binary(PlainPwd),
+                crypto:pbkdf2_hmac(?SSH_PKBDF2_DIGEST,
                                    PlainPwdBin, Salt,
                                    ?SSH_PKBDF2_ITERATIONS,
-                                   ?SSH_PKBDF2_KEYLENGTH),
+                                   ?SSH_PKBDF2_KEYLENGTH);
+            false ->
+                undefined
+        end,
     fun
         Chk(PlainCheckPwd) when is_binary(PlainCheckPwd) ->
             HashedCheckPwd = crypto:pbkdf2_hmac(?SSH_PKBDF2_DIGEST,
                                                 PlainCheckPwd, Salt,
                                                 ?SSH_PKBDF2_ITERATIONS,
                                                 ?SSH_PKBDF2_KEYLENGTH),
-            crypto:hash_equals(HashedPwd, HashedCheckPwd);
+            case Real of
+                true -> crypto:hash_equals(HashedPwd, HashedCheckPwd);
+                false -> false
+            end;
         Chk(PlainCheckPwd) when is_list(PlainCheckPwd) ->
             Chk(unicode:characters_to_binary(PlainCheckPwd));
         Chk(_) ->
             false
     end.
-
 
 %%%================================================================
 %%%================================================================
@@ -980,6 +1017,14 @@ error_in_check(BadValue, Extra) -> error({check,{BadValue,Extra}}).
 %%%----------------------------------------------------------------
 check_timeout(infinity) -> true;
 check_timeout(I) -> check_pos_integer(I).
+
+%%%----------------------------------------------------------------
+check_max_sessions(infinity) -> true;
+check_max_sessions(I) -> check_pos_integer(I).
+
+%%%----------------------------------------------------------------
+check_max_channels(infinity) -> true;
+check_max_channels(I) -> check_pos_integer(I).
 
 %%%----------------------------------------------------------------
 check_pos_integer(I) -> is_integer(I) andalso I>0.

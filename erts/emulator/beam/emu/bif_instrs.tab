@@ -4,7 +4,7 @@
 //
 // SPDX-License-Identifier: Apache-2.0
 //
-// Copyright Ericsson AB 2017-2025. All Rights Reserved.
+// Copyright Ericsson AB 2017-2026. All Rights Reserved.
 //
 // Licensed under the Apache License, Version 2.0 (the "License");
 // you may not use this file except in compliance with the License.
@@ -263,6 +263,9 @@ call_light_bif(Bif, Exp) {
 
     ERTS_CHK_MBUF_SZ(c_p);
     ASSERT(!ERTS_PROC_IS_EXITING(c_p) || is_non_value(result));
+    ASSERT(!(erts_atomic32_read_nob(&c_p->xstate)
+             & (ERTS_PXSFLG_HANDOVER_CODE_MOD_PERM |
+                ERTS_PXSFLG_HANDOVER_CODE_STAGE_PERM)));
     ERTS_VERIFY_UNUSED_TEMP_ALLOC(c_p);
     ERTS_HOLE_CHECK(c_p);
     ERTS_REQ_PROC_MAIN_LOCK(c_p);
@@ -271,6 +274,8 @@ call_light_bif(Bif, Exp) {
         result = erts_gc_after_bif_call_lhf(c_p, live_hf_end, result,
                                             reg, arity);
         E = c_p->stop;
+    } else if (c_p->live_hf_end != ERTS_INVALID_HFRAG_PTR) {
+        c_p->live_hf_end = ERTS_INVALID_HFRAG_PTR;
     }
     HTOP = HEAP_TOP(c_p);
     FCALLS = c_p->fcalls;
@@ -372,6 +377,8 @@ call_light_bif_only(Bif, Exp) {
         result = erts_gc_after_bif_call_lhf(c_p, live_hf_end, result,
                                             reg, arity);
         E = c_p->stop;
+    } else if (c_p->live_hf_end != ERTS_INVALID_HFRAG_PTR) {
+        c_p->live_hf_end = ERTS_INVALID_HFRAG_PTR;
     }
     HTOP = HEAP_TOP(c_p);
     FCALLS = c_p->fcalls;
@@ -606,6 +613,8 @@ nif_bif.epilogue() {
         nif_bif_result = erts_gc_after_bif_call_lhf(c_p, live_hf_end,
                                                     nif_bif_result,
                                                     reg, bif_nif_arity);
+    } else if (c_p->live_hf_end != ERTS_INVALID_HFRAG_PTR) {
+        c_p->live_hf_end = ERTS_INVALID_HFRAG_PTR;
     }
     SWAPIN;  /* There might have been a garbage collection. */
     FCALLS = c_p->fcalls;

@@ -3,7 +3,7 @@
  *
  * SPDX-License-Identifier: Apache-2.0
  *
- * Copyright Ericsson AB 2011-2025. All Rights Reserved.
+ * Copyright Ericsson AB 2011-2026. All Rights Reserved.
  *
  * Licensed under the Apache License, Version 2.0 (the "License");
  * you may not use this file except in compliance with the License.
@@ -135,6 +135,18 @@
 	|| ETHR_HAVE___sync_synchronize				\
 	|| (ETHR_HAVE___sync_val_compare_and_swap & 12))
 #define ETHR_GCC_ATOMIC_MEMBAR_H__
+
+#if defined(__aarch64__) || defined(__arm64__)
+/*
+ * The store of an atomic read-modify-write operation is ordered after
+ * its load (exclusive load/store pair or single instruction atomic;
+ * see the Armv8 memory model). That is, a memory barrier ordering
+ * preceding memory accesses before the load also orders them before
+ * the store...
+ */
+#undef ETHR_RMW_STORE_ORDERED_AFTER_LOAD__
+#define ETHR_RMW_STORE_ORDERED_AFTER_LOAD__ 1
+#endif
 
 #define ETHR_LoadLoad	(1 << 0)
 #define ETHR_LoadStore	(1 << 1)

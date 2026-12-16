@@ -609,8 +609,8 @@ erts_iov_block_hash(Uint32 *hashp, Uint *sizep, ErtsIovBlockHashState *state)
     ErtsBlockHashHelperCtx *hctx = &state->hctx;
     SysIOVec *iov = state->iov;
     Uint vlen = state->vlen;
-    int vix = state->vix;
-    int ix = state->ix;
+    Uint vix = state->vix;
+    Uint ix = state->ix;
     Uint cix = 0;
     byte *final_bytes;
     Uint no_final_bytes;
@@ -620,7 +620,7 @@ erts_iov_block_hash(Uint32 *hashp, Uint *sizep, ErtsIovBlockHashState *state)
 
     do {
         Uint bsz, csz;
-        int left;
+        Uint left;
         byte *ptr;
 
         ASSERT((cix % BLOCK_HASH_BYTES_PER_ITER) == 0);
@@ -996,8 +996,8 @@ make_hash2_helper(Eterm term_param, const int can_trap, Eterm* state_mref_write_
     };
     {
     Eterm tmp;
-    long max_iterations = 0;
-    long iterations_until_trap = 0;
+    SWord max_iterations = 0;
+    SWord iterations_until_trap = 0;
     Eterm state_mref = THE_NON_VALUE;
     ErtsMakeHash2Context* context = NULL;
     DECLARE_ESTACK(s);
@@ -1267,7 +1267,7 @@ make_hash2_helper(Eterm term_param, const int can_trap, Eterm* state_mref_write_
                 ErtsMakeHash2Context_SUB_BINARY_SUBTAG ctx = {0};
                 Uint32 con = HCONST_13 + hash;
                 Uint offset, size;
-                Uint iters_for_bin;
+                SWord iters_for_bin;
 
                 ERTS_GET_BITSTRING(term, ctx.bptr, offset, size);
 
@@ -1744,28 +1744,6 @@ Uint64 read_u64(const byte *data) {
     return value;
 }
 
-static Uint64 ihash_mix64(Uint64 input)
-{
-    Uint64 hash = input;
-
-    hash ^= hash >> 33;
-    hash *= 0xFF51AFD7ED558CCDull;
-    hash ^= hash >> 33;
-    hash *= 0xC4CEB9FE1A85EC53ull;
-    hash ^= hash >> 33;
-
-    /* Inverse, if needed for testing. The constants are the modular inverse of
-     * the ones above (over 1 << 64).
-     *
-     * hash ^= hash >> 33;
-     * hash *= 0x9CB4B2F8129337DBull;
-     * hash ^= hash >> 33;
-     * hash *= 0x4F74430C22A54005ull;
-     * hash ^= hash >> 33; */
-
-    return hash;
-}
-
 static erts_ihash_t
 make_internal_hash(Eterm term, erts_ihash_t salt)
 {
@@ -2227,8 +2205,8 @@ make_internal_hash(Eterm term, erts_ihash_t salt)
                 hash_alpha += hash_beta;
                 hash_beta += hash_alpha;
 
-                hash_alpha = ihash_mix64(hash_alpha);
-                hash_beta = ihash_mix64(hash_beta);
+                hash_alpha = erts_ihash_mix64(hash_alpha);
+                hash_beta = erts_ihash_mix64(hash_beta);
 
                 hash_alpha += hash_beta;
                 hash_beta += hash_alpha;
@@ -2292,7 +2270,7 @@ erts_ihash_t erts_dbg_hashmap_collision_bonanza(erts_ihash_t hash, Eterm key)
 erts_ihash_t erts_internal_salted_hash(Eterm term, erts_ihash_t salt) {
     if (ERTS_LIKELY(is_immed(term))) {
         /* Fast path for immediates. The vast majority of calls land here. */
-        return ihash_mix64(term + salt);
+        return erts_ihash_mix64(term + salt);
     }
 
     return make_internal_hash(term, salt);
@@ -2300,7 +2278,7 @@ erts_ihash_t erts_internal_salted_hash(Eterm term, erts_ihash_t salt) {
 
 erts_ihash_t erts_internal_hash(Eterm term) {
     if (ERTS_LIKELY(is_immed(term))) {
-        return ihash_mix64(term);
+        return erts_ihash_mix64(term);
     }
 
     return make_internal_hash(term, 0);

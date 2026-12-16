@@ -3,7 +3,7 @@
 %%
 %% SPDX-License-Identifier: Apache-2.0
 %%
-%% Copyright Ericsson AB 2007-2025. All Rights Reserved.
+%% Copyright Ericsson AB 2007-2026. All Rights Reserved.
 %%
 %% Licensed under the Apache License, Version 2.0 (the "License");
 %% you may not use this file except in compliance with the License.
@@ -48,6 +48,9 @@
     {{ok, NewPosition::term()}, State::term()} | {{error, Reason::term()}, State::term()}.
 -callback read(file:io_device(), Len::term(), State::term()) ->
     {{ok, Data::term()},State::term()} | {eof, State::term()} | {{error, Reason::term()}, State::term()}.
+%% With the root option, ssh_sftpd resolves paths with read_link/2. It must
+%% return {error, einval} for a path that exists but is not a symlink
+%% (as file:read_link/1 does), also if there are no symlinks at all.
 -callback read_link(file:name(), State::term()) ->
     {{ok, FileName::term()}, State::term()} | {{error, Reason::term()}, State::term()}.
 -callback read_link_info(file:name(), State::term()) ->

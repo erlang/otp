@@ -3,7 +3,7 @@
 %%
 %% SPDX-License-Identifier: Apache-2.0
 %%
-%% Copyright Ericsson AB 2003-2025. All Rights Reserved.
+%% Copyright Ericsson AB 2003-2026. All Rights Reserved.
 %%
 %% Licensed under the Apache License, Version 2.0 (the "License");
 %% you may not use this file except in compliance with the License.
@@ -107,6 +107,7 @@ opt_opts(Mod) ->
                      (no_fun_opt) -> true;
                      (no_min_max_bifs) -> true;
                      (no_module_opt) -> true;
+                     (no_native_record_opt) -> true;
                      (no_postopt) -> true;
                      (no_recv_opt) -> true;
                      (no_share_opt) -> true;
@@ -134,11 +135,18 @@ get_data_dir(Config) ->
                 "_no_module_opt_SUITE",
                 "_no_type_opt_SUITE",
                 "_no_ssa_opt_SUITE",
-                "_cover_SUITE"],
-    lists:foldl(fun(Suffix, Acc) ->
-                        Opts = [{return,list}],
-                        re:replace(Acc, Suffix, "_SUITE", Opts)
-                end, Data, Suffixes).
+                "_cover_SUITE",
+                "_r29_SUITE"],
+    case filelib:is_dir(Data) of
+        true ->
+            %% Build system already provides it
+            Data;
+        false ->
+            lists:foldl(fun(Suffix, Acc) ->
+                                Opts = [{return,list}],
+                                re:replace(Acc, Suffix, "_SUITE", Opts)
+                        end, Data, Suffixes)
+    end.
 
 %% Test whether the module is cloned. We don't consider modules
 %% compiled with compatibility for an older release cloned (that

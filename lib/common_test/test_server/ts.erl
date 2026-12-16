@@ -3,7 +3,7 @@
 %%
 %% SPDX-License-Identifier: Apache-2.0
 %%
-%% Copyright Ericsson AB 1997-2025. All Rights Reserved.
+%% Copyright Ericsson AB 1997-2026. All Rights Reserved.
 %%
 %% Licensed under the Apache License, Version 2.0 (the "License");
 %% you may not use this file except in compliance with the License.
@@ -641,7 +641,7 @@ validate_test(Testspec) ->
 	    io:format("This testspec does not seem to be "
 		      "available.~n Please try ts:tests() "
 		      "to see available tests.~n"),
-	    exit(self(), {error, test_not_available})
+            erlang:exit_signal(self(), {error, test_not_available})
     end.
     
 configvars(Opts) ->

@@ -47,6 +47,12 @@ extern "C"
 
 #include "beam_jit_common.hpp"
 
+#ifdef __GNUC__
+#    pragma GCC diagnostic push
+/* Suppress alignment warnings for `Eterm` in templates. */
+#    pragma GCC diagnostic ignored "-Wignored-attributes"
+#endif
+
 /* On Windows, the min and max macros may be defined. */
 #undef min
 #undef max
@@ -973,7 +979,7 @@ protected:
              *   49 c7 c0 2a 00 00 00    mov    r8, 42
              *   41 b8 2a 00 00 00       mov    r8d, 42
              */
-            if (Support::is_uint_n<32>((Uint)value)) {
+            if (Bitwise::fits_unsigned<32>((Uint)value)) {
                 a.mov(to.r32(), imm(value));
             } else {
                 a.mov(to, imm(value));
@@ -1275,6 +1281,9 @@ public:
 
     void codegen(char *buff, size_t len);
 
+    AsmMetadata prepared_metadata;
+    bool metadata_prepared = false;
+    void prepare_metadata(const BeamCodeHeader *header);
     void *register_metadata(const BeamCodeHeader *header);
 
     ErtsCodePtr getCode(unsigned label);
@@ -1366,6 +1375,18 @@ protected:
     void emit_get_list(const x86::Gp boxed_ptr,
                        const ArgRegister &Hd,
                        const ArgRegister &Tl);
+
+    void emit_get_pair(const x86::Gp src,
+                       const Uint offset,
+                       const ArgRegister &First,
+                       const ArgRegister &Second);
+
+    void emit_update_any_record(const ArgAtom &Hint,
+                                const size_t size_on_heap,
+                                const ArgSource &Src,
+                                const ArgRegister &Dst,
+                                const ArgWord &UpdateCount,
+                                const Span<const ArgVal> &updates);
 
     void emit_div_rem(const ArgLabel &Fail,
                       const ArgSource &LHS,
@@ -1595,7 +1616,7 @@ protected:
             /* Note that the cast to Sint is necessary to handle
              * negative numbers such as NIL. */
             if (val.isImmed() &&
-                Support::is_int_n<32>((Sint)val.as<ArgImmed>().get())) {
+                Bitwise::fits_signed<32>((Sint)val.as<ArgImmed>().get())) {
                 comment("simplified compare of BEAM register");
                 preserve_cache([&]() {
                     a.cmp(reg, imm(val.as<ArgImmed>().get()));
@@ -1612,7 +1633,7 @@ protected:
             /* Note that the cast to Sint is necessary to handle
              * negative numbers such as NIL. */
             if (val.isImmed() &&
-                Support::is_int_n<32>((Sint)val.as<ArgImmed>().get())) {
+                Bitwise::fits_signed<32>((Sint)val.as<ArgImmed>().get())) {
                 preserve_cache([&]() {
                     a.cmp(mem, imm(val.as<ArgImmed>().get()));
                 });
@@ -1625,7 +1646,7 @@ protected:
 
     void cmp_arg(x86::Gp gp, const ArgVal &val, const x86::Gp &spill) {
         if (val.isImmed() &&
-            Support::is_int_n<32>((Sint)val.as<ArgImmed>().get())) {
+            Bitwise::fits_signed<32>((Sint)val.as<ArgImmed>().get())) {
             preserve_cache([&]() {
                 a.cmp(gp, imm(val.as<ArgImmed>().get()));
             });
@@ -1636,7 +1657,7 @@ protected:
     }
 
     void cmp(x86::Gp gp, int64_t val, const x86::Gp &spill) {
-        if (Support::is_int_n<32>(val)) {
+        if (Bitwise::fits_signed<32>(val)) {
             preserve_cache([&]() {
                 a.cmp(gp, imm(val));
             });
@@ -1652,7 +1673,7 @@ protected:
     }
 
     void sub(x86::Gp gp, int64_t val, const x86::Gp &spill) {
-        if (Support::is_int_n<32>(val)) {
+        if (Bitwise::fits_signed<32>(val)) {
             preserve_cache(
                     [&]() {
                         a.sub(gp, imm(val));
@@ -1667,6 +1688,20 @@ protected:
                     gp,
                     spill);
         }
+    }
+
+    void extract_from_literal(x86::Gp to,
+                              const ArgLiteral &literal,
+                              const std::function<Eterm(Eterm)> &resolve) {
+        auto &deferred = literals[literal.as<ArgLiteral>().get()].deferred;
+
+        const int MOV_IMM64_PAYLOAD_OFFSET = 2;
+        Label lbl = a.new_label();
+
+        a.bind(lbl);
+        a.long_().mov(to, imm(LLONG_MAX));
+
+        deferred.emplace_back(patch{lbl, MOV_IMM64_PAYLOAD_OFFSET, 0}, resolve);
     }
 
     /* Note: May clear flags. */
@@ -1722,7 +1757,7 @@ protected:
         if (from.isImmed()) {
             auto val = from.as<ArgImmed>().get();
 
-            if (Support::is_int_n<32>((Sint)val)) {
+            if (Bitwise::fits_signed<32>((Sint)val)) {
                 preserve_cache(
                         [&]() {
                             a.mov(to, imm(val));
@@ -1740,7 +1775,7 @@ protected:
         } else if (from.isWord()) {
             auto val = from.as<ArgWord>().get();
 
-            if (Support::is_int_n<32>((Sint)val)) {
+            if (Bitwise::fits_signed<32>((Sint)val)) {
                 preserve_cache(
                         [&]() {
                             a.mov(to, imm(val));
@@ -1776,7 +1811,7 @@ protected:
     void mov_arg(const ArgRegister &to, BeamInstr from, const x86::Gp &spill) {
         preserve_cache(
                 [&]() {
-                    if (Support::is_int_n<32>((Sint)from)) {
+                    if (Bitwise::fits_signed<32>((Sint)from)) {
                         a.mov(getArgRef(to), imm(from));
                     } else {
                         a.mov(spill, imm(from));
@@ -1877,6 +1912,10 @@ protected:
 void *beamasm_metadata_insert(std::string module_name,
                               ErtsCodePtr base_address,
                               size_t code_size,
-                              const std::vector<AsmRange> &ranges);
+                              const AsmMetadata &metadata);
 void beamasm_metadata_early_init();
 void beamasm_metadata_late_init();
+
+#ifdef __GNUC__
+#    pragma GCC diagnostic pop
+#endif

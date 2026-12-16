@@ -21,6 +21,60 @@ limitations under the License.
 -->
 # TFTP Release Notes
 
+## Tftp 1.4
+
+### Improvements and New Features
+
+- A number of small bugs an robustness fixes has been done in the TFTP application.  Most fixed undocumented features, but some were type errors.
+  
+  * Receiving an option+value pair from a peer, without a value, caused a crash, which is now handled gracefully.
+  * Option parsing has been improved to not crash the daemon when changing an option to a bogus value.  This change also made the daemon start function return an error instead of an `exit` exception for bogus option values.
+  * An off by one error for max connections has been fixed.
+  * A `tftp` callback now gets a parseable string for a host specified as an IPv6 address, and the `tftp:peer()` type has been corrected.
+  * If a peer requested the "/" filename when the server used a restricted `root_dir`, the code crashed, but now that is treated as the empty filename.
+  * ... and miscellaneous small bugfixes ..., see the commit log.
+
+  Own Id: OTP-20383 Aux Id: [PR-11640]
+
+[PR-11640]: https://github.com/erlang/otp/pull/11640
+
+## Tftp 1.3
+
+### Improvements and New Features
+
+- The legacy `and` and `or` operators have been replaced with other language constructs.
+
+  Own Id: OTP-19744 Aux Id: [PR-10114], [PR-10554], [PR-10568], [PR-10579], [PR-10585], [PR-10598], [PR-10710], [PR-10718], [PR-10580], [PR-10730]
+
+- All use of legacy `catch` in the TFTP application has been rewritten.
+  
+  In the process, deep return using `exit/1` or `throw/1` from callbacks has been changed to only work with `throw/1`, as customary.  This was considered a misfeature.
+  
+  Explicit loading of callback module or logger module has been removed, since that was against what one would expect for embedded mode.
+
+  Own Id: OTP-19996 Aux Id: [PR-10753]
+
+- Added support for `-unsafe` attributes, which is used to mark functions as unsafe to use. 
+  
+  This is similar to but separate from deprecation, and the compiler will by default now generate warnings for calls to functions in Erlang/OTP that are known to be always unsafe.
+  
+  Furthermore, `m:xref` can now be used to find calls to functions in another application that lack a `-doc` attribute (`undocumented_function_calls`), calls to functions in another application marked `-doc false.` (`private_function_calls`), as well as calls to unsafe functions (`unsafe_function_calls`).
+
+  Own Id: OTP-20066 Aux Id: [PR-10839]
+
+[PR-10114]: https://github.com/erlang/otp/pull/10114
+[PR-10554]: https://github.com/erlang/otp/pull/10554
+[PR-10568]: https://github.com/erlang/otp/pull/10568
+[PR-10579]: https://github.com/erlang/otp/pull/10579
+[PR-10585]: https://github.com/erlang/otp/pull/10585
+[PR-10598]: https://github.com/erlang/otp/pull/10598
+[PR-10710]: https://github.com/erlang/otp/pull/10710
+[PR-10718]: https://github.com/erlang/otp/pull/10718
+[PR-10580]: https://github.com/erlang/otp/pull/10580
+[PR-10730]: https://github.com/erlang/otp/pull/10730
+[PR-10753]: https://github.com/erlang/otp/pull/10753
+[PR-10839]: https://github.com/erlang/otp/pull/10839
+
 ## Tftp 1.2.4
 
 ### Fixed Bugs and Malfunctions

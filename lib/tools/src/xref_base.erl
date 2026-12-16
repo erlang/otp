@@ -3,7 +3,7 @@
 %%
 %% SPDX-License-Identifier: Apache-2.0
 %%
-%% Copyright Ericsson AB 2000-2025. All Rights Reserved.
+%% Copyright Ericsson AB 2000-2026. All Rights Reserved.
 %%
 %% Licensed under the Apache License, Version 2.0 (the "License");
 %% you may not use this file except in compliance with the License.
@@ -810,7 +810,7 @@ abst(File, Builtins, _Mode = functions) ->
         {ok, {M,[{abstract_code,no_abstract_code},
                  _X,
                  Attrs,
-                 {documentation,missing_chunk}]}} ->
+                 {documentation,_Doc}]}} ->
             {ok, M, Attrs, no_abstract_code};
 	{ok, {M, [{abstract_code, {raw_abstract_v1, Code}},
                   {exports,X0}, {attributes,A},

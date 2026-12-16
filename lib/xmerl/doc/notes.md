@@ -23,6 +23,78 @@ limitations under the License.
 
 This document describes the changes made to the Xmerl application.
 
+## Xmerl 2.2.1
+
+### Fixed Bugs and Malfunctions
+
+- A bug in the AArch64 (ARM64) JIT could crash the BEAM virtual machine when processing certain input. The flaw caused the runtime system to misuse a CPU register in some chained comparison operations, leading to a segmentation fault.
+    
+  One way this was triggered was by parsing XML containing an oversized numeric character reference (for example, `&#576460752303423488;`) with `xmerl_sax_parser`. Any application that passed attacker-controlled input through an affected code path could be vulnerable to a denial-of-service crash.
+    
+  Only AArch64 (ARM64) systems running the JIT were affected. The x86-64 JIT, interpreter (emu) builds, and 32-bit platforms were not affected.
+
+  Own Id: OTP-20523 Aux Id: [CVE-2026-115747], [PR-11967]
+
+- An external DTD was automatically fetched by `xmerl_scan` which resulted in a scan of an untrusted DTD that may result in an out of memory crash.
+  
+  `xmerl_xcan` has now got a new option `{fetch_external_DTD, Boolean}` which default set to `false` to protect against this.
+  This result in an incompatibility if one took advantage of that `xmerl_scan` auto fetched the external DTD.
+  
+  The secure way to use a DTD is to let `fetch_external_DTD` be `false` (default) and use doctype_DTD to provide the needed 
+  DTD in the call to `xmerl_scan`.
+
+  *** POTENTIAL INCOMPATIBILITY ***
+
+  Own Id: OTP-20556 Aux Id: [PR-12241], [CVE-2026-119443]
+
+[CVE-2026-115747]: https://nvd.nist.gov/vuln/detail/2026-115747
+[PR-11967]: https://github.com/erlang/otp/pull/11967
+[PR-12241]: https://github.com/erlang/otp/pull/12241
+[CVE-2026-119443]: https://nvd.nist.gov/vuln/detail/2026-119443
+
+## Xmerl 2.2
+
+### Improvements and New Features
+
+- Added support for `-unsafe` attributes, which is used to mark functions as unsafe to use. 
+  
+  This is similar to but separate from deprecation, and the compiler will by default now generate warnings for calls to functions in Erlang/OTP that are known to be always unsafe.
+  
+  Furthermore, `m:xref` can now be used to find calls to functions in another application that lack a `-doc` attribute (`undocumented_function_calls`), calls to functions in another application marked `-doc false.` (`private_function_calls`), as well as calls to unsafe functions (`unsafe_function_calls`).
+
+  Own Id: OTP-20066 Aux Id: [PR-10839]
+
+[PR-10839]: https://github.com/erlang/otp/pull/10839
+
+## Xmerl 2.1.9.1
+
+### Fixed Bugs and Malfunctions
+
+- A bug in the AArch64 (ARM64) JIT could crash the BEAM virtual machine when processing certain input. The flaw caused the runtime system to misuse a CPU register in some chained comparison operations, leading to a segmentation fault.
+    
+  One way this was triggered was by parsing XML containing an oversized numeric character reference (for example, `&#576460752303423488;`) with `xmerl_sax_parser`. Any application that passed attacker-controlled input through an affected code path could be vulnerable to a denial-of-service crash.
+    
+  Only AArch64 (ARM64) systems running the JIT were affected. The x86-64 JIT, interpreter (emu) builds, and 32-bit platforms were not affected.
+
+  Own Id: OTP-20523 Aux Id: [CVE-2026-115747], [PR-11967]
+
+- An external DTD was automatically fetched by `xmerl_scan` which resulted in a scan of an untrusted DTD that may result in an out of memory crash.
+  
+  `xmerl_xcan` has now got a new option `{fetch_external_DTD, Boolean}` which default set to `false` to protect against this.
+  This result in an incompatibility if one took advantage of that `xmerl_scan` auto fetched the external DTD.
+  
+  The secure way to use a DTD is to let `fetch_external_DTD` be `false` (default) and use doctype_DTD to provide the needed 
+  DTD in the call to `xmerl_scan`.
+
+  *** POTENTIAL INCOMPATIBILITY ***
+
+  Own Id: OTP-20556 Aux Id: [PR-12241], [CVE-2026-119443]
+
+[CVE-2026-115747]: https://nvd.nist.gov/vuln/detail/2026-115747
+[PR-11967]: https://github.com/erlang/otp/pull/11967
+[PR-12241]: https://github.com/erlang/otp/pull/12241
+[CVE-2026-119443]: https://nvd.nist.gov/vuln/detail/2026-119443
+
 ## Xmerl 2.1.9
 
 ### Fixed Bugs and Malfunctions
@@ -95,6 +167,35 @@ This document describes the changes made to the Xmerl application.
   Own Id: OTP-19575 Aux Id: [PR-9670]
 
 [PR-9670]: https://github.com/erlang/otp/pull/9670
+
+## Xmerl 2.1.3.4
+
+### Fixed Bugs and Malfunctions
+
+- A bug in the AArch64 (ARM64) JIT could crash the BEAM virtual machine when processing certain input. The flaw caused the runtime system to misuse a CPU register in some chained comparison operations, leading to a segmentation fault.
+    
+  One way this was triggered was by parsing XML containing an oversized numeric character reference (for example, `&#576460752303423488;`) with `xmerl_sax_parser`. Any application that passed attacker-controlled input through an affected code path could be vulnerable to a denial-of-service crash.
+    
+  Only AArch64 (ARM64) systems running the JIT were affected. The x86-64 JIT, interpreter (emu) builds, and 32-bit platforms were not affected.
+
+  Own Id: OTP-20523 Aux Id: [CVE-2026-115747], [PR-11967]
+
+- An external DTD was automatically fetched by `xmerl_scan` which resulted in a scan of an untrusted DTD that may result in an out of memory crash.
+  
+  `xmerl_xcan` has now got a new option `{fetch_external_DTD, Boolean}` which default set to `false` to protect against this.
+  This result in an incompatibility if one took advantage of that `xmerl_scan` auto fetched the external DTD.
+  
+  The secure way to use a DTD is to let `fetch_external_DTD` be `false` (default) and use doctype_DTD to provide the needed 
+  DTD in the call to `xmerl_scan`.
+
+  *** POTENTIAL INCOMPATIBILITY ***
+
+  Own Id: OTP-20556 Aux Id: [PR-12241], [CVE-2026-119443]
+
+[CVE-2026-115747]: https://nvd.nist.gov/vuln/detail/2026-115747
+[PR-11967]: https://github.com/erlang/otp/pull/11967
+[PR-12241]: https://github.com/erlang/otp/pull/12241
+[CVE-2026-119443]: https://nvd.nist.gov/vuln/detail/2026-119443
 
 ## Xmerl 2.1.3.3
 

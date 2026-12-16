@@ -172,6 +172,23 @@ AS_HELP_STRING([--enable-lock-checking], [enable lock checking]),
 ],
   enable_lock_check=no)
 
+AC_ARG_ENABLE(encrypted-crash-dumps,
+AS_HELP_STRING([--enable-encrypted-crash-dumps], [enable encrypted crash dumps]),
+[ case "$enableval" in
+    no) enable_encrypted_crash_dumps=no ;;
+    *)  enable_encrypted_crash_dumps=yes ;;
+  esac
+],
+  enable_encrypted_crash_dumps=no)
+
+if test "x$enable_encrypted_crash_dumps" = "xno"; then
+    ENCRYPTED_CRASH_DUMPS=no
+else
+    ENCRYPTED_CRASH_DUMPS=yes
+fi
+
+AC_SUBST(ENCRYPTED_CRASH_DUMPS)
+
 AC_ARG_ENABLE(lock-counter,
 AS_HELP_STRING([--enable-lock-counter], [enable lock counters]),
 [ case "$enableval" in
@@ -1212,11 +1229,28 @@ AC_SUBST(THR_DEFS)
 dnl ----------------------------------------------------------------------
 dnl Try to figure out where to get the termcap functions from.
 dnl We use tgetent(), tgetflag(), tgetnum(), tgetstr() and tputs()
+dnl
+dnl The precious variable TERMCAP_LIB (see LM_PRECIOUS_VARS) can be used to
+dnl override the search, e.g. in order to link the library statically.
 dnl ----------------------------------------------------------------------
 
-TERMCAP_LIB=
-
-AS_IF([test "x$with_termcap" != "xno" && test "X$host" != "Xwin32"],
+AS_IF([test "x$with_termcap" = "xno" || test "X$host" = "Xwin32"],
+  [
+    dnl Ignore a user supplied TERMCAP_LIB. with_termcap=no is also implied
+    dnl by --enable-bootstrap-only, so this is not necessarily a user error.
+    TERMCAP_LIB=
+  ],
+  [test "x$TERMCAP_LIB" != "x"],
+  [
+    AC_MSG_CHECKING([for tgetent in $TERMCAP_LIB])
+    termcap_save_LIBS=$LIBS
+    LIBS="$TERMCAP_LIB $LIBS"
+    AC_LINK_IFELSE([AC_LANG_CALL([], [tgetent])],
+                   [AC_MSG_RESULT([yes])],
+                   [AC_MSG_RESULT([no])
+                    AC_MSG_ERROR([No curses library functions found in TERMCAP_LIB=$TERMCAP_LIB])])
+    LIBS=$termcap_save_LIBS
+  ],
   [
     # try these libs
     termcap_libs="tinfo ncurses curses termcap termlib"
@@ -1233,13 +1267,33 @@ AS_IF([test "x$with_termcap" != "xno" && test "X$host" != "Xwin32"],
     fi
   ])
 
-AC_SUBST(TERMCAP_LIB)
-
 AC_CHECK_HEADERS([termcap.h ncurses/curses.h curses.h term.h])
 
 if test "x$TERMCAP_LIB" != "x"; then
 
 	AC_DEFINE(HAVE_TERMCAP, 1, [Define if termcap functions exists])
+
+        AC_MSG_CHECKING([whether tputs callback takes a char argument])
+        saved_CFLAGS=$CFLAGS
+        CFLAGS="-Werror $CFLAGS"
+        AC_COMPILE_IFELSE(
+            [AC_LANG_PROGRAM([[
+#if defined(HAVE_NCURSES_CURSES_H)
+#  include <ncurses/curses.h>
+#  include <ncurses/term.h>
+#elif defined(HAVE_CURSES_H) && defined(HAVE_TERM_H)
+#  include <curses.h>
+#  include <term.h>
+#endif
+static int putfunc(char c) { return c; }
+            ]], [[tputs("", 1, putfunc);]])],
+            [tputs_putfunc_takes_char=yes],
+            [tputs_putfunc_takes_char=no])
+        CFLAGS=$saved_CFLAGS
+        AC_MSG_RESULT([$tputs_putfunc_takes_char])
+        AS_IF([test "x$tputs_putfunc_takes_char" = "xyes"],
+              [AC_DEFINE(TPUTS_PUTFUNC_TAKES_CHAR, 1,
+                         [Define if tputs callback takes a char argument])])
 fi
 
 AS_IF([test "X$host" != "Xwin32"],
@@ -1310,7 +1364,8 @@ AS_IF([test "$builtin_zstd" != "yes"],
  [
   AC_MSG_CHECKING(for static libzstd of version 1.5.6 or higher)
   zstd_save_LIBS=$LIBS
-  LIBS="-l:libzstd.a $LIBS"
+  LIBZSTD="-Wl,-Bstatic -lzstd -Wl,-Bdynamic"
+  LIBS="$LIBZSTD $LIBS"
   AC_LINK_IFELSE(
      [AC_LANG_PROGRAM([[
 #define ZSTD_STATIC_LINKING_ONLY
@@ -1326,9 +1381,9 @@ error
 ]])
 ],
 [
- LIBZSTD="-l:libzstd.a"
  AC_MSG_RESULT(yes)
 ],[
+ LIBZSTD=
  AS_IF([test "$builtin_zstd" = "no"],
        [AC_MSG_ERROR([libzstd not found])],
        [AC_MSG_RESULT([no, using builtin zstd instead])])
@@ -3090,52 +3145,136 @@ AS_IF([test ${enable_jit} != no],
    esac
   ])
 
-dnl Test for C++17
-AS_IF([test ${enable_jit} != no -o "$builtin_ryu" = "no"],
+AS_IF([test "$CXX" != "false"],
   [
-       AS_IF([test "$CXX" != false],
-         [
-          AC_LANG_PUSH(C++)
-          old_CXXFLAGS=$CXXFLAGS
-          CXXFLAGS="$CXXFLAGS -std=c++17"
-          AC_COMPILE_IFELSE(
-              [AC_LANG_PROGRAM([[]],
-               [[#if __cplusplus < 201703L
-                #error "Needs C++17 compiler"
-                #endif]])],
-              [AC_MSG_CHECKING([for C++17 support])
-               AC_MSG_RESULT([yes])
-               HAVE_CXX17=true],
-              [AC_MSG_CHECKING([for C++17 support])
-               AC_MSG_RESULT([no])
-               CXXFLAGS=$old_CXXFLAGS
-               HAVE_CXX17=false])
-          AC_LANG_POP()
-         ])
-       if test "$CXX" = false -o "$HAVE_CXX17" = false; then
-         # C++17 not found
-         if test "$builtin_ryu" = "no"; then
-           AC_MSG_ERROR([Alternative to builtin ryu needs C++17 support])
-         else
-           builtin_ryu=yes
-         fi
-         if test ${enable_jit} = yes; then
-           AC_MSG_ERROR([JIT needs a C++ compiler with C++17 support])
-         fi
-         if test ${enable_jit} != no; then
-           enable_jit=no
-           cat >> $ERL_TOP/erts/CONF_INFO <<EOF
+    AC_LANG_PUSH(C++)
+    old_CXXFLAGS=$CXXFLAGS
+    CXXFLAGS="$CXXFLAGS -std=c++20"
+    AC_MSG_CHECKING([for C++20 support])
+    AC_COMPILE_IFELSE(
+        [AC_LANG_PROGRAM([[]],
+          [[#if __cplusplus < 202002L
+            #  error "Needs C++20 compiler"
+            #endif
+          ]])
+        ],[
+          AC_MSG_RESULT([yes])
+          HAVE_CXX20=true
+        ],[
+          AC_MSG_RESULT([no])
+          CXXFLAGS=$old_CXXFLAGS
+          HAVE_CXX20=false
 
-                 JIT disabled due to lack of compiler with C++17 support
+          AS_IF([test "$CXX" != false],
+            [
+              old_CXXFLAGS=$CXXFLAGS
+              CXXFLAGS="$CXXFLAGS -std=c++17"
+              AC_MSG_CHECKING([for C++17 support])
+              AC_COMPILE_IFELSE(
+                  [AC_LANG_PROGRAM([[]],
+                    [[#if __cplusplus < 201703L
+                    #error "Needs C++17 compiler"
+                    #endif
+                    ]])
+                  ],[
+                    AC_MSG_RESULT([yes])
+                    HAVE_CXX17=true
+                  ],[
+                    AC_MSG_RESULT([no])
+                    CXXFLAGS=$old_CXXFLAGS
+                    HAVE_CXX17=false
+                  ])
+            ])
+        ])
+    AC_LANG_POP()
+  ])
+
+dnl JIT requires C++20
+AS_IF([test "${enable_jit}" != no],
+  [
+      if test "$CXX" = "false" -o "$HAVE_CXX20" = "false"; then
+        if test ${enable_jit} = yes; then
+          AC_MSG_ERROR([JIT needs a C++ compiler with C++20 support])
+        fi
+        if test "${enable_jit}" != "no"; then
+          enable_jit=no
+          cat >> $ERL_TOP/erts/CONF_INFO <<EOF
+
+                 JIT disabled due to lack of compiler with C++20 support
 EOF
-           AC_MSG_WARN([JIT disable due to lack of C++ compiler with C++17 support])
-         fi
-       else
-         # C++17 found
-         if test ${enable_jit} != no; then
-           enable_jit=yes
-         fi
-       fi
+          AC_MSG_WARN([JIT disabled due to lack of C++ compiler with C++20 support])
+        fi
+      else
+        # C++20 support is at least advertised, check for various deficiencies
+        # we're aware of that don't come with handy feature macros.
+        AC_MSG_CHECKING([for C++20 compiler deficiencies])
+        AC_LANG_PUSH(C++)
+        AC_COMPILE_IFELSE(
+            [AC_LANG_PROGRAM([[
+                /* Check for P0634R3, "typename optional in more contexts" */
+                template<typename T> struct gurka { using type = T; };
+                template<typename T> using gaffel = gurka<T>::type;
+
+                /* Check for P1073R3, "immediate functions"
+                 *
+                 * This can also be checked with __cpp_consteval < 201811L,
+                 * but that rejects compilers that work for our code in
+                 * particular (notably clang 16). */
+                template<typename T>
+                consteval unsigned cexpr(const T& x) noexcept {
+                  return x;
+                }
+
+                template<typename T>
+                struct mazurka {
+                    static inline constexpr int maracas = cexpr(sizeof(T));
+                };
+              ]],
+              [[
+                return 0;
+              ]])
+            ],[
+              AC_MSG_RESULT([passed])
+            ],[
+              AC_MSG_RESULT([failed])
+              enable_jit=no
+              cat >> $ERL_TOP/erts/CONF_INFO <<EOF
+
+                 JIT disabled because the compiler has only partial C++20 support
+EOF
+              AC_MSG_WARN([JIT disabled due to C++ compiler with incomplete C++20 support])
+            ])
+        AC_LANG_POP()
+
+        if test "${enable_jit}" != "no"; then
+          enable_jit=yes
+        fi
+      fi
+  ])
+
+dnl ryu alternative requires C++17
+AS_IF([test "${builtin_ryu}" = "no"],
+  [
+    AC_MSG_CHECKING([for C++ std::to_chars])
+    AC_LANG_PUSH(C++)
+    AC_COMPILE_IFELSE(
+      [AC_LANG_PROGRAM(
+        [[
+          #include <charconv>
+        ]],
+        [[
+          char fbuf[20];
+          std::to_chars(fbuf, fbuf + sizeof(fbuf), 3.14);
+        ]])
+      ],[
+        AC_MSG_RESULT([yes])
+        builtin_ryu=yes
+      ],[
+        AC_MSG_RESULT([no])
+        AC_MSG_ERROR([Alternative to builtin ryu needs at least C++17 with std::to_chars])
+        builtin_ryu=no
+      ])
+    AC_LANG_POP()
   ])
 
 AS_IF([test "$builtin_ryu" = "no"],
@@ -3150,7 +3289,7 @@ AC_SUBST(ERTS_USE_BUILTIN_RYU)
 
 
 dnl Test if we can use the native stack for Erlang code
-AS_IF([test ${enable_jit} != no],
+AS_IF([test "${enable_jit}" != "no"],
  [
   AS_CASE([$host_os],
     [openbsd*],
@@ -3195,7 +3334,7 @@ dnl to control whether we accept `perf`-related options.
 dnl
 case $OPSYS in
     linux*)
-        if test X${enable_native_stack} = Xyes; then
+        if test X${enable_native_stack} = Xyes || test X${JIT_ARCH} = Xarm; then
           AC_DEFINE(ERLANG_FRAME_POINTERS, [],
                     [Define if we need frame pointers on the Erlang stack])
         fi
@@ -3880,6 +4019,17 @@ AC_DEFINE_UNQUOTED(ERTS_EMU_CMDLINE_FLAGS,
 "$STATIC_CFLAGS $CFLAGS $CXXFLAGS $DEBUG_CFLAGS $DEBUG_CXXFLAGS $EMU_THR_DEFS $DEFS $WERRORFLAGS $WFLAGS",
 [The only reason ERTS_EMU_CMDLINE_FLAGS exists is to force modification
  of config.h when the emulator command line flags are modified by configure])
+
+dnl ----------------------------------------------------------------------
+dnl Include OpenSSL configuration
+dnl
+dnl This is split into a separate file to ensure a cleaner break, as it
+dnl belongs more to crypto than it does erts.
+dnl ----------------------------------------------------------------------
+
+if test "x$ENCRYPTED_CRASH_DUMPS" = "xyes"; then
+m4_include([crypto.ac])
+fi
 
 dnl ----------------------------------------------------------------------
 dnl Output the result.

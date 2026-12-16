@@ -248,6 +248,26 @@ This information may be useful if you suspect there might be a bug in the erlang
 ODBC application, and it might be relevant for you to send this file to our
 support. Otherwise you will probably not have much use of this.
 
+The `max_long_column_size` option sets the maximum ODBC bind buffer size (in
+bytes) for `SQL_LONGVARCHAR`, `SQL_LONGVARBINARY`, and `SQL_WLONGVARCHAR`
+columns when the driver reports display size 0 or a very large size (as with
+SQL Server `varchar(max)`). The default matches the historical fixed limit
+(8001 bytes). Larger values allow more data per cell but increase memory use
+per column. Values above 256 MiB are capped. Use `0` for the default.
+Since OTP 29.1.
+
+> #### Warning {: .warning }
+>
+> Data in columns that exceed `max_long_column_size` will be **silently
+> truncated**. If your application stores values larger than the default
+> (8001 bytes) in `TEXT`, `NTEXT`, `VARCHAR(MAX)`, or similar columns, you
+> must increase this setting to avoid data loss.
+
+Environment variable `ERL_ODBC_MAX_LONG_COLUMN_SIZE` is read when the port
+receives the legacy open layout (six option bytes followed directly by the
+connection string), for example with older `odbc` BEAM clients and a newer
+port program.
+
 > #### Note {: .info }
 >
 > For more information about the `ConnectStr` see description of the function
@@ -284,7 +304,8 @@ dealing with a known underlying database.
                   {tuple_row, on | off} |
                   {scrollable_cursors, on | off} |
                   {trace_driver, on | off} |
-                  {extended_errors, on | off}],
+                  {extended_errors, on | off} |
+                  {max_long_column_size, 0..4294967295}],
       ConnectionReferense :: connection_reference(),
       Reason :: port_program_executable_not_found | common_reason().
 
@@ -716,6 +737,22 @@ User's Guide.
 > param_query function. To learn which Erlang data type corresponds to an ODBC
 > data type see the Erlang to ODBC data type [mapping](databases.md#type) in the
 > User's Guide.
+
+> #### Note {: .info }
+>
+> String parameter values are validated before the query is sent. If a value
+> is longer than the declared maximum length, or the declared maximum length
+> is not a non-negative integer or exceeds the supported upper bound, the call
+> returns `{error, Reason}` where `Reason` is one of
+> `{value_exceeds_max_length, Type, Max, Length}`,
+> `{invalid_max_length, Type, Max}` or
+> `{max_length_too_large, Type, Max, Limit}`. For wide (UTF-16) string types
+> `Max` counts characters (16-bit code units), so a value is accepted when its
+> size is at most `2 * Max` bytes.
+>
+> The encoded query, including all parameter values, must also fit in
+> 2147483647 bytes; a larger query returns
+> `{error, {param_query_too_large, Size, Limit}}` before it is sent.
 """.
 -spec param_query(ConnectionReference, SQLQuery, Params, TimeOut) ->
           Result | {error, Reason} when
@@ -730,22 +767,24 @@ User's Guide.
 %%--------------------------------------------------------------------------
 param_query(ConnectionReference, SQLQuery, Params, infinity) 
   when is_pid(ConnectionReference), is_list(SQLQuery), is_list(Params) ->
-    Values = param_values(Params),
-    NoRows = length(Values),
-    NewParams = lists:map(fun fix_params/1, Params),
-    ODBCCmd = [?PARAM_QUERY, term_to_binary({SQLQuery ++ [?STR_TERMINATOR],
-					     NoRows, NewParams})],
-    call(ConnectionReference, {param_query, ODBCCmd}, infinity);
+    try param_query_cmd(SQLQuery, Params) of
+        ODBCCmd ->
+            call(ConnectionReference, {param_query, ODBCCmd}, infinity)
+    catch
+        throw:{odbc_param_error, Reason} ->
+            {error, Reason}
+    end;
 
 param_query(ConnectionReference, SQLQuery, Params, TimeOut)
   when is_pid(ConnectionReference), is_list(SQLQuery), is_list(Params),
        is_integer(TimeOut), TimeOut > 0 ->
-    Values = param_values(Params),
-    NoRows = length(Values),
-    NewParams = lists:map(fun fix_params/1, Params),
-    ODBCCmd = [?PARAM_QUERY, term_to_binary({SQLQuery ++ [?STR_TERMINATOR],
-					     NoRows, NewParams})],
-    call(ConnectionReference, {param_query, ODBCCmd}, TimeOut).
+    try param_query_cmd(SQLQuery, Params) of
+        ODBCCmd ->
+            call(ConnectionReference, {param_query, ODBCCmd}, TimeOut)
+    catch
+        throw:{odbc_param_error, Reason} ->
+            {error, Reason}
+    end.
 
 %%--------------------------------------------------------------------------
 -doc(#{equiv => describe_table/3}).
@@ -1191,29 +1230,36 @@ code_change(_Vsn, State, _Extra) ->
 %%%========================================================================
 
 connect(ConnectionReferense, ConnectionStr, Options) ->
-    {C_AutoCommitMode, ERL_AutoCommitMode} = 
-	connection_config(auto_commit, Options),
+    {C_AutoCommitMode, ERL_AutoCommitMode} =
+        connection_config(auto_commit, Options),
     TimeOut = connection_config(timeout, Options),
     {C_TraceDriver, _} = connection_config(trace_driver, Options),
-    {C_SrollableCursors, ERL_SrollableCursors} = 
-	connection_config(scrollable_cursors, Options),
-    {C_TupleRow, _} = 
-	connection_config(tuple_row, Options),
+    {C_SrollableCursors, ERL_SrollableCursors} =
+        connection_config(scrollable_cursors, Options),
+    {C_TupleRow, _} =
+        connection_config(tuple_row, Options),
     {BinaryStrings, _} = connection_config(binary_strings, Options),
     {ExtendedErrors, _} = connection_config(extended_errors, Options),
+    MaxLongCol = connection_config(max_long_column_size, Options),
 
-    ODBCCmd = 
-	[?OPEN_CONNECTION, C_AutoCommitMode, C_TraceDriver, 
-	 C_SrollableCursors, C_TupleRow, BinaryStrings, ExtendedErrors, ConnectionStr],
-    
+    ODBCCmd =
+        [?OPEN_CONNECTION, C_AutoCommitMode, C_TraceDriver,
+         C_SrollableCursors, C_TupleRow, BinaryStrings, ExtendedErrors,
+         16#FF, 1,
+         (MaxLongCol bsr 24) band 16#ff,
+         (MaxLongCol bsr 16) band 16#ff,
+         (MaxLongCol bsr 8) band 16#ff,
+         MaxLongCol band 16#ff,
+         ConnectionStr],
+
     %% Send request, to open a database connection, to the control process.
-    case call(ConnectionReferense, 
-	      {connect, ODBCCmd, ERL_AutoCommitMode, ERL_SrollableCursors},
-	      TimeOut) of
-	ok ->
-	    {ok, ConnectionReferense};
-	Error ->
-	    Error
+    case call(ConnectionReferense,
+              {connect, ODBCCmd, ERL_AutoCommitMode, ERL_SrollableCursors},
+              TimeOut) of
+        ok ->
+            {ok, ConnectionReferense};
+        Error ->
+            Error
     end.
 
 %%-------------------------------------------------------------------------
@@ -1223,6 +1269,16 @@ odbc_send(Socket, Msg) -> %% Note currently all allowed messages are lists
     ok = inet:setopts(Socket, [{active, once}]).
 
 %%--------------------------------------------------------------------------
+connection_config(max_long_column_size, Options) ->
+    case lists:keysearch(max_long_column_size, 1, Options) of
+        {value,{max_long_column_size, V}}
+          when is_integer(V), V >= 0, V =< 16#FFFFFFFF ->
+            V;
+        {value,{max_long_column_size, V}} ->
+            erlang:error({bad_option, {max_long_column_size, V}});
+        false ->
+            connection_default(max_long_column_size)
+    end;
 connection_config(Key, Options) ->
     case lists:keysearch(Key, 1, Options) of
 	{value,{Key, on}} ->
@@ -1253,7 +1309,9 @@ connection_default(scrollable_cursors) ->
 connection_default(binary_strings) ->
     {?OFF, off};
 connection_default(extended_errors) ->
-    {?OFF, off}.
+    {?OFF, off};
+connection_default(max_long_column_size) ->
+    0.
 
 %%-------------------------------------------------------------------------
 call(ConnectionReference, Msg, Timeout) ->
@@ -1287,6 +1345,23 @@ decode(Binary) ->
     end.
 
 %%-------------------------------------------------------------------------
+%% Build the param_query request for the port program. Throws
+%% {odbc_param_error, Reason} on invalid parameters or when the encoded
+%% request would exceed ?MAX_ODBC_MSG_SIZE. The size is computed with
+%% erlang:external_size/1 (an upper bound) before encoding, so an
+%% oversized request is rejected without building the binary.
+param_query_cmd(SQLQuery, Params) ->
+    NewParams = lists:map(fun fix_params/1, Params),
+    NoRows = length(param_values(Params)),
+    Term = {SQLQuery ++ [?STR_TERMINATOR], NoRows, NewParams},
+    %% Wire size: command byte + ETF + ?STR_TERMINATOR added by odbc_send/2
+    Size = 2 + erlang:external_size(Term),
+    Size =< ?MAX_ODBC_MSG_SIZE orelse
+        throw({odbc_param_error,
+               {param_query_too_large, Size, ?MAX_ODBC_MSG_SIZE}}),
+    [?PARAM_QUERY, term_to_binary(Term)].
+
+%%-------------------------------------------------------------------------
 param_values(Params) ->
     case Params of    
 	[{_, Values} | _] -> 
@@ -1315,18 +1390,23 @@ fix_params({{sql_numeric, Precision, 0}, InOut,
 fix_params({{sql_numeric, Precision, Scale}, InOut, Values}) ->
         {?USER_NUMERIC, Precision, Scale, fix_inout(InOut), Values};
 fix_params({{sql_char, Max}, InOut, Values}) ->
+    ok = validate_string_params(sql_char, Max, Values),
      NewValues = string_terminate(Values),
     {?USER_CHAR, Max, fix_inout(InOut), NewValues};
 fix_params({{sql_varchar, Max}, InOut, Values}) ->
+    ok = validate_string_params(sql_varchar, Max, Values),
      NewValues = string_terminate(Values),
     {?USER_VARCHAR, Max, fix_inout(InOut), NewValues};
 fix_params({{sql_wchar, Max}, InOut, Values}) ->
+    ok = validate_string_params(sql_wchar, Max, Values),
     NewValues = string_terminate(Values),
     {?USER_WCHAR, Max, fix_inout(InOut), NewValues};
 fix_params({{sql_wvarchar, Max}, InOut, Values}) ->
+    ok = validate_string_params(sql_wvarchar, Max, Values),
     NewValues = string_terminate(Values),
     {?USER_WVARCHAR, Max, fix_inout(InOut), NewValues};
 fix_params({{sql_wlongvarchar, Max}, InOut, Values}) ->
+    ok = validate_string_params(sql_wlongvarchar, Max, Values),
     NewValues = string_terminate(Values),
     {?USER_WLONGVARCHAR, Max, fix_inout(InOut), NewValues};
 fix_params({{sql_float, Precision}, InOut, Values}) ->
@@ -1365,6 +1445,38 @@ string_terminate(Values) ->
 	Result ->
 	    Result
     end.
+
+%% Defence in depth (OTP-20537): reject, on the Erlang side, string
+%% parameter values that do not fit the declared column size before
+%% they are sent to the odbcserver port program. The atom 'null' is a
+%% valid value regardless of size.
+validate_string_params(Type, Max, _Values) when not is_integer(Max); Max < 0 ->
+    throw({odbc_param_error, {invalid_max_length, Type, Max}});
+validate_string_params(Type, Max, _Values) when Max > ?MAX_PARAM_STRING_LEN ->
+    throw({odbc_param_error, {max_length_too_large, Type, Max, ?MAX_PARAM_STRING_LEN}});
+validate_string_params(Type, Max, Values) ->
+    %% The declared Max counts characters. For the wide types the value
+    %% is a UTF-16LE binary (see the User's Guide), i.e. 2 bytes per
+    %% code unit, so a binary of up to 2*Max bytes is within bounds.
+    MaxBytes = case Type of
+                   sql_char -> Max;
+                   sql_varchar -> Max;
+                   _ -> 2 * Max
+               end,
+    lists:foreach(
+      fun(null) ->
+              ok;
+         (Value) when is_list(Value) ->
+              length(Value) =< Max orelse
+                  throw({odbc_param_error,
+                         {value_exceeds_max_length, Type, Max, length(Value)}});
+         (Value) when is_binary(Value) ->
+              byte_size(Value) =< MaxBytes orelse
+                  throw({odbc_param_error,
+                         {value_exceeds_max_length, Type, Max, byte_size(Value)}});
+         (_Value) ->
+              ok
+      end, Values).
 
 string_terminate_value(String) when is_list(String) ->
     String ++ [?STR_TERMINATOR];

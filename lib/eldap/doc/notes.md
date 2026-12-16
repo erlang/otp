@@ -3,7 +3,7 @@
 
 SPDX-License-Identifier: Apache-2.0
 
-Copyright Ericsson AB 2023-2025. All Rights Reserved.
+Copyright Ericsson AB 2023-2026. All Rights Reserved.
 
 Licensed under the Apache License, Version 2.0 (the "License");
 you may not use this file except in compliance with the License.
@@ -22,6 +22,46 @@ limitations under the License.
 # Eldap Release Notes
 
 This document describes the changes made to the Eldap application.
+
+## Eldap 1.4
+
+### Improvements and New Features
+
+- StartTLS with verify_peer, a hostname and a certificate that only has an IP Subject Alternative Name now gets a rejection. This mirrors the behavior of LDAPS and is considered expected and secure behavior.  Supplying a custom verfy_fun can be used to change the behavior back for some reason requiered.
+
+  *** POTENTIAL INCOMPATIBILITY ***
+
+  Own Id: OTP-20553 Aux Id: [PR-11673]
+
+[PR-11673]: https://github.com/erlang/otp/pull/11673
+
+## Eldap 1.3.1
+
+### Fixed Bugs and Malfunctions
+
+- eldap referral URL parsing now rejects a port component longer than 5 digits instead of attempting to convert an arbitrarily large digit string to an integer.
+
+  Own Id: OTP-20345 Aux Id: [PR-11538]
+
+[PR-11538]: https://github.com/erlang/otp/pull/11538
+
+## Eldap 1.3
+
+### Improvements and New Features
+
+- Only minor internal changes.
+
+  Own Id: OTP-19964
+
+## Eldap 1.2.16.1
+
+### Fixed Bugs and Malfunctions
+
+- eldap referral URL parsing now rejects a port component longer than 5 digits instead of attempting to convert an arbitrarily large digit string to an integer.
+
+  Own Id: OTP-20345 Aux Id: [PR-11538]
+
+[PR-11538]: https://github.com/erlang/otp/pull/11538
 
 ## Eldap 1.2.16
 
@@ -57,6 +97,16 @@ This document describes the changes made to the Eldap application.
 [PR-9402]: https://github.com/erlang/otp/pull/9402
 [PR-9819]: https://github.com/erlang/otp/pull/9819
 [PR-9670]: https://github.com/erlang/otp/pull/9670
+
+## Eldap 1.2.14.2
+
+### Fixed Bugs and Malfunctions
+
+- eldap referral URL parsing now rejects a port component longer than 5 digits instead of attempting to convert an arbitrarily large digit string to an integer.
+
+  Own Id: OTP-20345 Aux Id: [PR-11538]
+
+[PR-11538]: https://github.com/erlang/otp/pull/11538
 
 ## Eldap 1.2.14.1
 

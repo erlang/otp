@@ -1,4 +1,4 @@
-SSL_VSN = 11.5.4
+SSL_VSN = 11.8
 
 # %CopyrightBegin%
 #

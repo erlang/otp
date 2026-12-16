@@ -39,6 +39,7 @@
          access_outside_root/1,
          relative_root/1,
          links/1,
+         links_root/1,
          mk_rm_dir/1,
          open_close_dir/1,
          open_close_file/1,
@@ -46,8 +47,11 @@
          open_file_dir_v6/1,
          read_dir/1,
          read_file/1,
+         read_file_chunk_limit/1,
          max_path/1,
          real_path/1,
+         real_path_root/1,
+         real_path_links_root/1,
          relative_path/1,
          relpath/1,
          remove_file/1,
@@ -58,7 +62,16 @@
          ver3_open_flags/1,
          ver3_rename/1,
          ver6_basic/1,
-         write_file/1
+         write_file/1,
+         access_attributes_outside_root/1,
+         extended_data_no_infinite_loop/1,
+         ops/1,
+         ops_root/1,
+         dangling_links_root/1,
+         symlink_loop_root/1,
+         link_count_root/1,
+         outward_link_root/1,
+         unresolved_root/1
         ]).
 
 -include_lib("common_test/include/ct.hrl").
@@ -68,6 +81,14 @@
 -include("ssh.hrl").
 -include("ssh_test_lib.hrl").
 
+-record(link_test, {name,
+                    link1,
+                    link2,
+                    expected
+                   }).
+
+-record(link, {location, target}).
+
 -define(USER, "Alladin").
 -define(PASSWD, "Sesame").
 %% -define(XFER_PACKET_SIZE, 32768).
@@ -76,7 +97,7 @@
 -define(REG_ATTERS, <<0,0,0,0,1>>).
 -define(UNIX_EPOCH,  62167219200).
 -define(MAX_HANDLES, 10).
--define(MAX_PATH, 200).
+-define(MAX_PATH, 220).
 -define(is_set(F, Bits), ((F) band (Bits)) == (F)).
 
 %%--------------------------------------------------------------------
@@ -90,6 +111,7 @@ all() ->
     [open_close_file, 
      open_close_dir, 
      read_file, 
+     read_file_chunk_limit,
      max_path,
      read_dir,
      write_file, 
@@ -97,9 +119,12 @@ all() ->
      mk_rm_dir, 
      remove_file,
      real_path, 
+     real_path_root,
+     real_path_links_root,
      retrieve_attributes, 
      set_attributes, 
      links,
+     links_root,
      ver3_rename,
      ver3_open_flags,
      relpath,
@@ -109,7 +134,16 @@ all() ->
      root_with_cwd,
      relative_path,
      open_file_dir_v5,
-     open_file_dir_v6].
+     open_file_dir_v6,
+     access_attributes_outside_root,
+     extended_data_no_infinite_loop,
+     ops,
+     ops_root,
+     dangling_links_root,
+     symlink_loop_root,
+     link_count_root,
+     outward_link_root,
+     unresolved_root].
 
 groups() -> 
     [].
@@ -130,6 +164,7 @@ init_per_suite(Config) ->
        end).
 
 end_per_suite(Config) ->
+    ssh_test_lib:clean_all_user_host_keys(Config),
     UserDir = filename:join(proplists:get_value(priv_dir, Config), nopubkey),
     file:del_dir(UserDir),
     ssh:stop().
@@ -148,90 +183,69 @@ init_per_testcase(relative_root, Config) ->
     ssh:start(),
     prep(Config),
     Config;
-init_per_testcase(TestCase, Config) ->
+init_per_testcase(TestCase, Config0) ->
     ssh:start(),
-    prep(Config),
-    PrivDir = proplists:get_value(priv_dir, Config),
+    prep(Config0),
+    PrivDir = proplists:get_value(priv_dir, Config0),
     ClientUserDir = filename:join(PrivDir, nopubkey),
-    SystemDir = filename:join(proplists:get_value(priv_dir, Config), system),
+    SystemDir = filename:join(proplists:get_value(priv_dir, Config0), system),
 
     Options = [{system_dir, SystemDir},
-	       {user_dir, PrivDir},
-	       {user_passwords,[{?USER, ?PASSWD}]},
-	       {pwdfun, fun(_,_) -> true end}],
-    {ok, Sftpd} = case TestCase of
-		      ver6_basic ->
-			  SubSystems = [ssh_sftpd:subsystem_spec([{sftpd_vsn, 6}])],
-			  ssh:daemon(0, [{subsystems, SubSystems}|Options]);
-                      access_outside_root ->
-                          %% Build RootDir/access_outside_root/a/b and set Root and CWD
-                          BaseDir = filename:join(PrivDir, access_outside_root),
-                          RootDir = filename:join(BaseDir, a),
-                          CWD     = filename:join(RootDir, b),
-                          %% Make the directory chain:
-                          ok = filelib:ensure_path(CWD),
-                          SubSystems = [ssh_sftpd:subsystem_spec([{root, RootDir},
-                                                                  {cwd, CWD}])],
-                          ssh:daemon(0, [{subsystems, SubSystems}|Options]);
-		      root_with_cwd ->
-			  RootDir = filename:join(PrivDir, root_with_cwd),
-			  CWD     = filename:join(RootDir, home),
-			  SubSystems = [ssh_sftpd:subsystem_spec([{root, RootDir}, {cwd, CWD}])],
-			  ssh:daemon(0, [{subsystems, SubSystems}|Options]);
-		      relative_path ->
-			  SubSystems = [ssh_sftpd:subsystem_spec([{cwd, PrivDir}])],
-			  ssh:daemon(0, [{subsystems, SubSystems}|Options]);
-		      open_file_dir_v5 ->
-			  SubSystems = [ssh_sftpd:subsystem_spec([{cwd, PrivDir}])],
-			  ssh:daemon(0, [{subsystems, SubSystems}|Options]);
-		      open_file_dir_v6 ->
-			  SubSystems = [ssh_sftpd:subsystem_spec([{cwd, PrivDir},
-								  {sftpd_vsn, 6}])],
-			  ssh:daemon(0, [{subsystems, SubSystems}|Options]);
-		      _ ->
-			  SubSystems = [ssh_sftpd:subsystem_spec(
-                                          [{max_handles, ?MAX_HANDLES},
-                                           {max_path, ?MAX_PATH}])],
-			  ssh:daemon(0, [{subsystems, SubSystems}|Options])
-		  end,
+               {user_dir, PrivDir},
+               {user_passwords,[{?USER, ?PASSWD}]},
+               {pwdfun, fun(_,_) -> true end}],
+    case prep_sftpd(TestCase, Config0) of
+        {{"sftp", _} = Spec, Config} ->
+            {ok, Sftpd} = ssh:daemon(0, [{subsystems, [Spec]} | Options]),
+            Port = ssh_test_lib:daemon_port(Sftpd),
+            Cm = ssh_test_lib:connect(Port,
+                                      [{user_dir, ClientUserDir},
+                                       {user, ?USER}, {password, ?PASSWD},
+                                       {user_interaction, false},
+                                       {silently_accept_hosts, true}]),
+            {ok, Channel} =
+                ssh_connection:session_channel(Cm, ?XFER_WINDOW_SIZE, ?XFER_PACKET_SIZE, ?SSH_TIMEOUT),
+            success = ssh_connection:subsystem(Cm, Channel, "sftp", ?SSH_TIMEOUT),
+            ProtocolVer = case atom_to_list(TestCase) of
+                              "ver3_" ++ _ ->
+                                  3;
+                              _ ->
+                                  ?SSH_SFTP_PROTOCOL_VERSION
+                          end,
+            Data = <<?UINT32(ProtocolVer)>>,
+            Size = 1 + size(Data),
+            ssh_connection:send(Cm, Channel, <<?UINT32(Size), ?SSH_FXP_INIT, Data/binary >>),
+            {ok, <<?SSH_FXP_VERSION, ?UINT32(Version), _Ext/binary>>, _}
+                = reply(Cm, Channel),
+            ?CT_LOG("Client: ~p Server ~p~n", [ProtocolVer, Version]),
+            [{sftp, {Cm, Channel}}, {sftpd, Sftpd }| Config];
+        Other ->
+            Other
+    end.
 
-    Port = ssh_test_lib:daemon_port(Sftpd),
-    
-    Cm = ssh_test_lib:connect(Port,
-			      [{user_dir, ClientUserDir},
-			       {user, ?USER}, {password, ?PASSWD},
-			       {user_interaction, false},
-			       {silently_accept_hosts, true}]),
-    {ok, Channel} =
-	ssh_connection:session_channel(Cm, ?XFER_WINDOW_SIZE,
-				       ?XFER_PACKET_SIZE, ?SSH_TIMEOUT),
-    
-    success = ssh_connection:subsystem(Cm, Channel, "sftp", ?SSH_TIMEOUT),
-
-    ProtocolVer = case atom_to_list(TestCase) of
-		      "ver3_" ++ _ ->
-			  3;
-		      _ ->
-			  ?SSH_SFTP_PROTOCOL_VERSION
-		  end,
-
-    Data = <<?UINT32(ProtocolVer)>> ,
-
-    Size = 1 + size(Data),
-
-    ssh_connection:send(Cm, Channel, << ?UINT32(Size),
-				      ?SSH_FXP_INIT, Data/binary >>),
-
-    {ok, <<?SSH_FXP_VERSION, ?UINT32(Version), _Ext/binary>>, _}
-	= reply(Cm, Channel),
-
-    ct:log("Client: ~p Server ~p~n", [ProtocolVer, Version]),
-
-    [{sftp, {Cm, Channel}}, {sftpd, Sftpd }| Config].
-
-end_per_testcase(relative_root, Config) ->
+end_per_testcase(relative_root, _Config) ->
     ssh:stop();
+end_per_testcase(access_attributes_outside_root, Config) ->
+    Sftpd = proplists:get_value(sftpd, Config),
+    {ok, DaemonInfo} = ssh:daemon_info(Sftpd),
+    ssh_cleanup(Config),
+    DaemonOpts = proplists:get_value(options, DaemonInfo),
+    Subsystems = proplists:get_value(subsystems, DaemonOpts),
+    {_, {_, SftpdOpts}} = lists:keyfind("sftp", 1, Subsystems),
+    RootDir = proplists:get_value(root, SftpdOpts),
+    file:del_dir_r(RootDir);
+end_per_testcase(real_path_links_root, Config) ->
+    %% Workaround for buggy filelib:fold_files/5-6, we have to remove symlinks after test
+    LinkTests = proplists:get_value(link_tests, Config),
+    [delete_link_test(LinkTest, Config) || LinkTest <- LinkTests],
+    ssh_cleanup(Config);
+end_per_testcase(symlink_loop_root, Config) ->
+    delete_symlink_loop(Config),
+    ssh_cleanup(Config);
 end_per_testcase(_TestCase, Config) ->
+    ssh_cleanup(Config).
+
+ssh_cleanup(Config) ->
     try
         ssh:stop_daemon(proplists:get_value(sftpd, Config))
     catch
@@ -353,6 +367,29 @@ read_file(Config) when is_list(Config) ->
                   ?SSH_FXF_OPEN_EXISTING),
     ct:log("Message: ~s", [Msg]),
     ok.
+
+%%--------------------------------------------------------------------
+read_file_chunk_limit(Config) when is_list(Config) ->
+    PrivDir = proplists:get_value(priv_dir, Config),
+    FileName = filename:join(PrivDir, "test2"),
+    Length = ?SFTP_MAX_READ_SIZE + 1024,
+    ok = file:write_file(FileName, binary:copy(<<0>>, Length)),
+
+    ReqId = 0,
+    {Cm, Channel} = proplists:get_value(sftp, Config),
+
+    {ok, <<?SSH_FXP_HANDLE, ?UINT32(ReqId), Handle/binary>>, _} =
+        open_file(FileName, Cm, Channel, ReqId,
+                  ?ACE4_READ_DATA bor ?ACE4_READ_ATTRIBUTES,
+                  ?SSH_FXF_OPEN_EXISTING),
+
+    NewReqId = 1,
+
+    {ok, <<?SSH_FXP_DATA, ?UINT32(NewReqId), ?UINT32(?SFTP_MAX_READ_SIZE),
+           Data/binary>>, _} =
+        read_file(Handle, Length, 0, Cm, Channel, NewReqId),
+
+    Data = binary:copy(<<0>>, ?SFTP_MAX_READ_SIZE).
 
 %%--------------------------------------------------------------------
 max_path(Config) when is_list(Config) ->
@@ -507,34 +544,173 @@ real_path(Config) when is_list(Config) ->
 
 	    ct:log("Path: ~p PrivDir: ~p~n", [RealPath, AbsPrivDir]),
 
-	    true = RealPath == AbsPrivDir
+            true = RealPath == AbsPrivDir,
+
+            %% Without root, symlinks are resolved like realpath(3).
+            Link = filename:join(PrivDir, "l"),
+            ok = file:make_symlink(TestDir, Link),
+            RealPathOf = fun(P, R) ->
+                                 {ok, <<?SSH_FXP_NAME, ?UINT32(R), ?UINT32(_), ?UINT32(L),
+                                        RP:L/binary, _/binary>>, _} =
+                                     real_path(P, Cm, Channel, R),
+                                 RP
+                         end,
+            try
+                RealTestDir = RealPathOf(TestDir, ReqId + 1),
+                RealTestDir = RealPathOf(Link, ReqId + 2),
+                Path = RealPathOf(filename:join(Link, ".."), ReqId + 3)
+            after
+                file:delete(Link)
+            end
     end.
+
+%%--------------------------------------------------------------------
+real_path_root(Config) when is_list(Config) ->
+    {Cm, Channel} = proplists:get_value(sftp, Config),
+    Tests =
+        [{filename:join("/", below_root),          "/below_root"},
+         {filename:join("/", "."),                 "/"},
+         {filename:join(["/", "..", above_root]),   no_such_file},
+         %% .. is clamped at root (like OpenSSH sftp_realpath)
+         {filename:join(["/", "..", below_root]),  "/below_root"},
+         {filename:join(["/", "..", "..", ".."]),  "/"},
+         {"below_root",                            "/below_root"},
+         {".",                                     "/"},
+         {filename:join("..", above_root),          no_such_file},
+         {filename:join("..", below_root),         "/below_root"},
+         %% .. clamping with trailing slash
+         {"/../",                                  "/"},
+         {"/../../../",                            "/"},
+         {"../../",                                "/"},
+         {"/below_root_dir/../../",                "/"},
+         {"/../below_root_dir/",                   "/below_root_dir"},
+         {"/below_root_dir/../../below_root_dir/", "/below_root_dir"},
+         %% above_root_dir exists next to root, but not below it (escape
+         %% guard, also holds without clamping)
+         {"/../above_root_dir/",                    no_such_file},
+         {"../../above_root_dir/",                  no_such_file}],
+    [verify_realpath(Cm, Channel, ReqId, Path, Expected) ||
+        {ReqId, {Path, Expected}} <- lists:enumerate(0, Tests)],
+    ok.
+
+%%--------------------------------------------------------------------
+real_path_links_root(Config) ->
+    {Cm, Channel} = proplists:get_value(sftp, Config),
+    LinkTests = proplists:get_value(link_tests, Config),
+    [prep_link_test(LinkTest, Config) || LinkTest <- LinkTests],
+    [verify_realpath(Cm, Channel, ReqId, filename:join("/", Name), Expected) ||
+        {ReqId, #link_test{name = Name, expected = Expected}} <-
+            lists:enumerate(0, LinkTests)],
+    %% Client supplied .. after a symlink pointing at the file system
+    %% root must neither escape nor crash the server
+    verify_realpath(Cm, Channel, length(LinkTests), "/abs_to_fs_root/../..",
+                    no_such_file).
 
 %%--------------------------------------------------------------------
 links(Config) when is_list(Config) ->
     case os:type() of
-	{win32, _} ->
-	    {skip, "Links are not fully supported by windows"};
-	_ ->
-	    ReqId = 0,
-	    {Cm, Channel} = proplists:get_value(sftp, Config),
-	    PrivDir =  proplists:get_value(priv_dir, Config),
-	    FileName = filename:join(PrivDir, "test.txt"),
-	    LinkFileName = filename:join(PrivDir, "link_test.txt"),
+        {win32, _} ->
+            {skip, "Links are not fully supported by windows"};
+        _ ->
+            Sftp = proplists:get_value(sftp, Config),
+            PrivDir = string:trim(proplists:get_value(priv_dir, Config), trailing, "/"),
+            LinkPath = filename:join(".", "link"),
 
-	    {ok, <<?SSH_FXP_STATUS, ?UINT32(ReqId),
-		  ?UINT32(?SSH_FX_OK), _/binary>>, _} =
-		create_link(LinkFileName, FileName, Cm, Channel, ReqId),
+            AbsBelowCwd = filename:join(PrivDir, "file"),
+            links_helper(Sftp, PrivDir, 0, LinkPath, AbsBelowCwd, AbsBelowCwd, AbsBelowCwd, AbsBelowCwd),
 
-	    NewReqId = 1,
-	    {ok, <<?SSH_FXP_NAME, ?UINT32(NewReqId), ?UINT32(_), ?UINT32(Len),
-		  Path:Len/binary, _/binary>>, _}
-		= read_link(LinkFileName, Cm, Channel, NewReqId),
+            AbsAtCwd = PrivDir,
+            links_helper(Sftp, PrivDir, 1, LinkPath, AbsAtCwd, AbsAtCwd, AbsAtCwd, AbsAtCwd),
 
+            AbsAboveCwd = filename:join([PrivDir, "..", "file"]),
+            AbsAboveCwdExpected = filename:join(filename:dirname(PrivDir), "file"),
+            links_helper(Sftp, PrivDir, 2, LinkPath, AbsAboveCwd, AbsAboveCwdExpected, AbsAboveCwd, AbsAboveCwdExpected),
 
-	    true = binary_to_list(Path) == FileName,
+            RelBelowCwd = filename:join(".", "file"),
+            RelBelowCwdExpected = AbsBelowCwd,
+            links_helper(Sftp, PrivDir, 3, LinkPath, RelBelowCwd, RelBelowCwdExpected, RelBelowCwd, RelBelowCwdExpected),
 
-	    ct:log("Path: ~p~n", [binary_to_list(Path)])
+            RelAtCwd = ".",
+            RelAtCwdExpected = AbsAtCwd,
+            links_helper(Sftp, PrivDir, 4, LinkPath, RelAtCwd, RelAtCwdExpected, RelAtCwd, RelAtCwdExpected),
+
+            RelAboveCwd = filename:join("..", "file"),
+            RelAboveCwdExpected = AbsAboveCwdExpected,
+            links_helper(Sftp, PrivDir, 5, LinkPath, RelAboveCwd, RelAboveCwdExpected, RelAboveCwd, RelAboveCwdExpected)
+    end.
+
+%%--------------------------------------------------------------------
+links_root(Config) when is_list(Config) ->
+    case os:type() of
+        {win32, _} ->
+            {skip, "Links are not fully supported by windows"};
+        _ ->
+            Sftp = proplists:get_value(sftp, Config),
+            PrivDir = proplists:get_value(priv_dir, Config),
+            Root = filename:join(PrivDir, links_root),
+            LinkPath = filename:join("/", "link"),
+
+            AbsBelowRoot = filename:join(Root, "file"),
+            AbsBelowRootClient = filename:join("/", "file"),
+            links_helper(Sftp, Root, 0, LinkPath, AbsBelowRoot, AbsBelowRoot, AbsBelowRootClient, AbsBelowRootClient),
+
+            AbsAtRoot = Root,
+            AbsAtRootExpected = AbsAtRoot,
+            links_helper(Sftp, Root, 1, LinkPath, AbsAtRoot, AbsAtRootExpected, "/", "/"),
+
+            AbsAboveRoot = filename:join(PrivDir, "file"),
+            AbsAboveRootExpected = AbsAtRootExpected,
+            AbsAboveRootClient = filename:join("/", ".."),
+            links_helper(Sftp, Root, 2, LinkPath, AbsAboveRoot, AbsAboveRootExpected, AbsAboveRootClient, "/"),
+
+            RelBelowRoot = filename:join(".", "file"),
+            RelBelowRootExpected = filename:join(Root, "file"),
+            RelBelowRootClient = RelBelowRoot,
+            RelBelowRootClientExpected = AbsBelowRootClient,
+            links_helper(Sftp, Root, 3, LinkPath, RelBelowRoot, RelBelowRootExpected, RelBelowRootClient, RelBelowRootClientExpected),
+
+            RelAtRoot = ".",
+            RelAtRootExpected = Root,
+            links_helper(Sftp, Root, 4, LinkPath, RelAtRoot, RelAtRootExpected, ".", "/"),
+
+            RelAboveRoot = "../file",
+            RelAboveRootExpected = Root,
+            RelAboveRootClient = filename:join("..", "file"),
+            links_helper(Sftp, Root, 5, LinkPath, RelAboveRoot, RelAboveRootExpected, RelAboveRootClient, "/")
+    end.
+
+links_helper({Cm, Channel}, Root, ReqId0, LinkPath, RawTarget, RawExpected, ClientTarget, ClientExpected) ->
+    ?CT_LOG("RawTarget: ~p, RawExpected: ~p~nClientTarget: ~p, ClientExpected: ~p~n",
+            [RawTarget, RawExpected, ClientTarget, ClientExpected]),
+
+    ReqId1 = ReqId0 * 3,
+    LinkLocation = filename:join(Root, "link"),
+    ok = file:make_symlink(RawTarget, LinkLocation),
+    try
+        {ok, <<?SSH_FXP_NAME, ?UINT32(ReqId1), ?UINT32(_),
+               ?UINT32(Len1), ClientActualB1:Len1/binary, _/binary>>, _} =
+            read_link(LinkPath, Cm, Channel, ReqId1),
+        ClientActual1 = binary_to_list(ClientActualB1),
+        ClientExpected = ClientActual1,
+
+        ok = file:delete(LinkLocation),
+
+        ReqId2 = ReqId1 + 1,
+        {ok, <<?SSH_FXP_STATUS, ?UINT32(ReqId2),
+               ?UINT32(?SSH_FX_OK), _/binary>>, _} =
+            create_link(LinkPath, ClientTarget, Cm, Channel, ReqId2),
+
+        {ok, RawActual} = file:read_link(LinkLocation),
+        RawExpected = string:trim(RawActual, trailing, "/"),
+
+        ReqId3 = ReqId2 + 1,
+        {ok, <<?SSH_FXP_NAME, ?UINT32(ReqId3), ?UINT32(_),
+               ?UINT32(Len3), ClientActualB2:Len3/binary, _/binary>>, _} =
+            read_link(LinkPath, Cm, Channel, ReqId3),
+        ClientActual2 = binary_to_list(ClientActualB2),
+        ClientExpected = ClientActual2
+    after
+        file:delete(LinkLocation)
     end.
 
 %%--------------------------------------------------------------------
@@ -715,7 +891,10 @@ access_outside_root(Config) when is_list(Config) ->
          PrivDir
          |-- access_outside_root (BaseDir)
          |   |-- a (RootDir folder)
-         |   |   +-- b (CWD folder)
+         |   |   |-- b (CWD folder)
+         |   |   +-- a2 (created later, same name as sibling folder)
+         |   |       |-- secret.txt ("inside")
+         |   |       +-- inside_only.txt
          |   |-- a2 (sibling folder with name prefix equal to RootDir)
          |   |   +-- secret.txt
          |   +-- bad.txt
@@ -728,7 +907,38 @@ access_outside_root(Config) when is_list(Config) ->
     try_access("../../bad.txt", Cm, Channel, 1),
     %% Try to access sibling folder name prefixed with root dir
     try_access("/../a2/secret.txt", Cm, Channel, 2),
-    try_access("../../a2/secret.txt", Cm, Channel, 3).
+    try_access("../../a2/secret.txt", Cm, Channel, 3),
+    %% Trailing slash: the sibling folder a2 must not be reachable either
+    [expect_status(?SSH_FX_NO_SUCH_FILE, fun(R) -> open_dir(P, Cm, Channel, R) end)
+     || P <- ["/../a2/", "../../a2/"]],
+    %% When a2 also exists below RootDir, .. is clamped at RootDir and
+    %% the a2 below RootDir is used, never the sibling one
+    InsideFile = filename:join([BaseDir, a, a2, "secret.txt"]),
+    ok = filelib:ensure_dir(InsideFile),
+    ok = file:write_file(InsideFile, <<"inside">>),
+    ok = file:write_file(filename:join([BaseDir, a, a2, "inside_only.txt"]), <<>>),
+    [begin
+         DirHandle = expect_handle(fun(R) -> open_dir(P, Cm, Channel, R) end),
+         ReadDirId = next_reqid(),
+         {ok, <<?SSH_FXP_NAME, ?UINT32(ReadDirId), Names/binary>>, _} =
+             read_dir_reply(DirHandle, Cm, Channel, ReadDirId),
+         %% Only the a2 below RootDir has this file
+         {_, _} = binary:match(Names, <<"inside_only.txt">>),
+         expect_status(?SSH_FX_OK, fun(R) -> close(DirHandle, R, Cm, Channel) end)
+     end || P <- ["/../a2/", "../../a2/"]],
+    [begin
+         Handle = expect_handle(
+                    fun(R) ->
+                            open_file(P, Cm, Channel, R,
+                                      ?ACE4_READ_DATA bor ?ACE4_READ_ATTRIBUTES,
+                                      ?SSH_FXF_OPEN_EXISTING)
+                    end),
+         ReadId = next_reqid(),
+         {ok, <<?SSH_FXP_DATA, ?UINT32(ReadId), ?UINT32(_), "inside">>, _} =
+             read_file(Handle, 100, 0, Cm, Channel, ReadId),
+         expect_status(?SSH_FX_OK, fun(R) -> close(Handle, R, Cm, Channel) end)
+     end || P <- ["/../a2/secret.txt", "../../a2/secret.txt", "/../../a2/../a2/secret.txt"]],
+    ok.
 
 relative_root(Config) when is_list(Config) ->
     PrivDir = proplists:get_value(priv_dir, Config),
@@ -749,8 +959,8 @@ relative_root(Config) when is_list(Config) ->
     ok.
 
 try_access(Path, Cm, Channel, ReqId) ->
-    Return = 
-        open_file(Path, Cm, Channel, ReqId, 
+    Return =
+        open_file(Path, Cm, Channel, ReqId,
                   ?ACE4_READ_DATA bor ?ACE4_READ_ATTRIBUTES,
                   ?SSH_FXF_OPEN_EXISTING),
     ?CT_LOG("Try open ~p -> ~w",[Path,Return]),
@@ -758,21 +968,15 @@ try_access(Path, Cm, Channel, ReqId) ->
         {ok, <<?SSH_FXP_HANDLE, ?UINT32(ReqId), _Handle0/binary>>, _} ->
             ?CT_LOG("Got the unexpected ?SSH_FXP_HANDLE",[]),
             ct:fail("Could open a file outside the root tree!");
+        {ok, <<?SSH_FXP_STATUS, ?UINT32(ReqId), ?UINT32(?SSH_FX_NO_SUCH_FILE), _Rest/binary>>, <<>>} ->
+            ?CT_LOG("Got the expected SSH_FX_NO_SUCH_FILE status", []),
+            ok;
         {ok, <<?SSH_FXP_STATUS, ?UINT32(ReqId), ?UINT32(Code), Rest/binary>>, <<>>} ->
-            case Code of
-                ?SSH_FX_FILE_IS_A_DIRECTORY ->
-                    ?CT_LOG("Got the expected SSH_FX_FILE_IS_A_DIRECTORY status",[]),
-                    ok;
-                ?SSH_FX_FAILURE ->
-                    ?CT_LOG("Got the expected SSH_FX_FAILURE status",[]),
-                    ok;
+            case Rest of
+                <<?UINT32(Len), Txt:Len/binary, _/binary>> ->
+                    ct:fail("Got unexpected SSH_FX_code: ~p (~p)",[Code,Txt]);
                 _ ->
-                    case Rest of
-                        <<?UINT32(Len), Txt:Len/binary, _/binary>> ->
-                            ct:fail("Got unexpected SSH_FX_code: ~p (~p)",[Code,Txt]);
-                        _ ->
-                            ct:fail("Got unexpected SSH_FX_code: ~p",[Code])
-                    end
+                    ct:fail("Got unexpected SSH_FX_code: ~p",[Code])
             end;
         _ ->
             ct:fail("Completely unexpected return: ~p", [Return])
@@ -859,6 +1063,595 @@ open_file_dir_v6(Config) when is_list(Config) ->
                   ?SSH_FXF_OPEN_EXISTING).
 
 %%--------------------------------------------------------------------
+access_attributes_outside_root(Config) when is_list(Config) ->
+    Sftpd = proplists:get_value(sftpd, Config),
+    {ok, DaemonInfo} = ssh:daemon_info(Sftpd),
+    DaemonOpts = proplists:get_value(options, DaemonInfo),
+    Subsystems = proplists:get_value(subsystems, DaemonOpts),
+    {_, {_, SftpdOpts}} = lists:keyfind("sftp", 1, Subsystems),
+    RootDir = proplists:get_value(root, SftpdOpts),
+
+    TargetName = "target-" ++ filename:basename(RootDir) ++ ".txt",
+    InsideRootFile = filename:join([RootDir, "tmp", TargetName]),
+    ok = file:make_dir(filename:dirname(InsideRootFile)),
+    ok = file:write_file(InsideRootFile, <<"inside root">>),
+    {ok, InsideRootFileInfo} = file:read_file_info(InsideRootFile),
+    InsideRootFileMode = InsideRootFileInfo#file_info.mode,
+
+    OutsideRootFile = filename:join("/tmp", TargetName),
+    ok = file:write_file(OutsideRootFile, <<"outside root">>),
+    try
+        {ok, OutsideRootFileInfo} = file:read_file_info(OutsideRootFile),
+        OutsideRootFileMode = OutsideRootFileInfo#file_info.mode,
+
+        {Cm, Channel} = proplists:get_value(sftp, Config),
+        ReqId0 = 0,
+        {ok, <<?SSH_FXP_HANDLE, ?UINT32(ReqId0), Handle/binary>>, _} =
+            open_file(OutsideRootFile, Cm, Channel, ReqId0,
+                      ?ACE4_READ_DATA bor ?ACE4_WRITE_ATTRIBUTES,
+                      ?SSH_FXF_OPEN_EXISTING),
+
+        Attrs = [?uint32(?SSH_FILEXFER_ATTR_PERMISSIONS), ?byte(?SSH_FILEXFER_TYPE_REGULAR),
+                 ?uint32(not_default_permissions())],
+
+        ReqId1 = 1,
+        {ok, <<?SSH_FXP_STATUS, ?UINT32(ReqId1), ?UINT32(?SSH_FX_OK), _/binary>>, _} =
+            set_attributes_open_file(Handle, Attrs, Cm, Channel, ReqId1),
+
+        {ok, NewOutsideRootFileInfo} = file:read_file_info(OutsideRootFile),
+        NewOutsideRootFileMode = NewOutsideRootFileInfo#file_info.mode,
+        ?assertEqual(OutsideRootFileMode, NewOutsideRootFileMode),
+
+        {ok, NewInsideRootFileInfo} = file:read_file_info(InsideRootFile),
+        NewInsideRootFileMode = NewInsideRootFileInfo#file_info.mode,
+        ?assertNotEqual(InsideRootFileMode, NewInsideRootFileMode)
+    after
+        file:delete(OutsideRootFile)
+    end.
+
+%%--------------------------------------------------------------------
+extended_data_no_infinite_loop(Config) when is_list(Config) ->
+    %% Regression test for CVE-2026-54886, sending extended data to ssh_sftpd.erl
+    %% caused an infinite loop
+    {Cm, Channel} = proplists:get_value(sftp, Config),
+    ok = ssh_connection:send(Cm, Channel, 1, <<"trigger">>),
+
+    Data = <<?UINT32(5), ?SSH_FXP_INIT, ?UINT32(6)>>,
+    ok = ssh_connection:send(Cm, Channel, Data),
+    {ok, <<?SSH_FXP_VERSION, ?UINT32(_Version), _/binary>>, _} = reply(Cm, Channel).
+
+%%--------------------------------------------------------------------
+ops(Config) when is_list(Config) ->
+    case os:type() of
+        {win32, _} ->
+            {skip, "Links are not fully supported by windows"};
+        _ ->
+            PrivDir = proplists:get_value(priv_dir, Config),
+            Root = filename:join(PrivDir, ?FUNCTION_NAME),
+            file:make_dir(Root),
+            run_ops(Config, Root, true)
+    end.
+
+%%--------------------------------------------------------------------
+ops_root(Config) when is_list(Config) ->
+    case os:type() of
+        {win32, _} ->
+            {skip, "Links are not fully supported by windows"};
+        _ ->
+            PrivDir = proplists:get_value(priv_dir, Config),
+            Root = filename:join(PrivDir, ?FUNCTION_NAME),
+            run_ops(Config, Root, false)
+    end.
+
+%%--------------------------------------------------------------------
+%% A dangling symlink as the last path component may be followed to
+%% create its target (as POSIX open(O_CREAT) does). A dangling symlink
+%% in the middle of a path must not resolve, even when the last
+%% component is allowed to be missing.
+dangling_links_root(Config) when is_list(Config) ->
+    case os:type() of
+        {win32, _} ->
+            {skip, "Links are not fully supported by windows"};
+        _ ->
+            do_dangling_links_root(Config)
+    end.
+
+do_dangling_links_root(Config) ->
+    PrivDir = proplists:get_value(priv_dir, Config),
+    Root = filename:join(PrivDir, dangling_links_root),
+    {Cm, Channel} = proplists:get_value(sftp, Config),
+    LastLink = filename:join(Root, "last_link"),
+    DirLink = filename:join(Root, "dir_link"),
+    OutLink = filename:join(Root, "out_link"),
+    NewFile = filename:join(Root, "new_file"),
+    File = filename:join(Root, "file"),
+    OutFile = filename:join(PrivDir, "dangling_out_file"),
+    ok = file:make_symlink("new_file", LastLink),
+    ok = file:make_symlink("missing_dir", DirLink),
+    ok = file:make_symlink(OutFile, OutLink),
+    Open = fun(Path) ->
+                   fun(R) -> open_file(Path, Cm, Channel, R,
+                                       ?ACE4_WRITE_DATA, ?SSH_FXF_OPEN_OR_CREATE) end
+           end,
+    try
+        close_handle(expect_handle(Open("/last_link")), Cm, Channel),
+        ?assert(filelib:is_regular(NewFile)),
+
+        expect_status(?SSH_FX_NO_SUCH_FILE, Open("/dir_link/../file")),
+        ?assertNot(filelib:is_regular(File)),
+
+        expect_status(?SSH_FX_NO_SUCH_FILE, Open("/out_link")),
+        ?assertNot(filelib:is_regular(OutFile))
+    after
+        [file:delete(F) || F <- [LastLink, DirLink, OutLink, NewFile, File, OutFile]]
+    end.
+
+%%--------------------------------------------------------------------
+%% Symlink loops created over SFTP must fail with error.
+symlink_loop_root(Config) when is_list(Config) ->
+    case os:type() of
+        {win32, _} ->
+            {skip, "Links are not fully supported by windows"};
+        _ ->
+            do_symlink_loop_root(Config)
+    end.
+
+do_symlink_loop_root(Config) ->
+    {Cm, Channel} = proplists:get_value(sftp, Config),
+    Links = [{"/a", "/b"}, {"/b", "/a"}, {"/self", "/self"}],
+    try
+        [expect_status(?SSH_FX_OK,
+                       fun(R) -> create_link(Link, Target, Cm, Channel, R) end)
+         || {Link, Target} <- Links],
+        [expect_status(?SSH_FX_FAILURE, Request)
+         || Path <- ["/a", "/self"],
+            Request <-
+                [fun(R) -> open_file(Path, Cm, Channel, R, ?ACE4_READ_DATA,
+                                     ?SSH_FXF_OPEN_EXISTING) end,
+                 fun(R) -> retrive_attributes_file(
+                             Path, ?SSH_FILEXFER_ATTR_SIZE, Cm, Channel, R) end]],
+        ok
+    after
+        delete_symlink_loop(Config)
+    end.
+
+%% Also called from end_per_testcase/2, since a timetrap skips 'after'
+delete_symlink_loop(Config) ->
+    Root = filename:join(proplists:get_value(priv_dir, Config), symlink_loop_root),
+    [file:delete(filename:join(Root, Name)) || Name <- ["a", "b", "self"]].
+
+%%--------------------------------------------------------------------
+%% At most 32 symlinks are followed per path.
+link_count_root(Config) when is_list(Config) ->
+    case os:type() of
+        {win32, _} ->
+            {skip, "Links are not fully supported by windows"};
+        _ ->
+            do_link_count_root(Config)
+    end.
+
+do_link_count_root(Config) ->
+    {Cm, Channel} = proplists:get_value(sftp, Config),
+    Root = filename:join(proplists:get_value(priv_dir, Config), link_count_root),
+    Dir = filename:join(Root, "dir"),
+    ok = file:make_dir(Dir),
+    ok = file:write_file(filename:join(Root, "file"), <<"file">>),
+    ok = file:write_file(filename:join(Dir, "file"), <<"file">>),
+    try
+        link_chain(Root, "a", 32, "file"),
+        link_chain(Root, "b", 33, "file"),
+        link_chain(Root, "d", 16, "dir"),
+        link_chain(Dir, "e", 16, "file"),
+        link_chain(Dir, "f", 17, "file"),
+        ok = file:make_symlink("d1/e1", filename:join(Root, "x")),
+        ok = file:make_symlink("dir/e1", filename:join(Root, "y")),
+        ok = file:make_symlink("d1/e2", filename:join(Root, "z")),
+        [begin
+             Stat = fun(R) -> retrive_attributes_file(
+                                Path, ?SSH_FILEXFER_ATTR_SIZE, Cm, Channel, R) end,
+             ?CT_LOG("Path: ~p, links: ~p~n", [Path, Links]),
+             case Links =< 32 of
+                 true -> expect_attrs(Stat);
+                 false -> expect_status(?SSH_FX_FAILURE, Stat)
+             end
+         end
+         || {Path, Links} <- [{"/a1", 32},
+                              {"/b1", 33},
+                              {"/dir/f1", 17},
+                              {"/d1/e1", 16 + 16},
+                              {"/d1/f1", 16 + 17},
+                              {"/x", 1 + 16 + 16},
+                              {"/y", 1 + 16},
+                              {"/z", 1 + 16 + 15}]],
+        ok
+    after
+        file:del_dir_r(Root)
+    end.
+
+%%--------------------------------------------------------------------
+%% A symlink below root pointing outside root (placed there by the
+%% administrator, clients can not create one) must not let a client probe
+%% the file system outside root. Client supplied path components after
+%% such a link must give the same reply whether or not they exist outside
+%% root, also when the path leads back into root.
+outward_link_root(Config) when is_list(Config) ->
+    case os:type() of
+        {win32, _} ->
+            {skip, "Links are not fully supported by windows"};
+        _ ->
+            do_outward_link_root(Config)
+    end.
+
+do_outward_link_root(Config) ->
+    {Cm, Channel} = proplists:get_value(sftp, Config),
+    PrivDir = proplists:get_value(priv_dir, Config),
+    Root = filename:join(PrivDir, outward_link_root),
+    Outside = filename:join(PrivDir, outward_link_outside),
+    Locked = filename:join(Outside, "locked"),
+    ok = file:make_dir(filename:join(Root, "dir")),
+    ok = file:make_dir(filename:join([Root, "dir", "sub"])),
+    [ok = file:write_file(filename:join([Root, "dir", F]), <<>>)
+     || F <- ["file", "rm_file", "mv_file", "src_file"]],
+    ok = filelib:ensure_path(filename:join(Outside, "dir")),
+    ok = file:write_file(filename:join(Outside, "file"), <<>>),
+    ok = filelib:ensure_path(Locked),
+    ok = file:make_symlink(Outside, filename:join(Root, "out")),
+    ok = file:make_symlink("/", filename:join(Root, "fsroot")),
+    ok = file:change_mode(Locked, 8#000),
+    try
+        %% Back into root via an outward link, through an existing and a
+        %% non-existing directory outside root
+        BackDirs = ["/out/dir/../../outward_link_root/dir",
+                    "/out/missing/../../outward_link_root/dir",
+                    "/fsroot" ++ filename:join([PrivDir, "outward_link_root", "dir"]),
+                    "/fsroot" ++ filename:join([PrivDir, "missing", "..",
+                                                "outward_link_root", "dir"])],
+        %% Existing file, existing dir, non-existing and unreadable dir
+        ErrorProbes = ["/out/file/x", "/out/dir/x", "/out/missing/x",
+                       "/out/locked/x"],
+        Flags = ?SSH_FILEXFER_ATTR_PERMISSIONS,
+        Open = fun(P, R) -> open_file(P, Cm, Channel, R,
+                                      ?ACE4_READ_DATA bor ?ACE4_READ_ATTRIBUTES,
+                                      ?SSH_FXF_OPEN_EXISTING) end,
+        DirOps = [{realpath, fun(P, R) -> real_path(P, Cm, Channel, R) end},
+                  {stat, fun(P, R) -> retrive_attributes_file(
+                                        P, Flags, Cm, Channel, R) end},
+                  {lstat, fun(P, R) -> retrive_attributes_file_or_link(
+                                         P, Flags, Cm, Channel, R) end},
+                  {opendir, fun(P, R) -> open_dir(P, Cm, Channel, R) end}],
+        Probes = [{Op, P, F} || {Op, F} <- DirOps, P <- BackDirs ++ ErrorProbes] ++
+            [{open, P ++ "/file", Open} || P <- BackDirs] ++
+            [{open, P, Open} || P <- ErrorProbes] ++
+            %% Operations not following the last component (resolve_parent/2)
+            lists:append(
+              [[{mkdir, B ++ "/new_dir", fun(P, R) -> mkdir(P, Cm, Channel, R) end},
+                {create, B ++ "/new_file",
+                 fun(P, R) -> open_file(P, Cm, Channel, R, ?ACE4_WRITE_DATA,
+                                        ?SSH_FXF_OPEN_OR_CREATE) end},
+                {symlink, B ++ "/new_link",
+                 fun(P, R) -> create_link(P, "dir", Cm, Channel, R) end},
+                {remove, B ++ "/dir/rm_file", fun(P, R) -> remove(P, Cm, Channel, R) end},
+                {rmdir, B ++ "/dir/sub", fun(P, R) -> rmdir(P, Cm, Channel, R) end},
+                {rename_from, B ++ "/dir/mv_file",
+                 fun(P, R) -> rename(P, "/renamed_from", Cm, Channel, R, 5, 0) end},
+                {rename_to, B ++ "/renamed_to",
+                 fun(P, R) -> rename("/dir/src_file", P, Cm, Channel, R, 5, 0) end}]
+               || B <- [filename:dirname(D) || D <- BackDirs]]),
+        Results = [{Op, P, reply_status(F(P, R))}
+                   || {Op, P, F} <- Probes, R <- [next_reqid()]],
+        ?CT_LOG("Results: ~p~n", [Results]),
+        case [Res || {_, _, Status} = Res <- Results,
+                     Status =/= ?SSH_FX_NO_SUCH_FILE] of
+            [] ->
+                ok;
+            Leaks ->
+                ?CT_FAIL("Reply depends on files outside root~n"
+                         "Expected: ~p (SSH_FX_NO_SUCH_FILE) for all~n"
+                         "Actual: ~p~n", [?SSH_FX_NO_SUCH_FILE, Leaks])
+        end,
+        %% Nothing was changed below root
+        [?assert(filelib:is_regular(filename:join([Root, "dir", F])))
+         || F <- ["file", "rm_file", "mv_file", "src_file"]],
+        ?assert(filelib:is_dir(filename:join([Root, "dir", "sub"]))),
+        [?assertEqual({error, enoent}, file:read_link_info(filename:join(Root, N)))
+         || N <- ["new_dir", "new_file", "new_link", "renamed_from", "renamed_to"]],
+        ok
+    after
+        file:change_mode(Locked, 8#755),
+        file:del_dir_r(Outside),
+        file:del_dir_r(Root)
+    end.
+
+%%--------------------------------------------------------------------
+%% Root (configured as Base/x/../late) does not exist when the session
+%% starts, so it can not be resolved in ssh_sftpd:init/1. Once root is
+%% created, .. above root must still not let a client probe the file
+%% system outside root, e.g. via enotdir for an existing file.
+unresolved_root(Config) when is_list(Config) ->
+    {Cm, Channel} = proplists:get_value(sftp, Config),
+    Base = filename:join(proplists:get_value(priv_dir, Config), unresolved_root),
+    try
+        ok = file:make_dir(filename:join(Base, "late")),
+        Probes = ["/../file/x", "/../missing/x", "/../../unresolved_root/file/x"],
+        Ops = [{realpath, fun(P, R) -> real_path(P, Cm, Channel, R) end},
+               {stat, fun(P, R) -> retrive_attributes_file(
+                                     P, ?SSH_FILEXFER_ATTR_PERMISSIONS,
+                                     Cm, Channel, R) end},
+               {opendir, fun(P, R) -> open_dir(P, Cm, Channel, R) end},
+               {open, fun(P, R) -> open_file(P, Cm, Channel, R, ?ACE4_READ_DATA,
+                                             ?SSH_FXF_OPEN_EXISTING) end}],
+        Results = [{Op, P, reply_status(F(P, R))}
+                   || {Op, F} <- Ops, P <- Probes, R <- [next_reqid()]],
+        ?CT_LOG("Results: ~p~n", [Results]),
+        case [Res || {_, _, Status} = Res <- Results,
+                     Status =/= ?SSH_FX_NO_SUCH_FILE] of
+            [] ->
+                ok;
+            Leaks ->
+                ?CT_FAIL("Reply depends on files outside root~n"
+                         "Expected: ~p (SSH_FX_NO_SUCH_FILE) for all~n"
+                         "Actual: ~p~n", [?SSH_FX_NO_SUCH_FILE, Leaks])
+        end
+    after
+        file:del_dir_r(Base)
+    end.
+
+%% Status code of a reply, or the reply type if it is not a status
+reply_status({ok, <<?SSH_FXP_STATUS, ?UINT32(_ReqId), ?UINT32(Code), _/binary>>, _}) ->
+    Code;
+reply_status({ok, <<Type, _/binary>>, _}) ->
+    {reply, Type};
+reply_status(Other) ->
+    Other.
+
+%% Prefix1 -> Prefix2 -> ... -> PrefixN -> Target, all in Dir
+link_chain(Dir, Prefix, N, Target) ->
+    Name = fun(I) -> Prefix ++ integer_to_list(I) end,
+    [ok = file:make_symlink(Name(I + 1), filename:join(Dir, Name(I)))
+     || I <- lists:seq(1, N - 1)],
+    ok = file:make_symlink(Target, filename:join(Dir, Name(N))).
+
+run_ops(Config, Root, FollowAllowed) ->
+    {Cm, Channel} = proplists:get_value(sftp, Config),
+    PrivDir = proplists:get_value(priv_dir, Config),
+    Link = filename:join(Root, link),
+    [try ops_test(Op, PrivDir, Relative, Link, op_fun(Op, Root, Cm, Channel, FollowAllowed)) of
+         _ -> ok
+     catch Class : Reason : ST ->
+             ?CT_FAIL("Op: ~p, Relative: ~p failed ~p:~p~n~p~n", [Op, Relative, Class, Reason, ST])
+     end || Relative <- [false, true], Op <- [open, %% ?SSH_FXP_OPEN with ?SSH_FXF_OPEN_EXISTING
+                                              create, %% ?SSH_FXP_OPEN with ?SSH_FXF_CREATE_NEW
+                                              stat, %% ?SSH_FXP_STAT
+                                              setstat, %% ?SSH_FXP_SETSTAT
+                                              lstat, %% ?SSH_FXP_LSTAT
+                                              readlink, %% ?SSH_FXP_READLINK through link
+                                              remove_link, %% SSH_FXP_REMOVE with link target
+                                              opendir, %% ?SSH_FXP_OPENDIR
+                                              mkdir, %% ?SSH_FXP_MKDIR
+                                              rmdir, %% ?SSH_FXP_RMDIR
+                                              remove, %% ?SSH_FXP_REMOVE with file target
+                                              rename, %% ?SSH_FXP_RENAME both paths outside
+                                              rename_out, %% ?SSH_FXP_RENAME new path outside
+                                              rename_in, %% ?SSH_FXP_RENAME old path outside
+                                              symlink, %% ?SSH_FXP_SYMLINK link path outside
+                                              symlink_out_target]], %% ?SSH_FXP_SYMLINK target outside
+    ok.
+
+ops_test(Op, PrivDir, Relative, Link, Fun) ->
+    Target = filename:join(PrivDir, Op),
+    try
+        ok = prep_op_target(op_target_type(Op), Op, Target),
+        LinkTarget = case Relative of
+                         true -> filename:join("..", Op);
+                         false -> Target
+                     end,
+        ok = file:make_symlink(LinkTarget, Link),
+        ?CT_LOG("Checking Op: ~p~nPrivDir: ~p~nRelative: ~p~nLink: ~p -> ~p~n",
+                [Op, PrivDir, Relative, Link, LinkTarget]),
+        Fun("./link", Target)
+    after
+        file:del_dir_r(Target),
+        file:delete(Link),
+        %% Entries created inside root by rename_* and symlink_* ops
+        Root = filename:dirname(Link),
+        [file:delete(filename:join(Root, Name)) || Name <- ["in_file", "moved", "out"]]
+    end.
+
+op_target_type(Op) when Op =:= open;
+                        Op =:= stat;
+                        Op =:= setstat;
+                        Op =:= lstat;
+                        Op =:= remove_link ->
+    file;
+op_target_type(_) ->
+    dir.
+
+prep_op_target(Type, Op, Target) ->
+    file:del_dir_r(Target),
+    case Type of
+        file ->
+            ok = file:write_file(Target, atom_to_binary(Op)),
+            ok = file:change_mode(Target, 8#644);
+        dir ->
+            ok = file:make_dir(Target),
+            ok = file:write_file(filename:join(Target, "file"), <<"file">>),
+            ok = file:make_dir(filename:join(Target, "sub"))
+    end.
+
+op_fun(Op, Root, Cm, Channel, FollowAllowed) ->
+    fun(Path, Target) ->
+            ?CT_LOG("Op: ~p, Path: ~p, Target: ~p, Root: ~p, FollowAllowed: ~p~n",
+                    [Op, Path, Target, Root, FollowAllowed]),
+            do_op(Op, FollowAllowed, Path, Target, Root, Cm, Channel)
+    end.
+
+do_op(open, true, Path, _Target, _Root, Cm, Channel) ->
+    Handle = expect_handle(
+               fun(R) -> open_file(Path, Cm, Channel, R, ?ACE4_READ_DATA,
+                                   ?SSH_FXF_OPEN_EXISTING) end),
+    R = next_reqid(),
+    {ok, <<?SSH_FXP_DATA, ?UINT32(R), ?UINT32(Len), Data:Len/binary>>, _} =
+        read_file(Handle, 100, 0, Cm, Channel, R),
+    ?assertEqual(<<"open">>, Data),
+    #ssh_xfer_attr{type = regular, size = 4} =
+        expect_attrs(fun(ReqId) -> retrive_attributes_open_file(
+                                 Handle, ?SSH_FILEXFER_ATTR_SIZE, Cm, Channel, ReqId) end),
+    close_handle(Handle, Cm, Channel);
+do_op(open, false, Path, _Target, _Root, Cm, Channel) ->
+    expect_status(?SSH_FX_NO_SUCH_FILE,
+                  fun(R) -> open_file(Path, Cm, Channel, R, ?ACE4_READ_DATA,
+                                      ?SSH_FXF_OPEN_EXISTING) end);
+do_op(create, FollowAllowed, Path, Target, _Root, Cm, Channel) ->
+    NewFile = Path ++ "/new_file",
+    Open = fun(R) -> open_file(NewFile, Cm, Channel, R, ?ACE4_WRITE_DATA,
+                               ?SSH_FXF_CREATE_NEW) end,
+    case FollowAllowed of
+        true ->
+            close_handle(expect_handle(Open), Cm, Channel);
+        false ->
+            expect_status(?SSH_FX_NO_SUCH_FILE, Open)
+    end,
+    ?assertEqual(FollowAllowed, filelib:is_regular(filename:join(Target, "new_file")));
+do_op(stat, true, Path, _Target, _Root, Cm, Channel) ->
+    #ssh_xfer_attr{type = regular, size = 4} =
+        expect_attrs(fun(R) -> retrive_attributes_file(
+                                 Path, ?SSH_FILEXFER_ATTR_SIZE, Cm, Channel, R) end);
+do_op(stat, false, Path, _Target, _Root, Cm, Channel) ->
+    expect_status(?SSH_FX_NO_SUCH_FILE,
+                  fun(R) -> retrive_attributes_file(
+                              Path, ?SSH_FILEXFER_ATTR_SIZE, Cm, Channel, R) end);
+do_op(setstat, FollowAllowed, Path, Target, _Root, Cm, Channel) ->
+    Attrs = [?uint32(?SSH_FILEXFER_ATTR_PERMISSIONS),
+             ?byte(?SSH_FILEXFER_TYPE_REGULAR),
+             ?uint32(not_default_permissions())],
+    SetStat = fun(R) -> set_attributes_file(Path, Attrs, Cm, Channel, R) end,
+    {Status, ExpectedMode} =
+        case FollowAllowed of
+            true -> {?SSH_FX_OK, not_default_permissions()};
+            false -> {?SSH_FX_NO_SUCH_FILE, 8#644}
+        end,
+    expect_status(Status, SetStat),
+    {ok, #file_info{mode = Mode}} = file:read_file_info(Target),
+    ?assertEqual(ExpectedMode, Mode band 8#777);
+do_op(lstat, _FollowAllowed, Path, _Target, _Root, Cm, Channel) ->
+    #ssh_xfer_attr{type = symlink} =
+        expect_attrs(fun(R) -> retrive_attributes_file_or_link(
+                                 Path, ?SSH_FILEXFER_ATTR_SIZE, Cm, Channel, R) end);
+do_op(readlink, FollowAllowed, Path, _Target, _Root, Cm, Channel) ->
+    Status = case FollowAllowed of
+                 true -> ?SSH_FX_FAILURE;
+                 false -> ?SSH_FX_NO_SUCH_FILE
+             end,
+    expect_status(Status, fun(R) -> read_link(Path ++ "/file", Cm, Channel, R) end);
+do_op(remove_link, _FollowAllowed, Path, Target, _Root, Cm, Channel) ->
+    expect_status(?SSH_FX_OK, fun(R) -> remove(Path, Cm, Channel, R) end),
+    ?assertEqual({ok, <<"remove_link">>}, file:read_file(Target));
+do_op(opendir, true, Path, _Target, _Root, Cm, Channel) ->
+    Handle = expect_handle(fun(R) -> open_dir(Path, Cm, Channel, R) end),
+    ok = read_dir(Handle, Cm, Channel, next_reqid()),
+    close_handle(Handle, Cm, Channel);
+do_op(opendir, false, Path, _Target, _Root, Cm, Channel) ->
+    expect_status(?SSH_FX_NO_SUCH_FILE,
+                  fun(R) -> open_dir(Path, Cm, Channel, R) end);
+do_op(mkdir, FollowAllowed, Path, Target, _Root, Cm, Channel) ->
+    expect_status(op_status(FollowAllowed),
+                  fun(R) -> mkdir(Path ++ "/new_dir", Cm, Channel, R) end),
+    ?assertEqual(FollowAllowed, filelib:is_dir(filename:join(Target, "new_dir")));
+do_op(rmdir, FollowAllowed, Path, Target, _Root, Cm, Channel) ->
+    expect_status(op_status(FollowAllowed),
+                  fun(R) -> rmdir(Path ++ "/sub", Cm, Channel, R) end),
+    ?assertEqual(not FollowAllowed, filelib:is_dir(filename:join(Target, "sub")));
+do_op(remove, FollowAllowed, Path, Target, _Root, Cm, Channel) ->
+    expect_status(op_status(FollowAllowed),
+                  fun(R) -> remove(Path ++ "/file", Cm, Channel, R) end),
+    ?assertEqual(not FollowAllowed, filelib:is_regular(filename:join(Target, "file")));
+do_op(rename, FollowAllowed, Path, Target, _Root, Cm, Channel) ->
+    expect_status(op_status(FollowAllowed),
+                  fun(R) -> rename(Path ++ "/file", Path ++ "/renamed",
+                                   Cm, Channel, R, 5, 0) end),
+    ?assertEqual(not FollowAllowed, filelib:is_regular(filename:join(Target, "file"))),
+    ?assertEqual(FollowAllowed, filelib:is_regular(filename:join(Target, "renamed")));
+do_op(rename_out, FollowAllowed, Path, Target, Root, Cm, Channel) ->
+    InFile = filename:join(Root, "in_file"),
+    ok = file:write_file(InFile, <<"in_file">>),
+    expect_status(op_status(FollowAllowed),
+                  fun(R) -> rename("./in_file", Path ++ "/moved",
+                                   Cm, Channel, R, 5, 0) end),
+    ?assertEqual(not FollowAllowed, filelib:is_regular(InFile)),
+    ?assertEqual(FollowAllowed, filelib:is_regular(filename:join(Target, "moved")));
+do_op(rename_in, FollowAllowed, Path, Target, Root, Cm, Channel) ->
+    expect_status(op_status(FollowAllowed),
+                  fun(R) -> rename(Path ++ "/file", "./moved",
+                                   Cm, Channel, R, 5, 0) end),
+    ?assertEqual(not FollowAllowed, filelib:is_regular(filename:join(Target, "file"))),
+    ?assertEqual(FollowAllowed, filelib:is_regular(filename:join(Root, "moved")));
+do_op(symlink, FollowAllowed, Path, Target, _Root, Cm, Channel) ->
+    expect_status(op_status(FollowAllowed),
+                  fun(R) -> create_link(Path ++ "/new_link", "file", Cm, Channel, R) end),
+    ?assertEqual(FollowAllowed,
+                 element(1, file:read_link_info(filename:join(Target, "new_link"))) =:= ok);
+do_op(symlink_out_target, FollowAllowed, Path, _Target, Root, Cm, Channel) ->
+    expect_status(?SSH_FX_OK,
+                  fun(R) -> create_link("./out", Path ++ "/file", Cm, Channel, R) end),
+    {ok, #file_info{type = symlink}} = file:read_link_info(filename:join(Root, "out")),
+    Open = fun(R) -> open_file("./out", Cm, Channel, R, ?ACE4_READ_DATA,
+                               ?SSH_FXF_OPEN_EXISTING) end,
+    case FollowAllowed of
+        true ->
+            Handle = expect_handle(Open),
+            R = next_reqid(),
+            {ok, <<?SSH_FXP_DATA, ?UINT32(R), ?UINT32(Len), Data:Len/binary>>, _} =
+                read_file(Handle, 100, 0, Cm, Channel, R),
+            ?assertEqual(<<"file">>, Data),
+            close_handle(Handle, Cm, Channel);
+        false ->
+            expect_status(?SSH_FX_NO_SUCH_FILE, Open)
+    end.
+
+op_status(true) -> ?SSH_FX_OK;
+op_status(false) -> ?SSH_FX_NO_SUCH_FILE.
+
+expect_status(Code, Request) ->
+    ReqId = next_reqid(),
+    case Request(ReqId) of
+        {ok, <<?SSH_FXP_STATUS, ?UINT32(ReqId), ?UINT32(Code), _/binary>>, _} ->
+            ok;
+        Other ->
+            ?CT_FAIL("Expected status: ~p~nActual: ~p~n", [Code, Other])
+    end.
+
+expect_handle(Request) ->
+    ReqId = next_reqid(),
+    case Request(ReqId) of
+        {ok, <<?SSH_FXP_HANDLE, ?UINT32(ReqId), Handle/binary>>, _} ->
+            Handle;
+        Other ->
+            ?CT_FAIL("Expected handle~nActual: ~p~n", [Other])
+    end.
+
+expect_attrs(Request) ->
+    ReqId = next_reqid(),
+    case Request(ReqId) of
+        {ok, <<?SSH_FXP_ATTRS, ?UINT32(ReqId), EncAttrs/binary>>, _} ->
+            {Attrs, _} = ssh_xfer:decode_ATTR(5, EncAttrs),
+            Attrs;
+        Other ->
+            ?CT_FAIL("Expected attrs~nActual: ~p~n", [Other])
+    end.
+
+close_handle(Handle, Cm, Channel) ->
+    expect_status(?SSH_FX_OK, fun(R) -> close(Handle, R, Cm, Channel) end).
+
+next_reqid() ->
+    Old = case get(request_id) of
+              undefined -> 0;
+              O -> O
+          end,
+    New = Old + 1,
+    put(request_id, New),
+    New.
+
+%%--------------------------------------------------------------------
 %% Internal functions ------------------------------------------------
 %%--------------------------------------------------------------------
 prep(Config) ->
@@ -872,11 +1665,184 @@ prep(Config) ->
     %% Initial config
     DataDir = proplists:get_value(data_dir, Config),
     FileName = filename:join(DataDir, "test.txt"),
-    file:copy(FileName, TestFile),
+    {ok, Data0} = file:read_file(FileName),
+    Data = ssh_test_lib:remove_comment(Data0),
+    ok = file:write_file(TestFile, string:chomp(Data)),
     Mode = 8#00400 bor 8#00200 bor 8#00040, % read & write owner, read group
     {ok, FileInfo} = file:read_file_info(TestFile),
     ok = file:write_file_info(TestFile,
 			      FileInfo#file_info{mode = Mode}).
+
+prep_sftpd(ver6_basic, Config) ->
+    {ssh_sftpd:subsystem_spec([{sftpd_vsn, 6}]), Config};
+prep_sftpd(access_outside_root, Config) ->
+    PrivDir = proplists:get_value(priv_dir, Config),
+    %% Build RootDir/access_outside_root/a/b and set Root and CWD
+    BaseDir = filename:join(PrivDir, access_outside_root),
+    RootDir = filename:join(BaseDir, a),
+    CWD     = filename:join(RootDir, b),
+    %% Make the directory chain:
+    ok = filelib:ensure_dir(filename:join(CWD, tmp)),
+    {ssh_sftpd:subsystem_spec([{root, RootDir}, {cwd, CWD}]), Config};
+prep_sftpd(access_attributes_outside_root, Config) ->
+    case os:type() of
+        {win32, _} ->
+            {skip, "Not implemented on windows"};
+        _ ->
+            Rand = integer_to_list(rand:uniform(1000000)),
+            RootDir = filename:join("/tmp", Rand),
+            ok = file:make_dir(RootDir),
+            {ssh_sftpd:subsystem_spec([{root, RootDir}]), Config}
+    end;
+prep_sftpd(root_with_cwd, Config) ->
+    PrivDir = proplists:get_value(priv_dir, Config),
+    RootDir = filename:join(PrivDir, root_with_cwd),
+    CWD     = filename:join(RootDir, home),
+    {ssh_sftpd:subsystem_spec([{root, RootDir}, {cwd, CWD}]), Config};
+prep_sftpd(TestCase, Config) when TestCase =:= relative_path;
+                                  TestCase =:= open_file_dir_v5;
+                                  TestCase =:= links ->
+    PrivDir = proplists:get_value(priv_dir, Config),
+    {ssh_sftpd:subsystem_spec([{cwd, PrivDir}]), Config};
+prep_sftpd(open_file_dir_v6, Config) ->
+    PrivDir = proplists:get_value(priv_dir, Config),
+    {ssh_sftpd:subsystem_spec([{cwd, PrivDir}, {sftpd_vsn, 6}]), Config};
+prep_sftpd(TestCase, Config) when TestCase =:= ops ->
+    PrivDir = proplists:get_value(priv_dir, Config),
+    RootDir = filename:join(PrivDir, TestCase),
+    {ssh_sftpd:subsystem_spec([{cwd, RootDir}]), Config};
+prep_sftpd(TestCase, Config) when TestCase =:= links_root;
+                                  TestCase =:= ops_root;
+                                  TestCase =:= dangling_links_root;
+                                  TestCase =:= symlink_loop_root;
+                                  TestCase =:= link_count_root;
+                                  TestCase =:= outward_link_root ->
+    PrivDir = proplists:get_value(priv_dir, Config),
+    RootDir = filename:join(PrivDir, TestCase),
+    ok = file:make_dir(RootDir),
+    {ssh_sftpd:subsystem_spec([{root, RootDir}, {cwd, RootDir}]), Config};
+prep_sftpd(real_path_root, Config0) ->
+    case os:type() of
+        {win32, _} ->
+            {skip, "Not a relevant test on windows"};
+        _ ->
+            PrivDir = proplists:get_value(priv_dir, Config0),
+            RootDir = filename:join(PrivDir, real_path_root),
+            ok = file:make_dir(RootDir),
+            BelowRootFile = filename:join(RootDir, below_root),
+            ok = file:write_file(BelowRootFile, <<>>),
+            AboveRootFile = filename:join(PrivDir, above_root),
+            ok = file:write_file(AboveRootFile, <<>>),
+            ok = file:make_dir(filename:join(RootDir, below_root_dir)),
+            ok = filelib:ensure_path(filename:join(PrivDir, above_root_dir)),
+            Config = [{root, RootDir}, {below_root, BelowRootFile}, {above_root, AboveRootFile} | Config0],
+            {ssh_sftpd:subsystem_spec([{root, RootDir}, {cwd, PrivDir}]), Config}
+    end;
+prep_sftpd(real_path_links_root = TestCase, Config0) ->
+    case os:type() of
+        {win32, _} ->
+            {skip, "Not a relevant test on windows"};
+        _ ->
+            PrivDir = proplists:get_value(priv_dir, Config0),
+            RootDir = filename:join(PrivDir, TestCase),
+
+            ok = file:make_dir(RootDir),
+            TargetAboveRoot = filename:join(PrivDir, target),
+            ok = file:write_file(TargetAboveRoot, <<>>),
+            TargetBelowRoot = filename:join(RootDir, target),
+            ok = file:write_file(TargetBelowRoot, <<>>),
+
+            LinkTests =
+                [#link_test{name = abs_to_parent_of_root,
+                            link1 = #link{target = [RootDir, ".."]},
+                            expected = no_such_file},
+                 #link_test{name = rel_to_parent_of_root,
+                            link1 = #link{target = [".."]},
+                            expected = no_such_file},
+                 #link_test{name = abs_to_fs_root,
+                            link1 = #link{target = ["/"]},
+                            expected = no_such_file},
+                 #link_test{name = abs_return_to_below_root,
+                            link1 = #link{target = [TargetBelowRoot],
+                                          location = [PrivDir, abs_return_to_below_root]},
+                            link2 = #link{target = [PrivDir, abs_return_to_below_root]},
+                            expected = <<"/target">>},
+                 #link_test{name = rel_return_to_below_root,
+                            link1 = #link{target = [".", TestCase, target],
+                                          location = [PrivDir, rel_return_to_below_root]},
+                            link2 = #link{target = ["..", rel_return_to_below_root]},
+                            expected = <<"/target">>},
+                 #link_test{name = abs_return_to_above_root,
+                            link1 = #link{target = [TargetAboveRoot],
+                                          location = [PrivDir, abs_return_to_above_root]},
+                            link2 = #link{target = [PrivDir, abs_return_to_above_root]},
+                            expected = no_such_file},
+                 #link_test{name = rel_return_to_above_root,
+                            link1 = #link{target = [".", target],
+                                          location = [PrivDir, rel_return_to_above_root]},
+                            link2 = #link{target = ["..", rel_return_to_above_root]},
+                            expected = no_such_file},
+                 #link_test{name = abs_escape_above_root,
+                            link1 = #link{target = [RootDir, "..", target],
+                                          location = [PrivDir, abs_escape_above_root]},
+                            link2 = #link{target = [PrivDir, abs_escape_above_root]},
+                            expected = no_such_file},
+                 #link_test{name = rel_escape_above_root,
+                            link1 = #link{target = [".", TestCase, "..", target],
+                                          location = [PrivDir, rel_escape_above_root]},
+                            link2 = #link{target = ["..", rel_escape_above_root]},
+                            expected = no_such_file},
+                 #link_test{name = abs_escape_above_root_and_back,
+                            link1 = #link{target = [RootDir, "..", TestCase, target],
+                                          location = [PrivDir, abs_escape_above_root_and_back]},
+                            link2 = #link{target = [PrivDir, abs_escape_above_root_and_back]},
+                            expected = <<"/target">>},
+                 #link_test{name = rel_escape_above_root_and_back,
+                            link1 = #link{target = [".", TestCase, "..", TestCase, target],
+                                          location = [PrivDir, rel_escape_above_root_and_back]},
+                            link2 = #link{target = ["..", rel_escape_above_root_and_back]},
+                            expected = <<"/target">>}],
+            Config = [{root, RootDir}, {link_tests, LinkTests} | Config0],
+            {ssh_sftpd:subsystem_spec([{root, RootDir}, {cwd, PrivDir}]), Config}
+    end;
+prep_sftpd(unresolved_root = TestCase, Config) ->
+    case os:type() of
+        {win32, _} ->
+            {skip, "Not a relevant test on windows"};
+        _ ->
+            Base = filename:join(proplists:get_value(priv_dir, Config), TestCase),
+            ok = filelib:ensure_path(filename:join(Base, "x")),
+            ok = file:write_file(filename:join(Base, "file"), <<>>),
+            %% Base/late is created by the test case, after ssh_sftpd:init/1
+            Root = filename:join([Base, "x", "..", "late"]),
+            {ssh_sftpd:subsystem_spec([{root, Root}]), Config}
+    end;
+prep_sftpd(_TestCase, Config) ->
+    {ssh_sftpd:subsystem_spec([{max_handles, ?MAX_HANDLES}, {max_path, ?MAX_PATH}]), Config}.
+
+prep_link_test(#link_test{name = Name, link1 = Link1, link2 = Link2}, Config) ->
+    ok = prep_link(Link1, Name, Config),
+    ok = prep_link(Link2, Name, Config).
+
+prep_link(undefined, _Name, _Config) ->
+    ok;
+prep_link(#link{location = undefined, target = Target}, Name, Config) ->
+    RootDir = proplists:get_value(root, Config),
+    ok = file:make_symlink(filename:join(Target), filename:join(RootDir, Name));
+prep_link(#link{location = Location, target = Target}, _Name, _Config) ->
+    ok = file:make_symlink(filename:join(Target), filename:join(Location)).
+
+delete_link_test(#link_test{name = Name, link1 = Link1, link2 = Link2}, Config) ->
+    delete_link(Link1, Name, Config),
+    delete_link(Link2, Name, Config).
+
+delete_link(undefined, _Name, _Config) ->
+    ok;
+delete_link(#link{location = undefined}, Name, Config) ->
+    RootDir = proplists:get_value(root, Config),
+    file:delete(filename:join(RootDir, Name));
+delete_link(#link{location = Location}, _Name, _Config) ->
+    file:delete(filename:join(Location)).
 
 reply(Cm, Channel) ->
     reply(Cm, Channel,<<>>).
@@ -989,6 +1955,13 @@ remove(File, Cm, Channel, ReqId) ->
 			      ?SSH_FXP_REMOVE, Data/binary>>),
     reply(Cm, Channel).
 
+
+read_dir_reply(Handle, Cm, Channel, ReqId) ->
+    Data = list_to_binary([?uint32(ReqId), Handle]),
+    Size = 1 + size(Data),
+    ssh_connection:send(Cm, Channel, <<?UINT32(Size),
+                                       ?SSH_FXP_READDIR, Data/binary>>),
+    reply(Cm, Channel).
 
 read_dir(Handle, Cm, Channel, ReqId) ->
 
@@ -1153,3 +2126,29 @@ req_id() ->
         end,
     put(req_id, ReqId + 1),
     ReqId.
+
+verify_realpath(Cm, Channel, ReqId, Path, no_such_file) ->
+    case real_path(Path, Cm, Channel, ReqId) of
+        {ok, <<?SSH_FXP_STATUS, ?UINT32(ReqId), ?UINT32(?SSH_FX_NO_SUCH_FILE), _/binary>>, _} ->
+            ok;
+        {ok, <<?SSH_FXP_NAME, ?UINT32(ReqId), ?UINT32(_), ?UINT32(Len),
+               ActualPath:Len/binary, _/binary>>, _} ->
+            ?CT_FAIL("Escape from root detected!~nPath: ~p~nExpected: SSH_FX_NO_SUCH_FILE~nActual: ~p~n",
+                     [Path, ActualPath]);
+        Other ->
+            ?CT_FAIL("Unexpected response for path: ~p~nExpected: SSH_FX_NO_SUCH_FILE~nActual: ~p~n",
+                     [Path, Other])
+    end;
+verify_realpath(Cm, Channel, ReqId, Path, Expected) ->
+    ExpBin = iolist_to_binary(Expected),
+    case real_path(Path, Cm, Channel, ReqId) of
+        {ok, <<?SSH_FXP_NAME, ?UINT32(ReqId), ?UINT32(_), ?UINT32(Len),
+               ExpBin:Len/binary, _/binary>>, _} ->
+            ok;
+        {ok, <<?SSH_FXP_STATUS, ?UINT32(ReqId), ?UINT32(Status), _/binary>>, _} ->
+            ?CT_FAIL("Unexpected status for path: ~p~nExpected: ~p~nActual: ~p~n",
+                     [Path, Expected, Status]);
+        Other ->
+            ?CT_FAIL("Unexpected response for path: ~p~nExpected: ~p~nActual: ~p~n",
+                     [Path, Expected, Other])
+    end.

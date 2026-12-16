@@ -3,7 +3,7 @@
  *
  * SPDX-License-Identifier: Apache-2.0
  *
- * Copyright Ericsson AB 2011-2025. All Rights Reserved.
+ * Copyright Ericsson AB 2011-2026. All Rights Reserved.
  *
  * Licensed under the Apache License, Version 2.0 (the "License");
  * you may not use this file except in compliance with the License.
@@ -27,6 +27,18 @@
 
 #ifndef ETHR_SPARC_V9_MEMBAR_H__
 #define ETHR_SPARC_V9_MEMBAR_H__
+
+/*
+ * The atomic read-modify-write instructions (CASA, CASXA, LDSTUB,
+ * SWAP) are performed as one memory transaction that is both a load
+ * and a store with respect to memory order constraints in all three
+ * memory models (TSO, PSO, and RMO); see "The SPARC Architecture
+ * Manual, Version 9", section 8.4.6 and appendix D.4.3. That is, a
+ * memory barrier ordering preceding memory accesses before the load
+ * of such an operation also orders them before its store...
+ */
+#undef ETHR_RMW_STORE_ORDERED_AFTER_LOAD__
+#define ETHR_RMW_STORE_ORDERED_AFTER_LOAD__ 1
 
 #if defined(ETHR_SPARC_TSO)
 /* --- Total Store Order ------------------------------------------------ */
@@ -81,7 +93,7 @@ ethr_StoreStore__(void)
 static __inline__ void
 ethr_StoreLoad_StoreStore__(void)
 {
-    __asm__ __volatile__ ("membar #StoreLoad|StoreStore\n\t" : : : "memory");
+    __asm__ __volatile__ ("membar #StoreLoad|#StoreStore\n\t" : : : "memory");
 }
 
 #define ETHR_MEMBAR(B)					\

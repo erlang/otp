@@ -3,7 +3,7 @@
 %%
 %% SPDX-License-Identifier: Apache-2.0
 %%
-%% Copyright Ericsson AB 2007-2025. All Rights Reserved.
+%% Copyright Ericsson AB 2007-2026. All Rights Reserved.
 %%
 %% Licensed under the Apache License, Version 2.0 (the "License");
 %% you may not use this file except in compliance with the License.
@@ -34,6 +34,9 @@ for more details on how to use escripts.
 
 %% Internal API.
 -export([start/0, start/1, parse_file/1]).
+
+%% Exported for testing purposes.
+-export([preload_parse_modules/0]).
 
 %%-----------------------------------------------------------------------
 
@@ -267,8 +270,7 @@ prepare([], #sections{type = Type}) ->
 prepare(BadOptions, _) ->
     throw({badarg, BadOptions}).
 
--type section_name() :: shebang | comment | emu_args | body .
--type extract_option() :: compile_source | {section, [section_name()]}.
+-type extract_option() :: compile_source.
 -doc """
 Parses an escript and extracts its sections. This is the reverse of `create/2`.
 
@@ -461,6 +463,7 @@ parse_and_run(File, Args, Options) ->
                 interpret ->
                     interpret(FormsOrBin, HasRecs, File, Args);
                 compile ->
+                    _ = code:ensure_modules_loaded(compile:pre_load()),
                     case compile:forms(FormsOrBin, [report]) of
                         {ok, Module, BeamBin} ->
                             {module, Module} = code:load_binary(Module, File, BeamBin),
@@ -753,6 +756,10 @@ parse_beam(S, File, HeaderSz, CheckOnly) ->
 parse_source(S, File, Fd, StartLine, HeaderSz, CheckOnly) ->
     {PreDefMacros, Module} = pre_def_macros(File),
     IncludePath = [],
+
+    %% Preload the parse modules
+    _ = code:ensure_modules_loaded(preload_parse_modules()),
+
     %% Read the encoding on the second line, if there is any:
     {ok, _} = file:position(Fd, 0),
     _ = io:get_line(Fd, ''),
@@ -785,6 +792,26 @@ parse_source(S, File, Fd, StartLine, HeaderSz, CheckOnly) ->
 	    io:format(standard_error, "escript: ~tp\n", [Reason]),
 	    fatal("Preprocessor error")
     end.
+
+%% Load a couple of modules we know we will need in parallel
+-doc false.
+-spec preload_parse_modules() -> [module()].
+preload_parse_modules() ->
+    [digraph,
+     digraph_utils,
+     epp,
+     erl_anno,
+     erl_internal,
+     erl_lint,
+     erl_parse,
+     erl_scan,
+     file,
+     gb_sets,
+     orddict,
+     ordsets,
+     otp_internal,
+     sets,
+     sofs].
 
 check_source(S, CheckOnly) ->
     case S of

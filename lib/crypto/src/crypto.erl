@@ -49,7 +49,11 @@ This module provides a set of cryptographic functions.
 
   - **POLY1305** - [ChaCha20 and Poly1305 for IETF Protocols (RFC 7539)](http://www.ietf.org/rfc/rfc7539.txt)
 
-- **Symmetric Ciphers** - 
+  - **SipHash** - [SipHash: a fast short-input PRF](https://ia.cr/2012/351)
+
+  - **Keyed BLAKE2** - [The BLAKE2 Cryptographic Hash and Message Authentication Code (RFC 7693)](https://www.rfc-editor.org/rfc/rfc7693)
+
+- **Symmetric Ciphers** -
 
   - **DES, 3DES and AES** - [Block Cipher Techniques (NIST)](https://csrc.nist.gov/projects/block-cipher-techniques)
 
@@ -81,6 +85,18 @@ This module provides a set of cryptographic functions.
   - **ECDSA** - [Elliptic Curve Digital Signature Algorithm (ECDSA)](http://csrc.nist.gov/groups/STM/cavp/documents/dss2/ecdsa2vs.pdf)
 
   - **SRP** - [The SRP Authentication and Key Exchange System (RFC 2945)](http://www.ietf.org/rfc/rfc2945.txt)
+
+- **KDFs - Key Derivation Functions** -
+
+  - **Argon2i**, **Argon2d**, and **Argon2id** - [Argon2 Memory-Hard Function for Password Hashing and Proof-of-Work Applications (RFC 9106)](https://www.rfc-editor.org/rfc/rfc9106)
+
+  - **HKDF** - [HMAC-based Extract-and-Expand Key Derivation Function (RFC 5869)](https://www.rfc-editor.org/rfc/rfc5869)
+
+  - **SSKDF** - [Single-Step Key Derivation Function (NIST SP 800-56C)](https://doi.org/10.6028/NIST.SP.800-56Cr2)
+
+  - **PBKDF2** - [Password-Based Key Derivation Function 2 (RFC 8018)](https://www.rfc-editor.org/rfc/rfc8018)
+
+  - **Scrypt** - [The scrypt Password-Based Key Derivation Function (RFC 7914)](https://www.rfc-editor.org/rfc/rfc7914)
 
 > #### Note {: .info }
 >
@@ -175,6 +191,7 @@ end
 -export([rand_seed/1]).
 -export([format_error/2]).
 -export([pbkdf2_hmac/5]).
+-export([kdf/4]).
 
 %%%----------------------------------------------------------------
 %% Deprecated functions
@@ -286,6 +303,7 @@ end
        ng_crypto_get_data_nif/1, ng_crypto_one_time_nif/5,
        strong_rand_bytes_nif/1, strong_rand_range_nif/1, rand_uniform_nif/2,
        mod_exp_nif/4, do_exor/2, hash_equals_nif/2, pbkdf2_hmac_nif/5,
+       kdf_nif/4, kdf_algorithms/0,
        pkey_sign_nif/5, pkey_verify_nif/6, pkey_crypt_nif/6,
        pkey_sign_heavy_nif/5,
        encapsulate_key_nif/2, decapsulate_key_nif/3,
@@ -316,12 +334,22 @@ end
                sha2/0,
                sha3/0,
                mldsa/0,
-               slh_dsa/0
+               slh_dsa/0,
+               kem/0,
+               kdf/0,
+               argon2_opts/0,
+               sskdf_opts/0,
+               hkdf_opts/0,
+               scrypt_opts/0,
+               pbkdf2_opts/0,
+               kdf_opts/0
              ]).
 
 -export_type([
               hmac_hash_algorithm/0,
-              cmac_cipher_algorithm/0
+              cmac_cipher_algorithm/0,
+              siphash_options/0,
+              blake2_mac_options/0
              ]).
 
 -export_type([engine_ref/0,
@@ -361,6 +389,54 @@ end
 -doc "Key encapsulation mechanisms.".
 -doc(#{group => <<"Key Encapsulation Mechanism">>}).
 -type kem() :: mlkem512 | mlkem768 | mlkem1024.
+
+-doc "Key derivation functions.".
+-doc(#{group => <<"KDF API">>}).
+-type kdf() :: argon2d | argon2i | argon2id | sskdf | hkdf | pbkdf2 | scrypt.
+
+-doc "Options for the Argon2 (`argon2id`, `argon2i`, `argon2d`) functions, see `kdf/4`.".
+-doc(#{group => <<"KDF API">>}).
+-type argon2_opts() :: #{salt := binary(),
+                         memory := pos_integer(),
+                         iterations := pos_integer(),
+                         parallelism := pos_integer(),
+                         secret => binary(),
+                         ad => binary()}.
+
+-doc "Options for the single-step (`sskdf`) key derivation function, see `kdf/4`.".
+-doc(#{group => <<"KDF API">>}).
+-type sskdf_opts() :: #{digest := hmac_hash_algorithm(),
+                        info => binary()}
+                    | #{digest := hmac_hash_algorithm(),
+                        mac := hmac,
+                        salt => binary(),
+                        info => binary()}.
+
+-doc "Options for the `hkdf` key derivation function, see `kdf/4`.".
+-doc(#{group => <<"KDF API">>}).
+-type hkdf_opts() :: #{digest := hmac_hash_algorithm(),
+                       salt => binary(),
+                       info => binary(),
+                       mode => extract_and_expand | extract_only | expand_only}.
+
+-doc "Options for the `scrypt` key derivation function, see `kdf/4`.".
+-doc(#{group => <<"KDF API">>}).
+-type scrypt_opts() :: #{salt := binary(),
+                         n := pos_integer(),
+                         r := pos_integer(),
+                         p := pos_integer(),
+                         maxmem => pos_integer()}.
+
+-doc "Options for the `pbkdf2` key derivation function, see `kdf/4`.".
+-doc(#{group => <<"KDF API">>}).
+-type pbkdf2_opts() :: #{digest := sha1() | sha2(),
+                         salt := binary(),
+                         iterations := pos_integer()}.
+
+-doc "Options for `kdf/4`, determined by the chosen `t:kdf/0`.".
+-doc(#{group => <<"KDF API">>}).
+-type kdf_opts() :: argon2_opts() | sskdf_opts() | hkdf_opts()
+                  | scrypt_opts() | pbkdf2_opts().
 
 %%% Keys
 -doc(#{group => <<"Public/Private Keys">>,equiv => rsa_params()}).
@@ -831,12 +907,14 @@ stop() ->
                                       | {public_keys, PKs}
                                       | {macs,    Macs}
                                       | {curves,  Curves}
-                                      | {rsa_opts, RSAopts},
+                                      | {rsa_opts, RSAopts}
+                                      | {kdfs, KDFs},
                              Hashs :: [sha1() | sha2() | sha3() | sha3_xof() | blake2() | ripemd160 | sm3 | compatibility_only_hash()],
                              Ciphers :: [cipher()],
                              KEMs :: [kem()],
+                             KDFs :: [kdf()],
                              PKs :: [rsa | dss | ecdsa | dh | ecdh | eddh | ec_gf2m | mldsa() | slh_dsa()],
-                             Macs :: [hmac | cmac | poly1305],
+                             Macs :: [hmac | cmac | poly1305 | siphash | blake2()],
                              Curves :: [ec_named_curve() | edwards_curve_dh() | edwards_curve_ed()],
                              RSAopts :: [rsa_sign_verify_opt() | rsa_opt()] .
 supports() ->
@@ -846,7 +924,8 @@ supports() ->
       | [{T,supports(T)} || T <- [public_keys,
                                   macs,
                                   curves,
-                                  rsa_opts]
+                                  rsa_opts,
+                                  kdfs]
         ]
      ].
 
@@ -866,19 +945,22 @@ algorithms.
                                    | public_keys
                                    | macs
                                    | curves
-                                   | rsa_opts,
+                                   | rsa_opts
+                                   | kdfs,
 			     Support :: Hashs
                                       | Ciphers
                                       | KEMs
                                       | PKs
                                       | Macs
                                       | Curves
-                                      | RSAopts,
+                                      | RSAopts
+                                      | KDFs,
                              Hashs :: [sha1() | sha2() | sha3() | sha3_xof() | blake2() | ripemd160 | compatibility_only_hash()],
                              Ciphers :: [cipher()],
                              KEMs :: [kem()],
+                             KDFs :: [kdf()],
                              PKs :: [rsa | dss | ecdsa | dh | ecdh | eddh | ec_gf2m],
-                             Macs :: [hmac | cmac | poly1305],
+                             Macs :: [hmac | cmac | poly1305 | siphash | blake2()],
                              Curves :: [ec_named_curve() | edwards_curve_dh() | edwards_curve_ed()],
                              RSAopts :: [rsa_sign_verify_opt() | rsa_opt()] .
 
@@ -891,7 +973,8 @@ supports(ciphers)     -> add_cipher_aliases(cipher_algorithms());
 supports(kems)        -> kem_algorithms_nif();
 supports(macs)        -> mac_algorithms();
 supports(curves)      -> curve_algorithms();
-supports(rsa_opts)    -> rsa_opts_algorithms().
+supports(rsa_opts)    -> rsa_opts_algorithms();
+supports(kdfs)        -> kdf_algorithms().
 
 -doc(#{group => <<"Utility Functions">>}).
 -doc """
@@ -1007,8 +1090,23 @@ PKCS #5 PBKDF2 (Password-Based Key Derivation Function 2) in combination with
 HMAC.
 
 Uses the [3-tuple style](`m:crypto#error_3tup`) for error handling.
+
+See also `kdf/4`, which supports more key derivation functions.
+
+> #### Note {: .info }
+>
+> This function is deliberately expensive and can delay other work in the
+> system. Since this functionality is typically network-facing (for example,
+> password logins), limit the number of concurrent invocations.
+
+## Examples
+
+```erlang
+1> crypto:pbkdf2_hmac(sha256, <<"password">>, <<"salt">>, 1, 16).
+<<18,15,182,207,252,248,179,44,67,231,34,82,86,196,248,55>>
+```
 """.
--doc(#{group => <<"Engine API">>,since => <<"OTP 24.2">>}).
+-doc(#{group => <<"KDF API">>,since => <<"OTP 24.2">>}).
 -spec pbkdf2_hmac(Digest, Pass, Salt, Iter, KeyLen) -> Result
           when Digest :: sha | sha224 | sha256 | sha384 | sha512 | sha512_224 | sha512_256,
                Pass :: binary(),
@@ -1020,6 +1118,104 @@ pbkdf2_hmac(Digest, Pass, Salt, Iter, KeyLen) ->
     ?nif_call(pbkdf2_hmac_nif(Digest, Pass, Salt, Iter, KeyLen)).
 
 pbkdf2_hmac_nif(_, _, _, _, _) -> ?nif_stub.
+
+-doc """
+Derive a key of `KeyLen` bytes from the input keying material `KeyMaterial`
+using the key derivation function `Type`.
+
+`KeyMaterial` is the secret input of the KDF: the password for the
+password-based functions (`argon2*`, `scrypt`, `pbkdf2`), the input
+keying material (or pseudorandom key in `expand_only` mode) for `hkdf`,
+and the shared secret for `sskdf`.
+
+Requires OpenSSL 3.0 or later; the argon2 functions require OpenSSL 3.2 or
+later. Use [`supports(kdfs)`](`supports/1`) to check availability at runtime.
+
+Uses the [3-tuple style](`m:crypto#error_3tup`) for error handling; an
+unavailable KDF raises a `notsup` exception.
+
+The options for each `Type` are:
+
+- **`argon2id`, `argon2i`, `argon2d`** - The Argon2 password hashing
+  functions of [RFC 9106](https://www.rfc-editor.org/rfc/rfc9106).
+  `argon2id` is the recommended variant.
+
+  Required: `salt` (a binary), `memory` (memory cost in KiB),
+  `iterations` (passes), `parallelism` (lanes) (positive integers).
+  Optional: `secret` (key/pepper), `ad` (associated data) (binaries).
+
+  RFC 9106 recommends `memory => 2097152, iterations => 1, parallelism => 4`
+  (2 GiB) as its first choice. For memory-constrained environments, its second
+  recommendation is `memory => 65536, iterations => 3, parallelism => 4`
+  (64 MiB).
+
+- **`hkdf`** - HMAC-based extract-and-expand key derivation of
+  [RFC 5869](https://www.rfc-editor.org/rfc/rfc5869).
+
+  Required: `digest` (a hash algorithm atom, for example `sha256`).
+  Optional: `salt`, `info` (binaries) and `mode`
+  (`extract_and_expand` (default), `extract_only` or `expand_only`).
+  With `extract_only`, `KeyLen` must equal the digest output size.
+
+- **`sskdf`** - The single-step (Concatenation) key derivation function of
+  [NIST SP 800-56C](https://doi.org/10.6028/NIST.SP.800-56Cr2).
+  `KeyMaterial` is the shared secret.
+
+  Required: `digest` (a hash algorithm atom, for example `sha256`).
+  Optional: `info` (the `FixedInfo`/`OtherInfo` binary) and `mac`, which
+  selects the auxiliary function. By default the digest is used directly as a
+  hash; with `mac => hmac` the auxiliary function is HMAC keyed by `salt`
+  (an optional binary), using `digest` as the underlying hash.
+
+- **`scrypt`** - The scrypt password-based key derivation function of
+  [RFC 7914](https://www.rfc-editor.org/rfc/rfc7914).
+
+  Required: `salt` (a binary), `n` (CPU/memory cost, a power
+  of two), `r` (block size), `p` (parallelization) (positive integers).
+  Optional: `maxmem` (memory limit in bytes; the cryptolib default is
+  `1074790400`, that is 1025 MiB).
+
+- **`pbkdf2`** - PKCS #5 password-based key derivation function 2 of
+  [RFC 8018](https://www.rfc-editor.org/rfc/rfc8018).
+
+  Required: `digest`, `salt`, `iterations`.
+  See also `pbkdf2_hmac/5`, which also works with cryptolibs older
+  than OpenSSL 3.0.
+
+> #### Note {: .info }
+>
+> The password-hashing functions (`argon2*`, `scrypt`, `pbkdf2`) are
+> deliberately expensive and can delay other work in the system. Since this
+> functionality is typically network-facing (for example, password logins),
+> limit the number of concurrent invocations. The `hkdf` and `sskdf`
+> functions are inexpensive and are not affected.
+
+## Examples
+
+In production derive a fresh random `salt` per password with
+[`strong_rand_bytes/1`](`strong_rand_bytes/1`) and store it with the key:
+
+```erlang
+1> Key = crypto:kdf(scrypt, <<"pleaseletmein">>, 64,
+                    #{salt => <<"SodiumChloride">>, n => 16384, r => 8, p => 1}),
+   binary:encode_hex(Key, lowercase).
+<<"7023bdcb3afd7348461c06cd81fd38eb"
+  "fda8fbba904f8e3ea9b543f6545da1f2"
+  "d5432955613f0fcf62d49705242a9af9"
+  "e61e85dc0d651e40dfcf017b45575887">>
+```
+""".
+-doc(#{group => <<"KDF API">>,
+       since => <<"OTP 30.0">>}).
+-spec kdf(Type, KeyMaterial, KeyLen, Options) -> binary()
+              when Type        :: kdf(),
+                   KeyMaterial :: binary(),
+                   KeyLen      :: pos_integer(),
+                   Options     :: kdf_opts().
+kdf(Type, KeyMaterial, KeyLen, Options) ->
+    ?nif_call(kdf_nif(Type, KeyMaterial, KeyLen, Options)).
+
+kdf_nif(_, _, _, _) -> ?nif_stub.
 
 %%%================================================================
 %%%
@@ -1039,6 +1235,14 @@ Returns a map with information about block_size, size and possibly other
 properties of the hash algorithm in question.
 
 For a list of supported hash algorithms, see [supports(hashs)](`supports/1`).
+
+
+## Examples
+
+```erlang
+1> crypto:hash_info(sha256).
+#{size => 32,type => 672,block_size => 64}
+```
 """.
 -doc(#{group => <<"Utility Functions">>,
        since => <<"OTP 22.0">>}).
@@ -1057,6 +1261,15 @@ Compute a message digest.
 Argument `Type` is the digest type and argument `Data` is the full message.
 
 Uses the [3-tuple style](`m:crypto#error_3tup`) for error handling.
+
+
+## Examples
+
+```erlang
+1> crypto:hash(sha256, <<"abc">>).
+<<186,120,22,191,143,1,207,234,65,65,64,222,93,174,34,35,176,3,97,
+  163,150,23,122,156,180,16,255,97,242,0,21,173>>
+```
 """.
 -doc(#{group => <<"Hash API">>,
        since => <<"OTP R15B02">>}).
@@ -1078,6 +1291,21 @@ Uses the [3-tuple style](`m:crypto#error_3tup`) for error handling.
 
 May raise exception `error:notsup` in case the chosen `Type` is not supported by
 the underlying libcrypto implementation.
+
+## Examples
+
+The supported XOF algorithms can vary with the linked libcrypto version. The example uses
+[`supports(hashs)`](`supports/1`) to check for `shake128` or `shake256` before
+demonstrating this function. The function will print the XOF hash (1 character,
+because of the 8 in the arguments) and output `ok`.
+
+```erlang
+1> S = <<"abc">>.
+2> Xofs = [io:format("XOF hash of '~s' with ~s: ~s\n", [S, Alg, crypto:hash_xof(Alg, S, 8)])
+   || Alg <- [shake128, shake256], lists:member(Alg, crypto:supports(hashs))],
+   ok.
+ok
+```
 """.
 -doc(#{group => <<"Hash API">>,
        since => <<"OTP 26.0">>}).
@@ -1099,6 +1327,17 @@ Argument `Type` determines which digest to use. The returned state should be
 used as argument to `hash_update/2`.
 
 Uses the [3-tuple style](`m:crypto#error_3tup`) for error handling.
+
+
+## Examples
+
+```erlang
+1> S0 = crypto:hash_init(sha256),
+   S1 = crypto:hash_update(S0, <<"abc">>),
+   crypto:hash_final(S1).
+<<186,120,22,191,143,1,207,234,65,65,64,222,93,174,34,35,176,3,97,
+  163,150,23,122,156,180,16,255,97,242,0,21,173>>
+```
 """.
 -doc(#{group => <<"Hash API">>,
        since => <<"OTP R15B02">>}).
@@ -1119,6 +1358,11 @@ Returns `NewState` that must be passed into the next call to `hash_update/2` or
 `hash_final/1`.
 
 Uses the [3-tuple style](`m:crypto#error_3tup`) for error handling.
+
+
+## Examples
+
+See `hash_init/1` for examples on how to use this function.
 """.
 -doc(#{group => <<"Hash API">>,
        since => <<"OTP R15B02">>}).
@@ -1138,6 +1382,11 @@ Argument `State` as returned from the last call to
 the type of hash function used to generate it.
 
 Uses the [3-tuple style](`m:crypto#error_3tup`) for error handling.
+
+
+## Examples
+
+See `hash_init/1` for examples on how to use this function.
 """.
 -doc(#{group => <<"Hash API">>,
        since => <<"OTP R15B02">>}).
@@ -1160,7 +1409,7 @@ hash_final_xof(State, Length) ->
 %%%================================================================
 
 -doc(#{group => <<"Digests and hash">>}).
--type hmac_hash_algorithm() ::  sha1() | sha2() | sha3() | sm3 | compatibility_only_hash().
+-type hmac_hash_algorithm() ::  sha1() | sha2() | sha3() | blake2() | sm3 | compatibility_only_hash().
 
 -doc(#{group => <<"Digests and hash">>}).
 -type cmac_cipher_algorithm() :: aes_128_cbc    | aes_192_cbc    | aes_256_cbc    | aes_cbc
@@ -1169,24 +1418,80 @@ hash_final_xof(State, Length) ->
                                | rc2_cbc
                                  .
 
+-doc """
+Options controlling the `siphash` MAC, used as the `SubType` argument.
+
+- `size` - output size in bytes, either `8` or `16`. Defaults to `16`.
+- `c_rounds` - number of SipHash compression rounds, in the range `1..16`.
+  Defaults to `2`.
+- `d_rounds` - number of SipHash finalization rounds, in the range `1..16`.
+  Defaults to `4`.
+
+The defaults correspond to SipHash-2-4 with a 16 byte output. An empty map
+`#{}` (or `undefined`) selects all defaults; any subset of the keys may be
+given to override individual parameters. The round counts are capped (well
+above the strongest standard variant, SipHash-4-8) so that a single call
+cannot monopolise a scheduler.
+""".
+-doc(#{group => <<"MAC API">>}).
+-type siphash_options() :: #{size => 8 | 16,
+                             c_rounds => 1..16,
+                             d_rounds => 1..16}.
+
+-doc """
+Options for the keyed `blake2b` and `blake2s` MACs, used as the `SubType`
+argument.
+
+- `size` - output size in bytes, in the range `1..64` for `blake2b` and `1..32`
+  for `blake2s`. Defaults to the maximum.
+- `salt` - a binary of at most 16 bytes for `blake2b` and 8 bytes for `blake2s`.
+  Shorter values are padded with zeros. Defaults to all zeros.
+- `personalization` - a binary with the same length limits and padding as
+  `salt`. Defaults to all zeros.
+
+The output size is a BLAKE2 parameter, so for example a 32 byte `blake2b` MAC is
+_not_ the first 32 bytes of the 64 byte one. Use `size` instead of `macN/5` when
+a protocol specifies the BLAKE2 output length. An empty map `#{}` (or
+`undefined`) selects the defaults.
+""".
+-doc(#{group => <<"MAC API">>,
+       since => <<"OTP 30.0">>}).
+-type blake2_mac_options() :: #{size => 1..64,
+                                salt => binary(),
+                                personalization => binary()}.
+
 %%%----------------------------------------------------------------
 %%% Calculate MAC for the whole text at once
 
 -doc """
-Compute a `poly1305` MAC (Message Authentication Code).
+Compute a `poly1305`, `siphash`, `blake2b`, or `blake2s` MAC (Message
+Authentication Code).
 
-Same as [`mac(Type, undefined, Key, Data)`](`mac/4`).
+For `poly1305` this is the same as [`mac(poly1305, undefined, Key, Data)`](`mac/4`).
+For `siphash` this is the same as [`mac(siphash, #{}, Key, Data)`](`mac/4`), i.e.
+SipHash-2-4 with a 16 byte output; use [`mac/4`](`mac/4`) with a
+[`t:siphash_options/0`](`t:siphash_options/0`) map to configure the rounds or
+output size. For `blake2b` and `blake2s` this is keyed BLAKE2 with the full
+64 or 32 byte output; use [`mac/4`](`mac/4`) with a
+[`t:blake2_mac_options/0`](`t:blake2_mac_options/0`) map to set the size, salt,
+or personalization.
+
+The MAC types `blake2b` and `blake2s` are supported since OTP 30.0.
 
 Uses the [3-tuple style](`m:crypto#error_3tup`) for error handling.
 """.
 -doc(#{group => <<"MAC API">>,
        since => <<"OTP 22.1">>}).
--spec mac(Type :: poly1305, Key, Data) -> Mac
-                     when Key :: iodata(),
+-spec mac(Type, Key, Data) -> Mac
+                     when Type :: poly1305 | siphash | blake2(),
+                          Key :: iodata(),
                           Data :: iodata(),
                           Mac :: binary().
 
-mac(poly1305, Key, Data) -> mac(poly1305, undefined, Key, Data).
+mac(poly1305, Key, Data) -> mac(poly1305, undefined, Key, Data);
+mac(siphash, Key, Data) -> mac(siphash, #{}, Key, Data);
+mac(blake2b, Key, Data) -> mac(blake2b, #{}, Key, Data);
+mac(blake2s, Key, Data) -> mac(blake2s, #{}, Key, Data).
 
 
 -doc """
@@ -1203,10 +1508,21 @@ Argument `Type` is the type of MAC and `Data` is the full message.
 - For `poly1305` it should be set to `undefined` or the [mac/2](`mac_init/2`)
   function could be used instead, see
   [Algorithm Details](algorithm_details.md#poly1305) in the User's Guide.
+- For `siphash` it is a [`t:siphash_options/0`](`t:siphash_options/0`) map (or
+  `undefined` / `#{}` for the defaults), selecting the output size and the
+  number of rounds, see [Algorithm Details](algorithm_details.md#siphash) in the
+  User's Guide.
+- For `blake2b` and `blake2s` (keyed BLAKE2) it is a
+  [`t:blake2_mac_options/0`](`t:blake2_mac_options/0`) map (or `undefined` /
+  `#{}` for the defaults), selecting the output size, salt, and
+  personalization, see
+  [Algorithm Details](algorithm_details.md#keyed-blake2) in the User's Guide.
 
 `Key` is the authentication key with a length according to the `Type` and
 `SubType`. The key length could be found with the `hash_info/1` (`hmac`) for and
 `cipher_info/1` (`cmac`) functions. For `poly1305` the key length is 32 bytes.
+For `siphash` the key length is 16 bytes. For `blake2b` it is 1 to 64 bytes and
+for `blake2s` 1 to 32 bytes.
 Note that the cryptographic quality of the key is not checked.
 
 The `Mac` result will have a default length depending on the `Type` and
@@ -1216,12 +1532,21 @@ default length is documented in
 the User's Guide.
 
 Uses the [3-tuple style](`m:crypto#error_3tup`) for error handling.
+
+
+## Examples
+
+```erlang
+1> crypto:mac(hmac, sha256, <<"key">>, <<"data">>).
+<<80,49,254,61,152,156,109,21,55,160,19,250,110,115,157,162,52,99,253,
+  174,195,183,1,55,216,40,227,106,206,34,27,208>>
+```
 """.
 -doc(#{group => <<"MAC API">>,
        since => <<"OTP 22.1">>}).
 -spec mac(Type, SubType, Key, Data) -> Mac
-                     when Type :: hmac | cmac | poly1305,
-                          SubType :: hmac_hash_algorithm() | cmac_cipher_algorithm() | undefined,
+                     when Type :: hmac | cmac | poly1305 | siphash | blake2(),
+                          SubType :: hmac_hash_algorithm() | cmac_cipher_algorithm() | siphash_options() | blake2_mac_options() | undefined,
                           Key :: iodata(),
                           Data :: iodata(),
                           Mac :: binary().
@@ -1232,16 +1557,21 @@ mac(Type, SubType, Key0, Data) ->
 
 
 -doc """
-Compute a `poly1305` MAC (Message Authentication Code) with a limited length.
+Compute a `poly1305`, `siphash`, `blake2b`, or `blake2s` MAC (Message
+Authentication Code) with a limited length.
 
-Same as [`macN(Type, undefined, Key, Data, MacLength)`](`macN/5`).
+This is the same as [`macN(Type, undefined, Key, Data, MacLength)`](`macN/5`),
+i.e. the default `SubType` (for `siphash`, SipHash-2-4 with a 16 byte output
+before truncation). Use [`macN/5`](`macN/5`) with a
+[`t:siphash_options/0`](`t:siphash_options/0`) map to configure `siphash`.
 
 Uses the [3-tuple style](`m:crypto#error_3tup`) for error handling.
 """.
 -doc(#{group => <<"MAC API">>,
        since => <<"OTP 22.1">>}).
--spec macN(Type :: poly1305, Key, Data, MacLength) -> Mac
-                     when Key :: iodata(),
+-spec macN(Type, Key, Data, MacLength) -> Mac
+                     when Type :: poly1305 | siphash | blake2(),
+                          Key :: iodata(),
                           Data :: iodata(),
                           Mac :: binary(),
                           MacLength :: pos_integer().
@@ -1261,19 +1591,28 @@ returned hash will have that shorter length instead.
 The max `MacLength` is documented in
 [Algorithm Details](algorithm_details.md#message-authentication-codes-macs) in
 the User's Guide.
+
+
+## Examples
+
+```erlang
+1> crypto:macN(hmac, sha256, <<"key">>, <<"data">>, 4).
+<<80,49,254,61>>
+```
 """.
 -doc(#{group => <<"MAC API">>,
        since => <<"OTP 22.1">>}).
 -spec macN(Type, SubType, Key, Data, MacLength) -> Mac
-                     when Type :: hmac | cmac | poly1305,
-                          SubType :: hmac_hash_algorithm() | cmac_cipher_algorithm() | undefined,
+                     when Type :: hmac | cmac | poly1305 | siphash | blake2(),
+                          SubType :: hmac_hash_algorithm() | cmac_cipher_algorithm() | siphash_options() | blake2_mac_options() | undefined,
                           Key :: iodata(),
                           Data :: iodata(),
                           Mac :: binary(),
                           MacLength :: pos_integer().
 
 macN(Type, SubType, Key, Data, MacLength) ->
-    erlang:binary_part(mac(Type,SubType,Key,Data), 0, MacLength).
+    Mac = mac(Type, SubType, Key, Data),
+    erlang:binary_part(Mac, 0, min(MacLength, byte_size(Mac))).
 
 
 %%%----------------------------------------------------------------
@@ -1287,19 +1626,32 @@ between function calls.
 -opaque mac_state() :: reference() .
 
 -doc """
-Initialize a state for streaming `poly1305` MAC calculation.
+Initialize a state for streaming `poly1305`, `siphash`, `blake2b`, or `blake2s`
+MAC calculation.
 
-Same as [`mac_init(Type, undefined, Key)`](`mac_init/3`).
+For `poly1305` this is the same as [`mac_init(poly1305, undefined, Key)`](`mac_init/3`).
+For `siphash` this is the same as [`mac_init(siphash, #{}, Key)`](`mac_init/3`),
+i.e. SipHash-2-4 with a 16 byte output; use [`mac_init/3`](`mac_init/3`) with a
+[`t:siphash_options/0`](`t:siphash_options/0`) map to configure it. For
+`blake2b` and `blake2s` this is the same as
+[`mac_init(Type, #{}, Key)`](`mac_init/3`).
 
 Uses the [3-tuple style](`m:crypto#error_3tup`) for error handling.
 """.
 -doc(#{group => <<"MAC API">>,
        since => <<"OTP 22.1">>}).
--spec mac_init(Type :: poly1305, Key) -> State
-                          when Key :: iodata(),
+-spec mac_init(Type, Key) -> State
+                          when Type :: poly1305 | siphash | blake2(),
+                               Key :: iodata(),
                                State :: mac_state() .
 mac_init(poly1305, Key) ->
-    ?nif_call(mac_init_nif(poly1305, undefined, Key)).
+    ?nif_call(mac_init_nif(poly1305, undefined, Key));
+mac_init(siphash, Key) ->
+    ?nif_call(mac_init_nif(siphash, #{}, Key));
+mac_init(blake2b, Key) ->
+    ?nif_call(mac_init_nif(blake2b, #{}, Key));
+mac_init(blake2s, Key) ->
+    ?nif_call(mac_init_nif(blake2s, #{}, Key)).
 
 
 -doc """
@@ -1316,10 +1668,21 @@ Initialize the state for streaming MAC calculation.
 - For `poly1305` it should be set to `undefined` or the [mac/2](`mac_init/2`)
   function could be used instead, see
   [Algorithm Details](algorithm_details.md#poly1305) in the User's Guide.
+- For `siphash` it is a [`t:siphash_options/0`](`t:siphash_options/0`) map (or
+  `undefined` / `#{}` for the defaults), selecting the output size and the
+  number of rounds, see [Algorithm Details](algorithm_details.md#siphash) in the
+  User's Guide.
+- For `blake2b` and `blake2s` (keyed BLAKE2) it is a
+  [`t:blake2_mac_options/0`](`t:blake2_mac_options/0`) map (or `undefined` /
+  `#{}` for the defaults), selecting the output size, salt, and
+  personalization, see
+  [Algorithm Details](algorithm_details.md#keyed-blake2) in the User's Guide.
 
 `Key` is the authentication key with a length according to the `Type` and
 `SubType`. The key length could be found with the `hash_info/1` (`hmac`) for and
 `cipher_info/1` (`cmac`) functions. For `poly1305` the key length is 32 bytes.
+For `siphash` the key length is 16 bytes. For `blake2b` it is 1 to 64 bytes and
+for `blake2s` 1 to 32 bytes.
 Note that the cryptographic quality of the key is not checked.
 
 The returned `State` should be used in one or more subsequent calls to
@@ -1330,12 +1693,22 @@ Uses the [3-tuple style](`m:crypto#error_3tup`) for error handling.
 
 See
 [examples in the User's Guide.](new_api.md#example-of-mac_init-mac_update-and-mac_final)
+
+
+## Examples
+
+```erlang
+1> S0 = crypto:mac_init(hmac, sha256, <<"key">>),
+   S1 = crypto:mac_update(S0, <<"data">>),
+   crypto:mac_finalN(S1, 4).
+<<80,49,254,61>>
+```
 """.
 -doc(#{group => <<"MAC API">>,
        since => <<"OTP 22.1">>}).
 -spec mac_init(Type, SubType, Key) -> State
-                          when Type :: hmac | cmac | poly1305,
-                               SubType :: hmac_hash_algorithm() | cmac_cipher_algorithm() | undefined,
+                          when Type :: hmac | cmac | poly1305 | siphash | blake2(),
+                               SubType :: hmac_hash_algorithm() | cmac_cipher_algorithm() | siphash_options() | blake2_mac_options() | undefined,
                                Key :: iodata(),
                                State :: mac_state() .
 mac_init(Type, SubType, Key0) ->
@@ -1356,6 +1729,11 @@ internal state. Hence, it is not possible to branch off a data stream by reusing
 old states.
 
 Uses the [3-tuple style](`m:crypto#error_3tup`) for error handling.
+
+
+## Examples
+
+See `mac_init/2` for examples on how to use this function.
 """.
 -doc(#{group => <<"MAC API">>,
        since => <<"OTP 22.1">>}).
@@ -1404,6 +1782,11 @@ The max `MacLength` is documented in
 the User's Guide.
 
 Uses the [3-tuple style](`m:crypto#error_3tup`) for error handling.
+
+
+## Examples
+
+See `mac_init/2` for examples on how to use this function.
 """.
 -doc(#{group => <<"MAC API">>,
        since => <<"OTP 22.1">>}).
@@ -1453,6 +1836,15 @@ support and possibly other properties of the cipher algorithm in question.
 
 For a list of supported cipher algorithms, see
 [supports(ciphers)](`supports/1`).
+
+
+## Examples
+
+```erlang
+1> crypto:cipher_info(aes_128_ctr).
+#{type => undefined,mode => ctr_mode,block_size => 1,iv_length => 16,
+  key_length => 16,prop_aead => false}
+```
 """.
 -doc(#{group => <<"Utility Functions">>,
        since => <<"OTP 22.0">>}).
@@ -1553,6 +1945,15 @@ Equivalent to the call
 intended for ciphers without an IV (nounce).
 
 Uses the [3-tuple style](`m:crypto#error_3tup`) for error handling.
+
+
+## Examples
+
+```erlang
+1> S = crypto:crypto_init(aes_128_ecb, <<0:128>>, true),
+   crypto:crypto_update(S, <<0:128>>).
+<<102,233,75,212,239,138,44,59,136,76,250,89,202,52,43,46>>
+```
 """.
 -doc(#{group => <<"Cipher API">>,
        since => <<"OTP 22.0">>}).
@@ -1602,6 +2003,15 @@ Uses the [3-tuple style](`m:crypto#error_3tup`) for error handling.
 
 See
 [examples in the User's Guide.](new_api.md#examples-of-crypto_init-4-and-crypto_update-2)
+
+
+## Examples
+
+```erlang
+1> S = crypto:crypto_init(aes_128_ctr, <<0:128>>, <<0:128>>, true),
+   crypto:crypto_update(S, <<0:32>>).
+<<102,233,75,212>>
+```
 """.
 -doc(#{group => <<"Cipher API">>,
        since => <<"OTP 22.0">>}).
@@ -1633,6 +2043,11 @@ Uses the [3-tuple style](`m:crypto#error_3tup`) for error handling.
 
 See
 [examples in the User's Guide.](new_api.md#examples-of-crypto_init-4-and-crypto_update-2)
+
+
+## Examples
+
+See `crypto_init/4` for examples on how to use this function.
 """.
 -doc(#{group => <<"Cipher API">>,
        since => <<"OTP 22.0">>}).
@@ -1687,6 +2102,16 @@ The information returned is a map, which currently contains at least:
 - **`encrypt`** - Is `true` if encryption is performed. It is `false` otherwise.
 
 Uses the [3-tuple style](`m:crypto#error_3tup`) for error handling.
+
+
+## Examples
+
+```erlang
+1> S = crypto:crypto_init(aes_128_ctr, <<0:128>>, <<0:128>>, true),
+   crypto:crypto_update(S, <<0:32>>),
+   crypto:crypto_get_data(S).
+#{size => 4,encrypt => true,padding_size => -1,padding_type => undefined}
+```
 """.
 -doc(#{group => <<"Cipher API">>,
        since => <<"OTP 23.0">>}).
@@ -1708,6 +2133,14 @@ Do a complete encrypt or decrypt of the full text.
 As `crypto_one_time/5` but for ciphers without IVs.
 
 Uses the [3-tuple style](`m:crypto#error_3tup`) for error handling.
+
+
+## Examples
+
+```erlang
+1> crypto:crypto_one_time(aes_128_ecb, <<0:128>>, <<0:128>>, true).
+<<102,233,75,212,239,138,44,59,136,76,250,89,202,52,43,46>>
+```
 """.
 -doc(#{group => <<"Cipher API">>,
        since => <<"OTP 22.0">>}).
@@ -1737,6 +2170,14 @@ For encryption, set the `FlagOrOptions` to `true`. For decryption, set it to
 Uses the [3-tuple style](`m:crypto#error_3tup`) for error handling.
 
 See [examples in the User's Guide.](new_api.md#example-of-crypto_one_time-5)
+
+
+## Examples
+
+```erlang
+1> crypto:crypto_one_time(aes_128_ctr, <<0:128>>, <<0:128>>, <<0:32>>, true).
+<<102,233,75,212>>
+```
 """.
 -doc(#{group => <<"Cipher API">>,
        since => <<"OTP 22.0">>}).
@@ -1762,6 +2203,14 @@ with the default tag length.
 Equivalent to
 `crypto_one_time_aead(Cipher, Key, IV, InText, AAD, TagLength, true)`
 where `TagLength` is the default tag length for the given `Cipher`.
+
+
+## Examples
+
+```erlang
+1> crypto:crypto_one_time_aead(aes_128_gcm, <<0:128>>, <<0:96>>, <<"abc">>, <<"aad">>, true).
+{<<98,234,185>>,<<88,198,190,128,13,104,95,237,144,165,63,181,213,115,99,216>>}
+```
 """.
 -doc(#{group => <<"Cipher API">>,
        since => <<"OTP 22.0">>}).
@@ -1810,6 +2259,15 @@ Uses the [3-tuple style](`m:crypto#error_3tup`) for error handling.
 
 See
 [examples in the User's Guide.](new_api.md#example-of-crypto_one_time_aead-6)
+
+
+## Examples
+
+```erlang
+1> {CipherText, Tag} = crypto:crypto_one_time_aead(aes_128_gcm, <<0:128>>, <<0:96>>, <<"abc">>, <<"aad">>, true),
+   crypto:crypto_one_time_aead(aes_128_gcm, <<0:128>>, <<0:96>>, CipherText, <<"aad">>, Tag, false).
+<<"abc">>
+```
 """.
 -doc(#{group => <<"Cipher API">>,
        since => <<"OTP 22.0">>}).
@@ -1860,6 +2318,15 @@ Initializes AEAD cipher.
 Similar to 'crypto_one_time_aead/7' but only does the initialization part,
 returns a handle that can be used with 'crypto_one_time_aead/4' serveral times.
 
+
+
+## Examples
+
+```erlang
+1> S = crypto:crypto_one_time_aead_init(aes_128_gcm, <<0:128>>, 16, true),
+   crypto:crypto_one_time_aead(S, <<0:96>>, <<"abc">>, <<"aad">>).
+<<98,234,185,88,198,190,128,13,104,95,237,144,165,63,181,213,115,99,216>>
+```
 """).
 -doc(#{group => <<"Cipher API">>,
        since => <<"OTP 28.0">>}).
@@ -1883,6 +2350,11 @@ Similar to 'crypto_one_time_aead/7' but uses the handle from 'crypto_one_time_ae
 
 Appends the tag of the specified 'TagLength' to the end of the encrypted data, when doing encryption.
 Strips the tag from the end of 'InText' and verifies it when doing decryption.
+
+
+## Examples
+
+See `crypto_one_time_aead_init/4` for examples on how to use this function.
 """).
 -doc(#{group => <<"Cipher API">>,
        since => <<"OTP 28.0">>}).
@@ -2054,6 +2526,13 @@ pseudo-random number generator. `To` must be larger than `From`.
 > Instead, use `strong_rand_range(To - From) + From`
 >
 > Be aware of the possible `error:low_entropy` exception.
+
+
+## Examples
+
+```erlang
+1> crypto:rand_uniform(0, 10).
+```
 """.
 -spec rand_uniform(crypto_integer(), crypto_integer()) ->
 			  crypto_integer().
@@ -2119,6 +2598,14 @@ in a `binary/0`, the return value is a non-negative integer in a `binary/0`.
 
 May raise exception `error:low_entropy` in case the random generator failed due
 to lack of secure "randomness".
+
+
+## Examples
+
+```erlang
+1> crypto:strong_rand_range(10).
+2> crypto:strong_rand_range(<<10>>).
+```
 """.
 -spec strong_rand_range(Range :: pos_integer()) -> N :: non_neg_integer();
                        (Range :: binary()) ->      N :: binary().
@@ -2207,11 +2694,11 @@ which when used by the `m:rand` functions produce
 This generator also implements generating bytes efficiently
 (based on OpenSSL's `RAND_bytes` function).
 See `rand:bytes_s/2` and `strong_rand_bytes/1`.
-*Since OTP @OTP-19882@*.
+*Since OTP 29.0*.
 
 #### _Example_
 
-``` erlang
+```erlang
 S0 = crypto:rand_seed_s(),
 {RandomInteger, S1} = rand:uniform_s(1000, S0).
 ```
@@ -2335,7 +2822,7 @@ for uniform integers and floats.
 
 The generator also implements generating bytes efficiently
 with OpenSSL's `RAND_bytes`, just like `strong_rand_bytes/1`.
-See also `rand:bytes_s/2`.  *Since OTP @OTP-19882@*.
+See also `rand:bytes_s/2`.  *Since OTP 29.0*.
 
 Because the OpenSSL library is called for every request,
 this generator has got a very small generator state, but a large
@@ -2355,7 +2842,7 @@ Then 56 bit numbers are extracted from the cache, which makes operations
 in module `m:rand` fast on 64 bit machines.
 
 The generator also implements extracting bytes efficiently.
-See also `rand:bytes_s/2`.  *Since OTP @OTP-19882@*.
+See also `rand:bytes_s/2`.  *Since OTP 29.0*.
 
 Caching random data improves *amortized* performance a lot
 so for numbers it becomes less than a factor 2 slower than
@@ -2545,7 +3032,7 @@ is faster, for larger numbers of bytes significantly faster,
 but cannot be used to reproduce a sequence.  Another alternative
 is `Alg = crypto_prng1` that follows here.
 
-#### With `Alg = crypto_prng1` *Since OTP @OTP-19882@*.
+#### With `Alg = crypto_prng1` *Since OTP 29.0*.
 
 The created generator uses a stream cipher to encrypt data blocks of zeros,
 which effectively results in the stream cipher's key stream as binary data.
@@ -2976,6 +3463,8 @@ jump_iv(<<X, Rest/binary>>, JumpIV) ->
 -type pk_sign_verify_algs() :: rsa | dss | ecdsa | eddsa | mldsa() | slh_dsa().
 -type mldsa() :: mldsa44 | mldsa65 | mldsa87.
 -type mldsa_private() :: {seed | expandedkey, binary()}.
+-type mldsa_expanded_key() :: binary().
+-type mldsa_keygen_private() :: mldsa_expanded_key() | {seed, binary()}.
 -type mldsa_public() :: binary().
 -type slh_dsa() :: slh_dsa_shake_128s | slh_dsa_shake_128f | slh_dsa_sha2_128s | slh_dsa_sha2_128f
                  | slh_dsa_shake_192s | slh_dsa_shake_192f | slh_dsa_sha2_192s | slh_dsa_sha2_192f
@@ -2983,15 +3472,47 @@ jump_iv(<<X, Rest/binary>>, JumpIV) ->
 -type slh_dsa_private() :: binary().
 -type slh_dsa_public() :: binary().
 
--doc(#{group => <<"Public Key Sign and Verify">>,
-       equiv => rsa_sign_verify_padding()}).
--type pk_sign_verify_opts() :: [ rsa_sign_verify_opt() ] .
+-doc """
+Options for `sign/5` and `verify/6`.
+
+Which options are accepted depends on `Algorithm`:
+
+- `rsa` - see `t:rsa_sign_verify_opt/0`.
+- [ML-DSA](`t:mldsa/0`) and [SLH-DSA](`t:slh_dsa/0`) - see
+  `t:pqc_sign_verify_opt/0`.
+
+Passing a non-empty option list for any other algorithm raises a `badarg`
+exception.
+""".
+-doc(#{group => <<"Public Key Sign and Verify">>}).
+-type pk_sign_verify_opts() :: [rsa_sign_verify_opt()
+                               | pqc_sign_verify_opt()].
 
 -doc(#{group => <<"Public Key Sign and Verify">>,
        equiv => rsa_sign_verify_padding()}).
 -type rsa_sign_verify_opt() :: {rsa_padding, rsa_sign_verify_padding()}
                              | {rsa_pss_saltlen, integer()}
                              | {rsa_mgf1_md, sha2()}.
+
+-doc """
+Options for ML-DSA (`t:mldsa/0`) and SLH-DSA (`t:slh_dsa/0`) sign and verify.
+
+- **`{context_string, Context}`** - The context string `ctx` defined in
+  [FIPS 204](https://csrc.nist.gov/pubs/fips/204/final) (ML-DSA) and
+  [FIPS 205](https://csrc.nist.gov/pubs/fips/205/final) (SLH-DSA). It binds
+  the signature to an application-specific domain, so a signature created
+  with one context does not verify with another.
+
+  `Context` must be a binary of at most 255 bytes, otherwise a `badarg`
+  exception is raised. The same `Context` must be given to `verify/6` as was
+  given to `sign/5`. An empty binary is equivalent to not giving the option.
+
+  The context is used by the "pure" signature variants, see `sign/5`.
+
+*Since OTP 29.2*.
+""".
+-doc(#{group => <<"Public Key Sign and Verify">>}).
+-type pqc_sign_verify_opt() :: {context_string, binary()}.
 
 -doc """
 Options for sign and verify.
@@ -3044,9 +3565,27 @@ value of "cleartext" i.e. the digest (plaintext).
 
 Algorithm `dss` can only be used together with digest type `sha`.
 
+ML-DSA (`t:mldsa/0`) and SLH-DSA (`t:slh_dsa/0`) signatures are created with
+the "pure" variants of [FIPS 204](https://csrc.nist.gov/pubs/fips/204/final)
+and [FIPS 205](https://csrc.nist.gov/pubs/fips/205/final), not with the
+pre-hash variants HashML-DSA and HashSLH-DSA. Use digest type `none` for these
+algorithms. With any other digest type the message is first hashed and the
+digest is then signed with the pure variant, which does not interoperate with
+HashML-DSA or HashSLH-DSA.
+
 Uses the [3-tuple style](`m:crypto#error_3tup`) for error handling.
 
 See also `public_key:sign/3`.
+
+
+## Examples
+
+```erlang
+1> {PublicKey, PrivateKey} = crypto:generate_key(rsa, {512, 65537}),
+   Signature = crypto:sign(rsa, sha256, <<"abc">>, PrivateKey, []),
+   crypto:verify(rsa, sha256, <<"abc">>, Signature, PublicKey, []).
+true
+```
 """.
 -doc(#{group => <<"Sign/Verify API">>,
        since => <<"OTP 20.1">>}).
@@ -3136,9 +3675,16 @@ value of "cleartext" i.e. the digest (plaintext).
 
 Algorithm `dss` can only be used together with digest type `sha`.
 
+For ML-DSA and SLH-DSA, see `sign/5` about pure and pre-hash variants.
+
 Uses the [3-tuple style](`m:crypto#error_3tup`) for error handling.
 
 See also `public_key:verify/4`.
+
+
+## Examples
+
+See `sign/5` for examples on how to use this function.
 """.
 -doc(#{group => <<"Sign/Verify API">>,
        since => <<"OTP 20.1">>}).
@@ -3235,6 +3781,16 @@ Uses the [3-tuple style](`m:crypto#error_3tup`) for error handling.
 >
 > This is a legacy function, for security reasons do not use together with rsa_pkcs1_padding.
 
+
+
+## Examples
+
+```erlang
+1> {PublicKey, PrivateKey} = crypto:generate_key(rsa, {512, 65537}),
+   CipherText = crypto:public_encrypt(rsa, <<"abc">>, PublicKey, rsa_pkcs1_padding),
+   crypto:private_decrypt(rsa, CipherText, PrivateKey, rsa_pkcs1_padding).
+<<"abc">>
+```
 """.
 -doc(#{group => <<"Legacy RSA Encryption API">>,
        since => <<"OTP R16B01">>}).
@@ -3264,6 +3820,11 @@ Uses the [3-tuple style](`m:crypto#error_3tup`) for error handling.
 >
 > This is a legacy function, for security reasons do not use with rsa_pkcs1_padding.
 
+
+
+## Examples
+
+See `public_encrypt/4` for examples on how to use this function.
 """.
 
 -doc(#{group => <<"Legacy RSA Encryption API">>,
@@ -3297,6 +3858,16 @@ Public-key decryption using the private key. See also `crypto:private_decrypt/4`
 > For digital signatures use of [`sign/4`](`sign/4`) together
 > with [`verify/5`](`verify/5`) is the prefered solution.
 
+
+
+## Examples
+
+```erlang
+1> {PublicKey, PrivateKey} = crypto:generate_key(rsa, {512, 65537}),
+   CipherText = crypto:private_encrypt(rsa, <<"abc">>, PrivateKey, rsa_pkcs1_padding),
+   crypto:public_decrypt(rsa, CipherText, PublicKey, rsa_pkcs1_padding).
+<<"abc">>
+```
 """.
 -doc(#{group => <<"Legacy RSA Encryption API">>,
         since => <<"OTP R16B01">>}).
@@ -3328,6 +3899,11 @@ Uses the [3-tuple style](`m:crypto#error_3tup`) for error handling.
 > For digital signatures use of [`verify/5`](`verify/5`) together
 > with [`sign/4`](`sign/4`) is the prefered solution.
 
+
+
+## Examples
+
+See `private_encrypt/4` for examples on how to use this function.
 """.
 -doc(#{group => <<"Legacy RSA Encryption API">>,
        since => <<"OTP R16B01">>}).
@@ -3363,8 +3939,8 @@ pkey_crypt_nif(_Algorithm, _In, _Key, _Options, _IsPrivate, _IsEncrypt) -> ?nif_
 -spec generate_key(Type, Params)
                  -> {PublicKey, PrivKeyOut}
                         when Type :: dh | ecdh | eddh | eddsa | rsa | mldsa() | mlkem512 | mlkem768 | mlkem1024 | slh_dsa() | srp,
-                             PublicKey :: dh_public() | ecdh_public() | rsa_public() | srp_public(),
-                             PrivKeyOut :: dh_private() | ecdh_private() | rsa_private() | {srp_public(),srp_private()},
+                             PublicKey :: dh_public() | ecdh_public() | rsa_public() | mldsa_public() | srp_public(),
+                             PrivKeyOut :: dh_private() | ecdh_private() | rsa_private() | mldsa_expanded_key() | {srp_public(),srp_private()},
                              Params :: dh_params() | ecdh_params() | eddsa_params() | rsa_params() | srp_gen_params() | [].
 generate_key(Type, Params) ->
     generate_key(Type, Params, undefined).
@@ -3388,15 +3964,27 @@ Uses the [3-tuple style](`m:crypto#error_3tup`) for error handling.
 >
 > then the optional key length parameter must be at least 224, 256, 302, 352 and
 > 400 for group sizes of 2048, 3072, 4096, 6144 and 8192, respectively.
+
+
+## Examples
+
+```erlang
+1> crypto:generate_key(ecdh, secp256r1, 1).
+{<<4,107,23,209,242,225,44,66,71,248,188,230,229,99,164,64,242,119,
+   3,125,129,45,235,51,160,244,161,57,69,216,152,194,150,79,227,66,
+   226,254,26,127,155,142,231,235,74,124,15,158,22,43,206,51,87,107,
+   49,94,206,203,182,64,104,55,191,81,245>>,
+ <<0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,1>>}
+```
 """.
 -doc(#{group => <<"Key API">>,
        since => <<"OTP R16B01">>}).
 -spec generate_key(Type, Params, PrivKeyIn)
                  -> {PublicKey, PrivKeyOut}
                         when Type :: dh | ecdh | eddh | eddsa | rsa | mldsa() | mlkem512 | mlkem768 | mlkem1024 | srp | slh_dsa(),
-                             PublicKey :: dh_public() | ecdh_public() | rsa_public() | srp_public(),
-                             PrivKeyIn :: undefined | dh_private() | ecdh_private() | rsa_private() | {srp_public(),srp_private()},
-                             PrivKeyOut :: dh_private() | ecdh_private() | rsa_private() | {srp_public(),srp_private()},
+                             PublicKey :: dh_public() | ecdh_public() | rsa_public() | mldsa_public() | srp_public(),
+                             PrivKeyIn :: undefined | dh_private() | ecdh_private() | rsa_private() | mldsa_keygen_private() | {srp_public(),srp_private()},
+                             PrivKeyOut :: dh_private() | ecdh_private() | rsa_private() | mldsa_expanded_key() | {srp_public(),srp_private()},
                              Params :: dh_params() | ecdh_params() | eddsa_params() | rsa_params() | srp_comp_params() | []
                                        .
 
@@ -3526,6 +4114,17 @@ key.
 See also `public_key:compute_key/2`.
 
 Uses the [3-tuple style](`m:crypto#error_3tup`) for error handling.
+
+
+## Examples
+
+```erlang
+1> {_PublicA, PrivateA} = crypto:generate_key(ecdh, secp256r1, 1),
+   {PublicB, _PrivateB} = crypto:generate_key(ecdh, secp256r1, 2),
+   crypto:compute_key(ecdh, PublicB, PrivateA, secp256r1).
+<<124,242,123,24,141,3,79,126,138,82,56,3,4,181,26,195,192,137,105,226,
+  119,242,27,53,166,11,72,252,71,102,153,120>>
+```
 """.
 -doc(#{group => <<"Key API">>,
        since => <<"OTP R16B01">>}).
@@ -3608,6 +4207,14 @@ evp_compute_key_nif(_Curve, _OthersBin, _MyBin) -> ?nif_stub.
 Perform bit-wise XOR (exclusive or) on the data supplied.
 
 The two byte sequences must be of equal length.
+
+
+## Examples
+
+```erlang
+1> crypto:exor(<<1,2,3>>, <<3,2,1>>).
+<<2,0,2>>
+```
 """.
 -spec exor(iodata(), iodata()) -> binary().
 
@@ -3626,7 +4233,16 @@ exor(Bin1, Bin2) ->
 
 -doc(#{group => <<"Utility Functions">>,
        since => <<"OTP R16B01">>}).
--doc "Compute the function `N^P mod M`.".
+-doc """
+Compute the function `N^P mod M`.
+
+## Examples
+
+```erlang
+1> {crypto:mod_pow(2, 10, 17), crypto:mod_pow(5, 0, 23)}.
+{<<4>>,<<1>>}
+```
+""".
 -spec mod_pow(N, P, M) -> Result when N :: binary() | integer(),
                                       P :: binary() | integer(),
                                       M :: binary() | integer(),
@@ -3688,6 +4304,19 @@ underlying OpenSSL implementation.
 
 See also the chapter [Engine Load](engine_load.md#engine_load) in the User's
 Guide.
+
+
+## Examples
+
+Example will print all supported methods, but if OpenSSL engines feature is disabled, 
+it will print a different message.
+
+```erlang
+1> try crypto:engine_get_all_methods() of 
+       L -> io:format("Supported engine methods: ~p~n", [L]) 
+   catch error:notsup -> io:format("Engine feature is disabled~n", []) end.
+ok
+```
 """.
 -doc(#{group => <<"Engine API">>,since => <<"OTP 20.2">>}).
 -spec engine_get_all_methods() -> Result when Result :: [engine_method_type()].
@@ -3709,7 +4338,7 @@ may also raise the exception `error:notsup` in case there is no engine support
 in the underlying OpenSSL implementation.
 
 See also the chapter [Engine Load](engine_load.md#engine_load) in the User's
-Guide.
+Guide. Crypto Engine was deprecated in OpenSSL 3.0.
 """.
 -doc(#{group => <<"Engine API">>,since => <<"OTP 20.2">>}).
 -spec engine_load(EngineId, PreCmds, PostCmds) ->
@@ -3958,7 +4587,7 @@ See also the chapter [Engine Load](engine_load.md#engine_load) in the User's
 Guide.
 
 May raise exception `error:notsup` in case engine functionality is not supported
-by the underlying OpenSSL implementation.
+by the underlying OpenSSL implementation. Crypto Engine was deprecated in OpenSSL 3.0.
 """.
 -doc(#{group => <<"Engine API">>,since => <<"OTP 20.2">>}).
 -spec engine_list() -> Result when Result :: [EngineId::unicode:chardata()].
@@ -4346,7 +4975,17 @@ ecdh_compute_key_nif(_Others, _Curve, _My) -> ?nif_stub.
 
 -doc(#{group => <<"Utility Functions">>,
        since => <<"OTP 17.0">>}).
--doc "Return all supported named elliptic curves.".
+-doc """
+Return all supported named elliptic curves.
+
+
+## Examples
+
+```erlang
+1> lists:member(secp256r1, crypto:ec_curves()).
+true
+```
+""".
 -spec ec_curves() -> [EllipticCurve] when EllipticCurve :: ec_named_curve()
                                                          | edwards_curve_dh()
                                                          | edwards_curve_ed() .
@@ -4356,7 +4995,17 @@ ec_curves() ->
 
 -doc(#{group => <<"Utility Functions">>,
        since => <<"OTP 17.0">>}).
--doc "Return the defining parameters of a elliptic curve.".
+-doc """
+Return the defining parameters of a elliptic curve.
+
+## Examples
+
+```erlang
+1> element(1, crypto:ec_curve(secp256r1)).
+{prime_field,<<255,255,255,255,0,0,0,1,0,0,0,0,0,0,0,0,0,0,0,0,
+               255,255,255,255,255,255,255,255,255,255,255,255>>}
+```
+""".
 -spec ec_curve(CurveName) -> ExplicitCurve when CurveName :: ec_named_curve(),
                                                 ExplicitCurve :: ec_explicit_curve() .
 ec_curve(X) ->
@@ -4446,6 +5095,14 @@ Compare two binaries in constant time, such as results of HMAC computations.
 Returns true if the binaries are identical, false if they are of the same length
 but not identical. The function raises an `error:badarg` exception if the
 binaries are of different size.
+
+
+## Examples
+
+```erlang
+1> {crypto:hash_equals(<<1,2>>, <<1,2>>), crypto:hash_equals(<<1,2>>, <<1,3>>)}.
+{true,false}
+```
 """.
 -doc(#{group => <<"Utility Functions">>, since => <<"OTP 25.0">>}).
 -spec hash_equals(BinA, BinB) -> Result
@@ -4461,25 +5118,30 @@ hash_algorithms() -> ?nif_stub.
 pubkey_algorithms() -> ?nif_stub.
 cipher_algorithms() -> ?nif_stub.
 kem_algorithms_nif() -> ?nif_stub.
+kdf_algorithms() -> ?nif_stub.
 mac_algorithms() -> ?nif_stub.
 curve_algorithms() -> ?nif_stub.
 rsa_opts_algorithms() -> ?nif_stub.
 
 
 int_to_bin(X) when X < 0 -> int_to_bin_neg(X, []);
-int_to_bin(X) -> int_to_bin_pos(X, []).
-
-int_to_bin_pos(0,Ds=[_|_]) ->
-    list_to_binary(Ds);
-int_to_bin_pos(X,Ds) ->
-    int_to_bin_pos(X bsr 8, [(X band 255)|Ds]).
+int_to_bin(X) -> binary:encode_unsigned(X).
 
 int_to_bin_neg(-1, Ds=[MSB|_]) when MSB >= 16#80 ->
     list_to_binary(Ds);
 int_to_bin_neg(X,Ds) ->
     int_to_bin_neg(X bsr 8, [(X band 255)|Ds]).
 
--doc "Convert binary representation, of an integer, to an Erlang integer.".
+-doc """
+Convert binary representation, of an integer, to an Erlang integer.
+
+## Examples
+
+```erlang
+1> {crypto:bytes_to_integer(<<1,0>>), crypto:bytes_to_integer(<<255>>)}.
+{256,255}
+```
+""".
 -doc(#{group => <<"Utility Functions">>,
        since => <<"OTP R16B01">>}).
 -spec bytes_to_integer(binary()) -> integer() .
@@ -4548,7 +5210,7 @@ mpint_neg(X) ->
     <<?UINT32(Sz), Bin/binary>>.
 
 mpint_pos(X) ->
-    Bin = int_to_bin_pos(X, []),
+    Bin = binary:encode_unsigned(X),
     <<MSB,_/binary>> = Bin,
     Sz = byte_size(Bin),
     if MSB band 16#80 == 16#80 ->

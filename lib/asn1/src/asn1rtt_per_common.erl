@@ -3,7 +3,7 @@
 %%
 %% SPDX-License-Identifier: Apache-2.0
 %%
-%% Copyright Ericsson AB 2012-2025. All Rights Reserved.
+%% Copyright Ericsson AB 2012-2026. All Rights Reserved.
 %%
 %% Licensed under the Apache License, Version 2.0 (the "License");
 %% you may not use this file except in compliance with the License.
@@ -92,7 +92,7 @@ decode_big_chars(Val, N) ->
     decode_big_chars_1(decode_chars(Val, N)).
 
 decode_oid(Octets) ->
-    [First|Rest] = dec_subidentifiers(Octets, 0, []),
+    [First|Rest] = dec_subidentifiers(Octets),
     Idlist = if
 		 First < 40 ->
 		     [0,First|Rest];
@@ -104,7 +104,7 @@ decode_oid(Octets) ->
     list_to_tuple(Idlist).
 
 decode_relative_oid(Octets) ->
-    list_to_tuple(dec_subidentifiers(Octets, 0, [])).
+    list_to_tuple(dec_subidentifiers(Octets)).
 
 encode_chars(Val, NumBits) ->
     << <<C:NumBits>> || C <- Val >>.
@@ -144,38 +144,12 @@ encode_relative_oid(Val) when is_list(Val) ->
 
 encode_unconstrained_number(Val) when not is_integer(Val) ->
     exit({error,{asn1,{illegal_integer,Val}}});
-encode_unconstrained_number(Val) when Val >= 0 ->
-    if
-	Val < 16#80 ->
-	    [1,Val];
-	Val < 16#100 ->
-	    [<<2,0>>,Val];
-	true ->
-	    case binary:encode_unsigned(Val) of
-		<<0:1,_/bitstring>>=Bin ->
-		    case byte_size(Bin) of
-			Sz when Sz < 128 ->
-			    [Sz,Bin];
-			Sz when Sz < 16384 ->
-			    [<<2:2,Sz:14>>,Bin]
-		    end;
-		<<1:1,_/bitstring>>=Bin ->
-		    case byte_size(Bin)+1 of
-			Sz when Sz < 128 ->
-			    [Sz,0,Bin];
-			Sz when Sz < 16384 ->
-			    [<<2:2,Sz:14,0:8>>,Bin]
-		    end
-	    end
-    end;
-encode_unconstrained_number(Val) ->
-    Oct = enint(Val, []),
-    Len = length(Oct),
-    if
-        Len < 128 ->
-            [Len|Oct];
-        Len < 16384 ->
-            [<<2:2,Len:14>>|Oct]
+encode_unconstrained_number(Val) when is_integer(Val) ->
+    case (integer_signed_width(Val) + 7) bsr 3 of
+        NumBytes when NumBytes < 128 ->
+            <<NumBytes:8,Val:NumBytes/unit:8>>;
+        NumBytes when NumBytes < 16384 ->
+            <<2:2,NumBytes:14,Val:NumBytes/unit:8>>
     end.
 
 %% bitstring_from_positions([Position]) -> BitString
@@ -374,12 +348,20 @@ decode_big_chars_1([H|T]) ->
     [list_to_tuple(binary_to_list(<<H:32>>))|decode_big_chars_1(T)];
 decode_big_chars_1([]) -> [].
 
-dec_subidentifiers([H|T], Av, Al) when H >=16#80 ->
-    dec_subidentifiers(T, (Av bsl 7) bor (H band 16#7F), Al);
-dec_subidentifiers([H|T], Av, Al) ->
-    dec_subidentifiers(T, 0, [(Av bsl 7) bor H|Al]);
-dec_subidentifiers([], _Av, Al) ->
-    lists:reverse(Al).
+dec_subidentifiers(Octets) ->
+    dec_subidentifiers_1(Octets, 0, 0).
+
+%% Reject overlong OID components to mitigate a DoS vector. This should be
+%% enough bits for all legitimate uses until someone can prove otherwise. For
+%% comparison, golang limits to 30 bits per component.
+dec_subidentifiers_1([H | T], N, Av0) when H >= 16#80, N < 16 ->
+    Av = (Av0 bsl 7) bor (H band 16#7F),
+    dec_subidentifiers_1(T, N + 1, Av);
+dec_subidentifiers_1([H | T], N, Av0) when N < 16 ->
+    Av = (Av0 bsl 7) bor H,
+    [Av | dec_subidentifiers_1(T, 0, 0)];
+dec_subidentifiers_1([], _N, _Av) ->
+    [].
 
 enc_char(C0, Lb, Tab) ->
     try	element(C0-Lb, Tab) of
@@ -442,11 +424,6 @@ e_o_e(Num) when Num < 128 ->
 e_o_e(Num) ->
     [e_o_e(Num bsr 7)|[(Num band 2#1111111) bor 2#10000000]].
 
-enint(-1, [B1|T]) when B1 > 127 ->
-    [B1|T];
-enint(N, Acc) ->
-    enint(N bsr 8, [N band 16#ff|Acc]).
-
 diff([H|T], Prev) ->
     [H-Prev|diff(T, H)];
 diff([], _) -> [].
@@ -506,28 +483,9 @@ bs_drop_trailing_zeroes(Bs0, Sz0) ->
 	    Bs
     end.
 
-%% ntz(Byte) -> Number of trailing zeroes.
-ntz(Byte) ->
-    %% The table was calculated like this:
-    %%   NTZ = fun (B, N, NTZ) when B band 1 =:= 0 -> NTZ(B bsr 1, N+1, NTZ); (_, N, _) -> N end.
-    %%   io:format("~w\n", [list_to_tuple([NTZ(B+256, 0, NTZ) || B <- lists:seq(0, 255)])]).
-    T = {8,0,1,0,2,0,1,0,3,0,1,0,2,0,1,0,
-	 4,0,1,0,2,0,1,0,3,0,1,0,2,0,1,0,
-	 5,0,1,0,2,0,1,0,3,0,1,0,2,0,1,0,
-	 4,0,1,0,2,0,1,0,3,0,1,0,2,0,1,0,
-	 6,0,1,0,2,0,1,0,3,0,1,0,2,0,1,0,
-	 4,0,1,0,2,0,1,0,3,0,1,0,2,0,1,0,
-	 5,0,1,0,2,0,1,0,3,0,1,0,2,0,1,0,
-	 4,0,1,0,2,0,1,0,3,0,1,0,2,0,1,0,
-	 7,0,1,0,2,0,1,0,3,0,1,0,2,0,1,0,
-	 4,0,1,0,2,0,1,0,3,0,1,0,2,0,1,0,
-	 5,0,1,0,2,0,1,0,3,0,1,0,2,0,1,0,
-	 4,0,1,0,2,0,1,0,3,0,1,0,2,0,1,0,
-	 6,0,1,0,2,0,1,0,3,0,1,0,2,0,1,0,
-	 4,0,1,0,2,0,1,0,3,0,1,0,2,0,1,0,
-	 5,0,1,0,2,0,1,0,3,0,1,0,2,0,1,0,
-	 4,0,1,0,2,0,1,0,3,0,1,0,2,0,1,0},
-    element(Byte+1, T).
+%% ntz(Byte) -> Number of trailing zeroes, or 8 if Byte is zero.
+ntz(0) -> 8;
+ntz(N) -> integer_trailing_zeroes(N).
 
 is_default_bitstring_list([H|Def], [H|Val]) ->
     is_default_bitstring_list(Def, Val);

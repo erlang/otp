@@ -167,14 +167,14 @@ void BeamModuleAssembler::emit_bif_is_ge(const ArgSource &LHS,
     bool both_small = always_small(LHS) && always_small(RHS);
 
     if (both_small && LHS.isRegister() && RHS.isImmed() &&
-        Support::is_int_n<32>(RHS.as<ArgImmed>().get())) {
+        Bitwise::fits_signed<32>(RHS.as<ArgImmed>().get())) {
         comment("simplified compare because one operand is an immediate small");
         a.cmp(getArgRef(LHS.as<ArgRegister>()), imm(RHS.as<ArgImmed>().get()));
         emit_cond_to_bool(x86::Inst::kIdCmovl, Dst);
 
         return;
     } else if (both_small && RHS.isRegister() && LHS.isImmed() &&
-               Support::is_int_n<32>(LHS.as<ArgImmed>().get())) {
+               Bitwise::fits_signed<32>(LHS.as<ArgImmed>().get())) {
         comment("simplified compare because one operand is an immediate small");
         a.cmp(getArgRef(RHS.as<ArgRegister>()), imm(LHS.as<ArgImmed>().get()));
         emit_cond_to_bool(x86::Inst::kIdCmovg, Dst);
@@ -425,7 +425,8 @@ void BeamModuleAssembler::emit_bif_element(const ArgLabel &Fail,
 
         if (exact_type<BeamTypeId::Tuple>(Tuple)) {
             comment("skipped tuple test since source is always a tuple");
-            ERTS_CT_ASSERT(Support::is_int_n<32>(make_arityval(MAX_ARITYVAL)));
+            ERTS_CT_ASSERT(
+                    Bitwise::fits_signed<32>(make_arityval(MAX_ARITYVAL)));
             a.cmp(emit_boxed_val(boxed_ptr, 0, sizeof(Uint32)),
                   imm(make_arityval_unchecked(position)));
 
@@ -664,7 +665,15 @@ void BeamModuleAssembler::emit_bif_map_get(const ArgLabel &Fail,
         }
     } else {
         emit_enter_runtime();
-        runtime_call<Eterm (*)(Eterm, Eterm), get_map_element>();
+        if (!Key.isLiteral()) {
+            runtime_call<Eterm (*)(Eterm, Eterm), get_map_element>();
+        } else {
+            auto literal_key =
+                    beamfile_get_literal(beam, Key.as<ArgLiteral>().get());
+            mov_imm(ARG3, hashmap_make_hash(literal_key));
+            runtime_call<Eterm (*)(Eterm, Eterm, erts_ihash_t),
+                         get_map_element_hash>();
+        }
         emit_leave_runtime();
 
         emit_test_the_non_value(RET);
@@ -942,7 +951,7 @@ void BeamModuleAssembler::emit_bif_tuple_size(const ArgWord &Bif,
         mov_arg(RET, Src);
 
         /* Instructions operating on dwords are shorter. */
-        ERTS_CT_ASSERT(Support::is_int_n<32>(make_arityval(MAX_ARITYVAL)));
+        ERTS_CT_ASSERT(Bitwise::fits_signed<32>(make_arityval(MAX_ARITYVAL)));
         x86::Gp boxed_ptr = emit_ptr_val(RET, RET);
         a.mov(RETd, emit_boxed_val(boxed_ptr, 0, sizeof(Uint32)));
 
@@ -955,4 +964,294 @@ void BeamModuleAssembler::emit_bif_tuple_size(const ArgWord &Bif,
         /* Unknown type. Use the standard BIF instruction. */
         emit_i_bif1(Src, Fail, Bif, Dst);
     }
+}
+
+/* ================================================================
+ *  integer_trailing_zeroes/1
+ *  integer_set_bits/1
+ *  integer_unsigned_width/1
+ *  integer_signed_width/1
+ * ================================================================
+ */
+
+template<typename T, T Func>
+void BeamGlobalAssembler::emit_bitops_body(const ErtsCodeMFA *bif_mfa) {
+    Label error = a.new_label();
+
+    emit_enter_frame();
+    emit_enter_runtime<Update::eReductions>();
+
+    /* Save original arguments for the error path. */
+    a.mov(TMP_MEM1q, ARG1);
+
+    runtime_call<T, Func>();
+
+    emit_leave_runtime<Update::eReductions>();
+    emit_leave_frame();
+
+    emit_test_the_non_value(RET);
+    a.short_().je(error);
+    a.ret();
+
+    a.bind(error);
+    {
+        /* Place the original argument in x0. */
+        a.mov(ARG1, TMP_MEM1q);
+        a.mov(getXRef(0), ARG1);
+
+        /* Need to set up freason here. */
+        a.mov(x86::qword_ptr(c_p, offsetof(Process, freason)), imm(BADARG));
+
+        a.mov(ARG4, imm(bif_mfa));
+        a.jmp(labels[raise_exception]);
+    }
+}
+
+template<typename T, T Func>
+void BeamGlobalAssembler::emit_bitops_guard() {
+    emit_enter_frame();
+    emit_enter_runtime<Update::eReductions>();
+
+    /* ARG1 was set by the caller */
+    runtime_call<T, Func>();
+
+    emit_leave_runtime<Update::eReductions>();
+    emit_leave_frame();
+
+    /* Set ZF if op failed. */
+    emit_test_the_non_value(RET);
+    a.ret();
+}
+
+void BeamGlobalAssembler::emit_i_ctz_guard_shared() {
+    a.xor_(ARG1, imm(_TAG_IMMED1_SMALL));
+    emit_bitops_guard<Eterm (*)(Eterm), erts_ctz>();
+}
+
+void BeamGlobalAssembler::emit_i_ctz_body_shared() {
+    a.xor_(ARG1, imm(_TAG_IMMED1_SMALL));
+    static const ErtsCodeMFA bif_mfa = {am_erlang,
+                                        am_integer_trailing_zeroes,
+                                        1};
+    emit_bitops_body<Eterm (*)(Eterm), erts_ctz>(&bif_mfa);
+}
+
+void BeamModuleAssembler::emit_i_ctz(const ArgLabel &Fail,
+                                     const ArgSource &Src,
+                                     const ArgRegister &Dst) {
+    Label generic = a.new_label(), next = a.new_label();
+
+    /* The shared fragments read the original term from ARG1. It must stay
+     * live on every path that reaches `generic`. */
+    mov_arg(ARG1, Src);
+
+    /* Clear the tag iff input is small. */
+    a.xor_(ARG1, imm(_TAG_IMMED1_SMALL));
+    /* 0 is an error case. */
+    a.short_().jz(generic);
+    a.bsf(RET, ARG1);
+
+    /* If input is small, subtract for the extra 0s in the tag bits.
+     * 0 after subtraction means the input is an odd number.
+     * If input is not small, tag bits have at least 1 bit set after xor.
+     * bsf returns a count below _TAG_IMMED1_SIZE.
+     * After subtraction, result falls below 0. Go to error case.
+     */
+    a.sub(RET, imm(_TAG_IMMED1_SIZE));
+    a.short_().jl(generic);
+
+    /* make_small(RET) */
+    a.shl(RET, imm(_TAG_IMMED1_SIZE));
+    a.or_(RET, imm(_TAG_IMMED1_SMALL));
+    a.short_().jmp(next);
+
+    a.bind(generic);
+    /* Bignum and error cases go through the runtime function */
+    if (Fail.get() != 0) {
+        safe_fragment_call(ga->get_i_ctz_guard_shared());
+        a.je(resolve_beam_label(Fail));
+    } else {
+        safe_fragment_call(ga->get_i_ctz_body_shared());
+    }
+
+    a.bind(next);
+    mov_arg(Dst, RET);
+}
+
+void BeamGlobalAssembler::emit_i_popcount_guard_shared() {
+    /* The module code only clears the tag when it has a POPCNT instruction
+     * to use. */
+    if (hasCpuFeature(CpuFeatures::X86::kPOPCNT)) {
+        a.xor_(ARG1, imm(_TAG_IMMED1_SMALL));
+    }
+    emit_bitops_guard<Eterm (*)(Eterm), erts_popcount>();
+}
+
+void BeamGlobalAssembler::emit_i_popcount_body_shared() {
+    if (hasCpuFeature(CpuFeatures::X86::kPOPCNT)) {
+        a.xor_(ARG1, imm(_TAG_IMMED1_SMALL));
+    }
+    static const ErtsCodeMFA bif_mfa = {am_erlang, am_integer_set_bits, 1};
+    emit_bitops_body<Eterm (*)(Eterm), erts_popcount>(&bif_mfa);
+}
+
+void BeamModuleAssembler::emit_i_popcount(const ArgLabel &Fail,
+                                          const ArgSource &Src,
+                                          const ArgRegister &Dst) {
+    Label generic = a.new_label(), next = a.new_label();
+
+    /* The shared fragments read the original term from ARG1. It must stay
+     * live on every path that reaches `generic`. */
+    mov_arg(ARG1, Src);
+
+    if (hasCpuFeature(CpuFeatures::X86::kPOPCNT)) {
+        /* Clear the tag iff input is small. */
+        a.xor_(ARG1, imm(_TAG_IMMED1_SMALL));
+        /* Error case for negative integers. */
+        a.short_().js(generic);
+        a.popcnt(RET, ARG1);
+
+        /* make_small(RET) */
+        a.shl(RET, imm(_TAG_IMMED1_SIZE));
+        a.or_(RET, imm(_TAG_IMMED1_SMALL));
+
+        /* Type test for small. */
+        a.test(ARG1, imm(_TAG_IMMED1_SMALL));
+        a.short_().jz(next);
+    }
+
+    a.bind(generic);
+    /* Bignum and error cases go through the runtime function */
+    if (Fail.get() != 0) {
+        safe_fragment_call(ga->get_i_popcount_guard_shared());
+        a.je(resolve_beam_label(Fail));
+    } else {
+        safe_fragment_call(ga->get_i_popcount_body_shared());
+    }
+
+    a.bind(next);
+    mov_arg(Dst, RET);
+}
+
+void BeamGlobalAssembler::emit_i_unsigned_width_guard_shared() {
+    /* Undo the modifications done by the module code. */
+    a.xor_(ARG1, imm(_TAG_IMMED1_SMALL << 1));
+    a.ror(ARG1, imm(1));
+    emit_bitops_guard<Eterm (*)(Eterm), erts_unsigned_width>();
+}
+
+void BeamGlobalAssembler::emit_i_unsigned_width_body_shared() {
+    a.xor_(ARG1, imm(_TAG_IMMED1_SMALL << 1));
+    a.ror(ARG1, imm(1));
+    static const ErtsCodeMFA bif_mfa = {am_erlang,
+                                        am_integer_unsigned_width,
+                                        1};
+    emit_bitops_body<Eterm (*)(Eterm), erts_unsigned_width>(&bif_mfa);
+}
+
+void BeamModuleAssembler::emit_i_unsigned_width(const ArgLabel &Fail,
+                                                const ArgSource &Src,
+                                                const ArgRegister &Dst) {
+    Label next = a.new_label();
+    bool need_generic =
+            !always_small(Src) || std::get<0>(getClampedRange(Src)) < 0;
+
+    /* The shared fragments read the original term from ARG1. It must stay
+     * live on every path that reaches `generic`. */
+    mov_arg(ARG1, Src);
+
+    /* Compute unsigned width on the tagged term. Subtract for the width
+     * of tag bits.
+     */
+    a.bsr(RET, ARG1);
+    a.sub(RET, imm(_TAG_IMMED1_SIZE - 1));
+
+    /* make_small(RET) */
+    a.shl(RET, imm(_TAG_IMMED1_SIZE));
+    a.or_(RET, imm(_TAG_IMMED1_SMALL));
+
+    if (!need_generic) {
+        comment("skipped tests and generic code");
+    } else {
+        /* Rotating left by one makes the lowest _TAG_IMMED1_SIZE + 1
+         * bits all 1 iff input is small. After TEST, ZF is set iff
+         * input is small.
+         */
+        a.rol(ARG1, imm(1));
+        a.xor_(ARG1, imm(_TAG_IMMED1_SMALL << 1));
+        a.test(ARG1, imm((_TAG_IMMED1_SMALL << 1) | 1));
+        a.short_().jz(next);
+
+        /* Bignum and error cases go through the runtime function */
+        if (Fail.get() != 0) {
+            safe_fragment_call(ga->get_i_unsigned_width_guard_shared());
+            a.je(resolve_beam_label(Fail));
+        } else {
+            safe_fragment_call(ga->get_i_unsigned_width_body_shared());
+        }
+    }
+
+    a.bind(next);
+    mov_arg(Dst, RET);
+}
+
+void BeamGlobalAssembler::emit_i_signed_width_guard_shared() {
+    emit_bitops_guard<Eterm (*)(Eterm), erts_signed_width>();
+}
+
+void BeamGlobalAssembler::emit_i_signed_width_body_shared() {
+    static const ErtsCodeMFA bif_mfa = {am_erlang, am_integer_signed_width, 1};
+    emit_bitops_body<Eterm (*)(Eterm), erts_signed_width>(&bif_mfa);
+}
+
+void BeamModuleAssembler::emit_i_signed_width(const ArgLabel &Fail,
+                                              const ArgSource &Src,
+                                              const ArgRegister &Dst) {
+    Label next = a.new_label();
+    bool need_generic = !always_small(Src);
+
+    /* The shared fragments read the original term from ARG1. It must stay
+     * live on every path that reaches `generic`. */
+    mov_arg(ARG1, Src);
+
+    /* Set ARG2 to the sign bit. Invert the payload bits if the
+     * term is negative, leaving the tag alone.
+     * Once inverted, both signs can be measured the same way.
+     */
+    a.mov(ARG2, ARG1);
+    a.sar(ARG2, imm(63));
+    a.and_(ARG2, imm(~_TAG_IMMED1_MASK));
+    a.mov(RET, ARG1);
+    a.xor_(RET, ARG2);
+
+    /* The signed width is the unsigned width of the (possibly inverted)
+     * payload plus one for the sign bit.
+     */
+    a.bsr(RET, RET);
+    a.sub(RET, imm(_TAG_IMMED1_SIZE - 2));
+
+    /* make_small(RET) */
+    a.shl(RET, imm(_TAG_IMMED1_SIZE));
+    a.or_(RET, imm(_TAG_IMMED1_SMALL));
+
+    if (!need_generic) {
+        comment("skipped tests and generic code");
+    } else {
+        /* Type test for small. */
+        a.mov(ARG2, ARG1);
+        a.and_(ARG2, imm(_TAG_IMMED1_MASK));
+        a.cmp(ARG2, imm(_TAG_IMMED1_SMALL));
+        a.short_().je(next);
+
+        /* Bignum and error cases go through the runtime function */
+        if (Fail.get() != 0) {
+            safe_fragment_call(ga->get_i_signed_width_guard_shared());
+            a.je(resolve_beam_label(Fail));
+        } else {
+            safe_fragment_call(ga->get_i_signed_width_body_shared());
+        }
+    }
+
+    a.bind(next);
+    mov_arg(Dst, RET);
 }

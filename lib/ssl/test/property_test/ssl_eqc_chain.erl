@@ -3,7 +3,7 @@
 %%
 %% SPDX-License-Identifier: Apache-2.0
 %%
-%% Copyright Ericsson AB 2018-2025. All Rights Reserved.
+%% Copyright Ericsson AB 2018-2026. All Rights Reserved.
 %%
 %% Licensed under the Apache License, Version 2.0 (the "License");
 %% you may not use this file except in compliance with the License.
@@ -27,6 +27,16 @@
 -compile(export_all).
 -include_lib("common_test/include/ct_property_test.hrl").
 -include_lib("public_key/include/public_key.hrl").
+-include_lib("ssl/src/ssl_record.hrl").
+
+%% Verifications per certificate the path builder may need, with a fixed
+%% floor matching ssl_certificate's ?MAX_SIGNATURE_CHECKS (256): the
+%% total verification work is capped there regardless of chain length,
+%% so any count at or below it is in bounds. Quadratic work (one verify
+%% per cert pair) exceeds this for the chain sizes generated, so the
+%% property still fails on the pre-cap code.
+-define(PEER_CHAIN_MAX_VERIFICATIONS_PER_CERT, 12).
+-define(PEER_CHAIN_MIN_VERIFICATION_BUDGET, 256).
 %%--------------------------------------------------------------------
 %% Properties --------------------------------------------------------
 %%--------------------------------------------------------------------
@@ -70,6 +80,138 @@ prop_client_cert_auth() ->
     ?FORALL({ClientOptions, ServerOptions},
             ?LET(Version, tls_version(), client_cert_auth_opts(Version)),
             signature_algs_test(ClientOptions, ServerOptions)).
+
+%% A peer can send many certificates that share a name. Building paths
+%% from such a chain must not need a signature verification for every
+%% pair of them, whatever the keys are. The oracle is a constant number of
+%% verifications per certificate, independent of how a limit is
+%% implemented. Only small integers are generated, the certificates are
+%% built by the property, so that shrinking stays cheap.
+%%
+%% This deliberately generates collision-heavy, adversarial input (many
+%% certificates with the same name) to exercise the DoS bound; it is NOT
+%% a model of a legitimate chain. It validates at a fixed depth (30) so
+%% the budget, which ssl_certificate derives from the connection depth,
+%% is stable. The legitimate cross-sign / renewed-chain case is a
+%% deterministic test in ssl_cert_SUITE (peer_chain_cross_sign_accepted).
+prop_peer_chain_work_is_bounded() ->
+    ?FORALL({N, KeyMode, Noise},
+            {?CT_RANGE(10, 60),
+             oneof([same_key, few_keys, distinct_keys]),
+             peer_chain_noise()},
+            peer_chain_work_is_bounded(N, KeyMode, Noise)).
+
+%% Certificates with names other than the shared one, to get cross
+%% issuing between them, {Subject, Issuer}
+peer_chain_noise() ->
+    ?LET(Len, ?CT_RANGE(0, 8),
+         vector(Len, {?CT_RANGE(2, 4), ?CT_RANGE(2, 4)})).
+
+peer_chain_work_is_bounded(N, KeyMode, Noise) ->
+    Total = N + length(Noise) + 2,
+    Keys = peer_chain_keys(KeyMode, Total),
+    [PeerKey, UnrelatedKey, SharedKey | Rest] = Keys,
+    %% The peer is issued by the shared name. The unrelated certificate
+    %% right after the peer makes the chain unordered, so that path
+    %% building cannot just follow the order.
+    Peer = peer_chain_cert(0, 0, 1, PeerKey, SharedKey),
+    Unrelated = peer_chain_cert(1000, 9, 9, UnrelatedKey, UnrelatedKey),
+    {MassKeys, NoiseKeys} = lists:split(N, [SharedKey | Rest]),
+    Mass = [peer_chain_cert(Ser, 1, 1, Key, Key)
+            || {Ser, Key} <- lists:zip(lists:seq(1, N), MassKeys)],
+    NoiseCerts = [peer_chain_cert(2000 + Ser, Subject, Issuer, Key, Key)
+                  || {Ser, {Subject, Issuer}, Key}
+                         <- lists:zip3(lists:seq(1, length(Noise)), Noise,
+                                       lists:sublist(NoiseKeys, length(Noise)))],
+    Chain = [Peer, Unrelated | Mass ++ NoiseCerts],
+    Bound = max(?PEER_CHAIN_MIN_VERIFICATION_BUDGET,
+                ?PEER_CHAIN_MAX_VERIFICATIONS_PER_CERT * length(Chain)),
+    {Result, Count} = peer_chain_count_verifications(fun() -> peer_chain_paths(Chain) end),
+    case is_list(Result) andalso Count =< Bound of
+        true ->
+            true;
+        false ->
+            io:format("~p certificates, ~p, ~p verifications, bound ~p~n",
+                      [length(Chain), KeyMode, Count, Bound]),
+            false
+    end.
+
+peer_chain_keys(KeyMode, Total) ->
+    EC = {namedCurve, secp256r1},
+    case KeyMode of
+        same_key ->
+            lists:duplicate(Total, public_key:generate_key(EC));
+        few_keys ->
+            Pool = [public_key:generate_key(EC) || _ <- lists:seq(1, 3)],
+            [lists:nth((I rem 3) + 1, Pool) || I <- lists:seq(1, Total)];
+        distinct_keys ->
+            [public_key:generate_key(EC) || _ <- lists:seq(1, Total)]
+    end.
+
+peer_chain_paths(Ders) ->
+    Certs = [#cert{der = D, otp = public_key:pkix_decode_cert(D, otp)} || D <- Ders],
+    Db = ets:new(peer_chain_db, []),
+    try
+        %% Depth 30 gives a budget (8 * 31 = 248) close to the old fixed
+        %% cap, so this collision-heavy generator still exercises the
+        %% path. The oracle below asserts the generous bound; see the
+        %% note on the generator being unrealistic (ssl_cert_SUITE has the
+        %% realistic cross-sign case).
+        ssl_certificate:trusted_cert_and_paths(Certs, Db, {extracted, []},
+                                               fun(_) -> unknown_ca end, 30)
+    after
+        ets:delete(Db)
+    end.
+
+%% Certificate with a given subject and issuer name, subject key and
+%% signing key (EC private keys). Names are small integers.
+peer_chain_cert(Serial, Subject, Issuer,
+                #'ECPrivateKey'{parameters = Params, publicKey = Pub}, SignKey) ->
+    Name = fun(I) ->
+                   {rdnSequence,
+                    [[#'AttributeTypeAndValue'{type = ?'id-at-commonName',
+                                               value = {utf8String,
+                                                        <<"CN", (integer_to_binary(I))/binary>>}}]]}
+           end,
+    TBS = #'OTPTBSCertificate'{
+             version = v3,
+             serialNumber = Serial,
+             signature = #'SignatureAlgorithm'{algorithm = ?'ecdsa-with-SHA256',
+                                               parameters = asn1_NOVALUE},
+             issuer = Name(Issuer),
+             validity = #'Validity'{notBefore = {utcTime, "200101000000Z"},
+                                    notAfter = {utcTime, "400101000000Z"}},
+             subject = Name(Subject),
+             subjectPublicKeyInfo =
+                 #'OTPSubjectPublicKeyInfo'{
+                    algorithm = #'PublicKeyAlgorithm'{algorithm = ?'id-ecPublicKey',
+                                                      parameters = Params},
+                    subjectPublicKey = #'ECPoint'{point = Pub}},
+             extensions = []},
+    public_key:pkix_sign(TBS, SignKey).
+
+%% Count public_key:pkix_verify/2 calls made by the calling process only
+peer_chain_count_verifications(Fun) ->
+    Counter = spawn_link(fun() -> peer_chain_verification_counter(0) end),
+    erlang:trace_pattern({public_key, pkix_verify, 2}, true, [global]),
+    1 = erlang:trace(self(), true, [call, {tracer, Counter}]),
+    Result = try Fun()
+             after
+                 erlang:trace(self(), false, [call]),
+                 erlang:trace_pattern({public_key, pkix_verify, 2}, false, [global])
+             end,
+    Counter ! {done, self()},
+    receive
+        {count, Count} -> {Result, Count}
+    after 5000 ->
+            error(no_verification_count)
+    end.
+
+peer_chain_verification_counter(Count) ->
+    receive
+        {trace, _, call, _} -> peer_chain_verification_counter(Count + 1);
+        {done, From} -> From ! {count, Count}
+    end.
 
 %%--------------------------------------------------------------------
 %% Chain Generators  -----------------------------------------------
@@ -302,12 +444,12 @@ chain_and_root(Config) ->
 extraneous_chain_and_root(Config, Name, 1) ->
     #{cert := NewRoot, key := Key} = public_key:pkix_test_root_cert(Name, root_key(ecdsa)),
     {[OwnCert, CA0, OldRoot], OldRoot} = chain_and_root(Config),
-    CA1 = new_intermediat(CA0, Key),
+    CA1 = new_intermediat(CA0, NewRoot, Key),
     {[OwnCert, CA1, CA0], NewRoot};
 extraneous_chain_and_root(Config, Name, 2) ->
     #{cert := NewRoot, key := Key} = public_key:pkix_test_root_cert(Name, root_key(ecdsa)),
      {[OwnCert, CA0, CA1, CA2, OldRoot], OldRoot} = chain_and_root(Config),
-    CA3 = new_intermediat(CA2, Key),
+    CA3 = new_intermediat(CA2, NewRoot, Key),
     {[OwnCert, CA0, CA1, CA2, CA3], NewRoot}.
 
 extraneous_der_conf(Chain, NewRoot, OrgRoots,Config0) ->
@@ -364,11 +506,17 @@ hardcode_rsa_keys([], 0, Acc) ->
 hardcode_rsa_keys([Head | Tail], N, Acc) ->
     hardcode_rsa_keys(Tail, N-1, [[{key, ssl_test_lib:hardcode_rsa_key(N)} | Head] | Acc]).
 
-new_intermediat(CA0, Key) ->
+new_intermediat(CA0, NewRoot, Key) ->
     OTPCert = public_key:pkix_decode_cert(CA0, otp),
     TBSCert = OTPCert#'OTPCertificate'.tbsCertificate,
     Num = TBSCert#'OTPTBSCertificate'.serialNumber,
-    public_key:pkix_sign(TBSCert#'OTPTBSCertificate'{serialNumber = Num+1}, Key).
+    %% The signature algorithm must match the key that signs, so use the
+    %% one of the new root, not the one of the old chain.
+    #'OTPCertificate'{tbsCertificate =
+                          #'OTPTBSCertificate'{signature = SigAlg}} =
+        public_key:pkix_decode_cert(NewRoot, otp),
+    public_key:pkix_sign(TBSCert#'OTPTBSCertificate'{serialNumber = Num+1,
+                                                     signature = SigAlg}, Key).
 
 
 signature_algs('tlsv1.3') ->

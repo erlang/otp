@@ -36,8 +36,8 @@
 -include("tls_connection.hrl").
 
 %% Initial Erlang process setup
--export([tls_start_link/7,
-         dtls_start_link/7,
+-export([tls_start_link/2,
+         dtls_start_link/2,
          init/1]).
 
 %% TLS connection setup
@@ -97,7 +97,8 @@
          terminate/3]).
 
 %% Log handling
--export([format_status/2]).
+-export([format_status/1,
+         format_options/1]).
 
 %% Tracing
 -export([handle_trace/3]).
@@ -110,37 +111,43 @@
 %%% Initial Erlang process setup
 %%--------------------------------------------------------------------
 %%--------------------------------------------------------------------
--spec tls_start_link(client | server, ssl:host(), inet:port_number(), port(), tuple(), pid(), tuple()) ->
+-spec tls_start_link(pid(), list()) ->
     {ok, pid()} | ignore |  {error, ssl:reason()}.
 %%
 %% Description: Creates a process which calls Module:init/1 to
-%% choose appropriat gen_statem and initialize.
+%% choose appropriate gen_statem and initialize.
 %%--------------------------------------------------------------------
-tls_start_link(Role, Host, Port, Socket, {SslOpts, _, _} = Options, User, CbInfo) ->
-    ReceiverOpts = maps:get(receiver_spawn_opts, SslOpts, []),
-    Opts = [link | proplists:delete(link, ReceiverOpts)],
-    Pid = proc_lib:spawn_opt(?MODULE, init, [[Role, self(), Host, Port, Socket, Options, User, CbInfo]], Opts),
+tls_start_link(ConnSupv, ReceiverSpawnOpts) ->
+    Opts = [link | proplists:delete(link, ReceiverSpawnOpts)],
+    Pid = proc_lib:spawn_opt(?MODULE, init, [ConnSupv], Opts),
     {ok, Pid}.
 
 %%--------------------------------------------------------------------
--spec dtls_start_link(client | server, ssl:host(), inet:port_number(), port(), tuple(), pid(), tuple()) ->
+-spec dtls_start_link(pid(), list()) ->
 			{ok, pid()} | ignore |  {error, ssl:reason()}.
 %%
 %% Description: Creates a gen_statem process which calls Module:init/1 to
 %% initialize.
 %%--------------------------------------------------------------------
-dtls_start_link(Role, Host, Port, Socket, {SslOpts, _, _} = Options, User, CbInfo) ->
-    ReceiverOpts = maps:get(receiver_spawn_opts, SslOpts, []),
-    Opts = [link | proplists:delete(link, ReceiverOpts)],
-    Pid = proc_lib:spawn_opt(?MODULE, init, [[Role, Host, Port, Socket, Options, User, CbInfo]], Opts),
+dtls_start_link(ConnSupv, ReceiverSpawnOpts) ->
+    Opts = [link | proplists:delete(link, ReceiverSpawnOpts)],
+    Pid = proc_lib:spawn_opt(?MODULE, init, [ConnSupv], Opts),
     {ok, Pid}.
 
 
 %%--------------------------------------------------------------------
--spec init(list()) -> no_return().
+-spec init(pid()) -> no_return().
 %% Description: Initialization
+%%   We are linked through the supervisors here so either we die or get
+%%   the message from the supervisor.
 %%--------------------------------------------------------------------
-init([Role, Sup, Host, Port, Socket, {TLSOpts, EmOpts, Trackers}, User, CbInfo]) ->
+init(ConnSupv) ->
+    receive
+        {ConnSupv, options, Args} ->
+            init_statem(Args)
+    end.
+
+init_statem([Role, Sup, Host, Port, Socket, {TLSOpts, EmOpts, Trackers}, User, CbInfo]) ->
     process_flag(trap_exit, true),
 
     {ok, {_, Sender,_,_}} = supervisor:which_child(Sup, sender),
@@ -153,9 +160,7 @@ init([Role, Sup, Host, Port, Socket, {TLSOpts, EmOpts, Trackers}, User, CbInfo])
     end,
 
     init_label(Role, Host, Port, TLSOpts),
-    Tab = ets:new(tls_socket, []),
-
-    set_default_opts(Tab, EmOpts),
+    Tab = ssl_shared_opts:new(EmOpts),
 
     SocketOpts = tls_socket:emulated_socket_options(EmOpts, #socket_options{}),
     InitArgs = [Host, Port, Socket, {TLSOpts, SocketOpts, Trackers}, User, CbInfo],
@@ -176,11 +181,11 @@ init([Role, Sup, Host, Port, Socket, {TLSOpts, EmOpts, Trackers}, User, CbInfo])
                     tls_server_connection:init([Role, Sender, Tab|InitArgs])
             end
     end;
-init([Role, Host, Port, Socket, {DTLSOpts,EmOpts,Trackers}, User, CbInfo]) ->
+init_statem([Role, Host, Port, Socket, {DTLSOpts,EmOpts,Trackers}, User, CbInfo]) ->
     process_flag(trap_exit, true),
 
     init_label(Role, Host, Port, DTLSOpts),
-    Tab = ets:new(tls_socket, []),
+    Tab = ssl_shared_opts:new(EmOpts),
 
     SocketOpts = dtls_socket:emulated_socket_options(EmOpts, #socket_options{}),
     Opts = {DTLSOpts, SocketOpts, Trackers},
@@ -722,6 +727,11 @@ downgrade(Type, Event, State) ->
 %%====================================================================
 %%  Event/Msg handling
 %%====================================================================
+handle_common_event(internal, {handshake, {#hello_request{}, _Raw}}, StateName,
+                    #state{static_env = #static_env{role = client}})
+  when StateName =/= connection ->
+    %%  %% RFC 5246 §7.4.1.1: Ignore this message client is already in negotiation
+    keep_state_and_data;
 handle_common_event(internal, {handshake, {Handshake, Raw}}, StateName,
 		    #state{handshake_env = #handshake_env{tls_handshake_history = Hist0} = HsEnv,
                            connection_env = #connection_env{negotiated_version = _Version}} = State0) ->
@@ -733,8 +743,12 @@ handle_common_event(internal, {handshake, {Handshake, Raw}}, StateName,
 handle_common_event(internal, {protocol_record, TLSorDTLSRecord}, StateName,
                     #state{static_env = #static_env{protocol_cb = Connection}} = State) ->
     Connection:handle_protocol_record(TLSorDTLSRecord, StateName, State);
-handle_common_event(timeout, hibernate, _, _) ->
-    {keep_state_and_data, [hibernate]};
+handle_common_event(timeout, hibernate, _, #state{connection_states = ConnectionStates} = State) ->
+    %% The AEAD handles are a cache; drop them so that an idle connection
+    %% does not hold one per direction. The next record recreates them.
+    {keep_state, State#state{connection_states =
+                                 ssl_record:drop_aead_handles(ConnectionStates)},
+     [hibernate]};
 handle_common_event({timeout, handshake}, close, _StateName,
                     #state{recv = #recv{from = StartFrom} = Recv} = State) ->
     {stop_and_reply,
@@ -966,6 +980,13 @@ passive_receive(#state{connection_env = #connection_env{socket_tls_closed = #ale
                 StateName, _) ->
     handle_normal_shutdown(Alert, StateName, State),
     {stop, {shutdown, normal}, State};
+passive_receive(#state{connection_env = #connection_env{socket_tls_closed = true},
+                       user_data_buffer = {_,0,_}} = State, StateName, _) ->
+    %% The peer's close_notify arrived before this recv; tls_gen_connection:handle_alerts/2
+    %% lingers to let recv fetch data not yet delivered to the user. All data has
+    %% now been delivered, so answer the caller as the active socket path does.
+    peer_closed_all_delivered(StateName, State),
+    {stop, {shutdown, peer_close}, State};
 passive_receive(#state{user_data_buffer = {Front,BufferSize,Rear},
                        %% Assert! Erl distribution uses active sockets
                        static_env = #static_env{protocol_cb = Connection},
@@ -978,6 +999,13 @@ passive_receive(#state{user_data_buffer = {Front,BufferSize,Rear},
 	    case read_application_data(State0, Front, BufferSize, Rear) of
                 {stop, _, _} = ShutdownError ->
                     ShutdownError;
+                {no_record, #state{connection_env = #connection_env{socket_tls_closed = true},
+                                   recv = #recv{from = From}} = State}
+                  when From =/= undefined ->
+                    %% The peer has closed; the requested length can never be
+                    %% satisfied. Discard the partial data, as gen_tcp does.
+                    passive_receive(State#state{user_data_buffer = {[],0,[]}},
+                                    StateName, StartTimerAction);
                 {Record, #state{recv = #recv{from = undefined}} = State} ->
                     Connection:next_event(StateName, Record, State,
                                           [{{timeout, recv}, infinity, timeout}]);
@@ -1010,8 +1038,12 @@ send_alert(Alert, _, #state{static_env = #static_env{protocol_cb = Connection}} 
 
 handle_own_alert(Alert0, StateName,
 		 #state{static_env = #static_env{role = Role,
+                                                 host = Host,
+                                                 port = Port,
                                                  protocol_cb = Connection},
-                        ssl_options = #{log_level := LogLevel}} = State) ->
+                        ssl_options = #{log_level := LogLevel},
+                        session = Session} = State) ->
+    invalidate_session(Role, Host, Port, Session),
     Alert = Alert0#alert{role = Role},
     try %% Try to tell the other side
         send_alert(Alert, StateName, State)
@@ -1049,6 +1081,15 @@ handle_normal_shutdown(Alert, StateName,
     maybe_keylog_hs_callback(Alert, StateName, State),
     alert_user(UserSocket, Type, Opts, Pid, RecvFrom, Alert, Role, StateName, Connection).
 
+%% The peer has sent close_notify and all received application data has
+%% been delivered to the user. Answer as for a clean peer shutdown; the
+%% connection process then terminates with {shutdown, peer_close}, which
+%% sends our close_notify back to the peer.
+peer_closed_all_delivered(StateName,
+                          #state{static_env = #static_env{role = Role}} = State) ->
+    Alert = ?ALERT_REC(?FATAL, ?CLOSE_NOTIFY, all_data_delivered),
+    handle_normal_shutdown(Alert#alert{role = Role}, StateName, State).
+
 handle_alert(#alert{level = ?FATAL} = Alert, StateName, State) ->
     handle_fatal_alert(Alert, StateName, State);
 handle_alert(#alert{level = ?WARNING, description = ?CLOSE_NOTIFY} = Alert,
@@ -1064,7 +1105,7 @@ handle_alert(#alert{level = ?WARNING, description = ?NO_RENEGOTIATION} = Alert, 
                                              protocol_cb = Connection},
                     handshake_env = #handshake_env{renegotiation = {false, first}},
                     ssl_options = #{log_level := LogLevel}
-		   } = State) when StateName == intial_hello;
+                   } = State) when StateName == initial_hello;
                                    StateName == hello;
                                    StateName == certify;
                                    StateName == abbreviated;
@@ -1078,7 +1119,7 @@ handle_alert(#alert{} = Alert, StateName,
                                              protocol_cb = Connection},
                     handshake_env = #handshake_env{renegotiation = {false, first}},
                     ssl_options = #{log_level := LogLevel}} = State) when StateName == start;
-                                                                          StateName == intial_hello;
+                                                                          StateName == initial_hello;
                                                                           StateName == hello ->
     log_alert(LogLevel, Role,
               Connection:protocol_name(), StateName, Alert#alert{role = opposite_role(Role)}),
@@ -1258,24 +1299,29 @@ terminate(Reason, _StateName, #state{static_env = #static_env{transport_cb = Tra
 %%====================================================================
 %% Log handling
 %%====================================================================
-format_status(normal, [_, StateName, State]) ->
-    [{data, [{"State", {StateName, State}}]}];
-format_status(terminate, [_, StateName, State]) ->
-    SslOptions = (State#state.ssl_options),
-    NewOptions = SslOptions#{
-                             certs_keys => ?SECRET_PRINTOUT,
-                             cacerts => ?SECRET_PRINTOUT,
-                             dh => ?SECRET_PRINTOUT,
-                             psk_identity => ?SECRET_PRINTOUT,
-                             srp_identity => ?SECRET_PRINTOUT},
-    [{data, [{"State", {StateName, State#state{connection_states = ?SECRET_PRINTOUT,
-					       protocol_buffers =  ?SECRET_PRINTOUT,
-					       user_data_buffer = ?SECRET_PRINTOUT,
-					       handshake_env =  ?SECRET_PRINTOUT,
-                                               connection_env = ?SECRET_PRINTOUT,
-					       session =  ?SECRET_PRINTOUT,
-					       ssl_options = NewOptions}
-		       }}]}].
+-spec format_status(map()) -> map().
+format_status(Status) ->
+    maps:map(
+      fun(data, State) ->
+              TLSOptions = (State#state.ssl_options),
+              NewOptions = format_options(TLSOptions),
+              State#state{connection_states = ?SECRET_PRINTOUT,
+                          protocol_buffers =  ?SECRET_PRINTOUT,
+                          user_data_buffer = ?SECRET_PRINTOUT,
+                          handshake_env =  ?SECRET_PRINTOUT,
+                          connection_env = ?SECRET_PRINTOUT,
+                          session =  ?SECRET_PRINTOUT,
+                          ssl_options = NewOptions};
+         (_,Value) ->
+              Value
+      end, Status).
+
+format_options(TLSOptions) ->
+    TLSOptions#{certs_keys => ?SECRET_PRINTOUT,
+                cacerts => ?SECRET_PRINTOUT,
+                dh => ?SECRET_PRINTOUT,
+                psk_identity => ?SECRET_PRINTOUT,
+                srp_identity => ?SECRET_PRINTOUT}.
 
 %%--------------------------------------------------------------------
 %%% Internal functions
@@ -1327,6 +1373,14 @@ handle_sni_hostname(Hostname,
                    cert_key_alts := CertKeyAlts,
                    dh_params := DHParams}} =
                 ssl_config:init(NewOptions, server),
+            %% If an sni_fun/sni_hosts-returned config tightens
+            %% client-auth (verify_none -> verify_peer, or
+            %% fail_if_no_peer_cert false -> true), mark the resolved
+            %% options so a lax-origin TLS-1.2 session / TLS-1.3 ticket is
+            %% not resumed under the stricter policy (full handshake re-runs
+            %% the client-cert check). Per-connection, non-destructive.
+            MarkedOptions = tls_dtls_gen_connection:mark_auth_tightened(
+                              Opts, NewOptions, State0),
             State0#state{
               static_env = InitStatEnv0#static_env{
                              file_ref_db = FileRefHandle,
@@ -1336,7 +1390,7 @@ handle_sni_hostname(Hostname,
                              session_cache = CacheHandle
                             },
               connection_env = CEnv#connection_env{cert_key_alts = CertKeyAlts},
-              ssl_options = NewOptions,
+              ssl_options = MarkedOptions,
               handshake_env = HsEnv#handshake_env{sni_hostname = Hostname,
                                                   sni_guided_cert_selection = true,
                                                   diffie_hellman_params = DHParams}
@@ -1351,7 +1405,9 @@ update_ssl_options_from_sni(#{sni_fun := SNIFun} = OrigSSLOptions, SNIHostname) 
             ?ALERT_REC(?FATAL, ?UNRECOGNIZED_NAME, {sni, SNIHostname});
         SSLOptions ->
             try
-                FallBackOptions = fallback_options(SSLOptions, OrigSSLOptions),
+                FallBackOptions0 = fallback_options(SSLOptions, OrigSSLOptions),
+                FallBackOptions = sni_session_reuse_options(SSLOptions,
+                                                            FallBackOptions0),
                 ssl_config:update_options(SSLOptions, server, FallBackOptions)
             catch
                 throw:#alert{} = Alert ->
@@ -1364,6 +1420,20 @@ update_ssl_options_from_sni(#{sni_fun := SNIFun} = OrigSSLOptions, SNIHostname) 
         Error:Reason:ST ->
             ?LOG_ERROR("sni_fun crashed ~p ~p~n ~p~n", [Error, Reason, {stacktrace, ST}]),
             ?ALERT_REC(?FATAL, ?HANDSHAKE_FAILURE, sni_fun_crashed)
+    end.
+
+sni_session_reuse_options(SSLOptions, FallBackOptions) ->
+    case {proplists:get_value(verify, SSLOptions),
+          maps:get(verify, FallBackOptions),
+          proplists:is_defined(reuse_sessions, SSLOptions)} of
+        {verify_peer, verify_none, false} ->
+            %% Default shall be not to reuse sessions when client
+            %% certs are requested. If `FallBackOptions` is changed
+            %% from `verify_none` the `reuse_sessions` default will be
+            %% true. Remove it so the false default will be used.
+            maps:remove(reuse_sessions, FallBackOptions);
+        _ ->
+            FallBackOptions
     end.
 
 fallback_options(SSLOptions, OrigSSLOptions) ->
@@ -1433,11 +1503,9 @@ handle_active_option(false, connection = StateName, To, Reply, State) ->
     hibernate_after(StateName, State, []);
 
 handle_active_option(_, connection = StateName, To, Reply,
-                     #state{static_env = #static_env{role = Role},
-                            connection_env = #connection_env{socket_tls_closed = true},
+                     #state{connection_env = #connection_env{socket_tls_closed = true},
                             user_data_buffer = {_,0,_}} = State) ->
-    Alert = ?ALERT_REC(?FATAL, ?CLOSE_NOTIFY, all_data_delivered),
-    handle_normal_shutdown(Alert#alert{role = Role}, StateName, State),
+    peer_closed_all_delivered(StateName, State),
     {stop_and_reply,{shutdown, peer_close}, [{reply, To, Reply}]};
 handle_active_option(_, connection = StateName, To, _Reply,
                      #state{static_env = #static_env{role = Role,
@@ -1921,13 +1989,22 @@ connection_info(#state{handshake_env = #handshake_env{sni_hostname = SNIHostname
                   _ ->
                       []
               end,
+    GroupInfo = case Version of
+                    ?TLS_1_3 when is_atom(ECCCurve), ECCCurve =/= undefined ->
+                        %% For TLS-1.3 the named group of the key exchange is
+                        %% negotiated via the supported_groups and key_share
+                        %% extensions and is kept in session.ecc
+                        [{selected_group, ECCCurve}];
+                    _ ->
+                        []
+                end,
     [{protocol, RecordCB:protocol_version(Version)},
      {session_id, SessionId},
      {session_data, term_to_binary(Session)},
      {session_resumption, Resumption},
      {selected_cipher_suite, CipherSuiteDef},
      {sni_hostname, SNIHostname},
-     {srp_username, SrpUsername} | CurveInfo] ++ MFLInfo ++ ssl_options_list(Opts).
+     {srp_username, SrpUsername} | CurveInfo] ++ GroupInfo ++ MFLInfo ++ ssl_options_list(Opts).
 
 security_info(#state{connection_states = #{current_read := Read,
                                            current_write := Write},
@@ -2002,17 +2079,11 @@ get_socket_opts(Connection, Transport, Socket, Tab, [packet_size | Tags], SockOp
     get_socket_opts(Connection, Transport, Socket, Tab, Tags, SockOpts,
 		    [{packet_size, SockOpts#socket_options.packet_size} | Acc]);
 get_socket_opts(tls_gen_connection, tls_socket_tcp, Socket, Tab, [high_watermark | Tags], SockOpts, Acc) ->
-    Emulated = try ets:lookup_element(Tab, high_watermark, 2) of
-                   Val -> Val
-               catch _:_ -> 8196
-               end,
+    Emulated = ssl_shared_opts:get_high_watermark(Tab),
     get_socket_opts(tls_gen_connection, tls_socket_tcp, Socket, Tab, Tags, SockOpts,
 		    [{high_watermark, Emulated} | Acc]);
 get_socket_opts(tls_gen_connection, tls_socket_tcp, Socket, Tab, [low_watermark | Tags], SockOpts, Acc) ->
-    Emulated = try ets:lookup_element(Tab, low_watermark, 2) of
-                   Val -> Val
-               catch _:_ -> 4096
-               end,
+    Emulated = ssl_shared_opts:get_low_watermark(Tab),
     get_socket_opts(tls_gen_connection, tls_socket_tcp, Socket, Tab, Tags, SockOpts,
 		    [{low_watermark, Emulated} | Acc]);
 get_socket_opts(Connection, Transport, Socket, Tab, [Tag | Tags], SockOpts, Acc) ->
@@ -2095,24 +2166,24 @@ set_socket_opts(tls_gen_connection, Transport, Socket, Tab, [{packet, Packet}| O
        Packet == httph;
        Packet == http_bin;
        Packet == httph_bin ->
-    true = ets:insert(Tab, {{socket_options, packet}, Packet}),
+    ok = ssl_shared_opts:set_packet(Tab, Packet),
     set_socket_opts(tls_gen_connection, Transport, Socket, Tab, Opts,
 		    SockOpts#socket_options{packet = Packet}, Other);
 
 set_socket_opts(tls_gen_connection, tls_socket_tcp, Socket, Tab,
                 [{high_watermark, Sz}=Opt|Opts], SockOpts, Other) ->
-    case is_integer(Sz) of
+    case ssl_shared_opts:is_valid_watermark(Sz) of
         true ->
-            true = ets:insert(Tab, {high_watermark, Sz}),
+            ok = ssl_shared_opts:set_high_watermark(Tab, Sz),
             set_socket_opts(tls_gen_connection, tls_socket_tcp, Socket, Tab, Opts, SockOpts, Other);
         false ->
             {{error,{options, {socket_options, Opt}}}, SockOpts}
     end;
 set_socket_opts(tls_gen_connection, tls_socket_tcp, Socket, Tab,
                 [{low_watermark, Sz}=Opt|Opts], SockOpts, Other) ->
-    case is_integer(Sz) of
+    case ssl_shared_opts:is_valid_watermark(Sz) of
         true ->
-            true = ets:insert(Tab, {low_watermark, Sz}),
+            ok = ssl_shared_opts:set_low_watermark(Tab, Sz),
             set_socket_opts(tls_gen_connection, tls_socket_tcp, Socket, Tab, Opts, SockOpts, Other);
         false ->
             {{error,{options, {socket_options, Opt}}}, SockOpts}
@@ -2159,17 +2230,6 @@ ssl_options_list([{ciphers = Key, Value}|T], Acc) ->
 		     | Acc]);
 ssl_options_list([{Key, Value}|T], Acc) ->
     ssl_options_list(T, [{Key, Value} | Acc]).
-
-set_default_opts(Tab, EmOpts) ->
-    case proplists:get_value(high_watermark, EmOpts, undefined) of
-        undefined -> ok;
-        High ->
-            Low = proplists:get_value(low_watermark, EmOpts, undefined),
-            true = Low =/= undefined,  %% If High exists low exists
-            true = ets:insert(Tab, {high_watermark, High}),
-            true = ets:insert(Tab, {low_watermark, Low}),
-            ok
-    end.
 
 keylog_1_3(Info) ->
     {client_random, ClientRandomBin} = lists:keyfind(client_random, 1, Info),
@@ -2268,7 +2328,7 @@ keylog_hs_alert(negotiated, #state{static_env = #static_env{role = server},
                                                   prf_algorithm = Prf
                                                  }
      } = Read,
-    {keylog_hs_1_3(ClientRandomBin, Prf, EarlySecret, ServerHSSecret, ClientHSSecret),
+    {keylog_hs_1_3(ClientRandomBin, Prf, EarlySecret, ClientHSSecret, ServerHSSecret),
      ClientRandomBin};
 keylog_hs_alert(wait_eoed, #state{static_env = #static_env{role = server},
                                   connection_env =
@@ -2295,12 +2355,11 @@ keylog_hs_alert(connection, #state{static_env = #static_env{role = client},
   when ?TLS_GTE(TlsVersion, ?TLS_1_3) ->
     #{server_handshake_traffic_secret := ServerHSSecret,
       security_parameters :=
-          #security_parameters{master_secret = {master_secret, STrafficSecret}
-                              }}
+          #security_parameters{application_traffic_secret = STrafficSecret}}
         = Read,
     #{client_handshake_traffic_secret := ClientHSSecret,
        security_parameters :=
-          #security_parameters{master_secret = {master_secret, CTrafficSecret},
+          #security_parameters{application_traffic_secret = CTrafficSecret,
                                client_random = ClientRandomBin,
                                client_early_data_secret = EarlySecret,
                                prf_algorithm = Prf
@@ -2344,14 +2403,14 @@ keylog_1_3_client_finished(Read, Write) ->
     #{server_handshake_traffic_secret := ServerHSSecret,
       security_parameters := #security_parameters{client_random = ClientRandomBin,
                                                   prf_algorithm = Prf,
-                                                  master_secret = {master_secret, TrafficSecret}
+                                                  application_traffic_secret = TrafficSecret
                                                  }}
         = Write,
     #{client_handshake_traffic_secret := ClientHSSecret,
       security_parameters :=
           #security_parameters{client_early_data_secret = EarlySecret}
      } = Read,
-    {keylog_hs_1_3(ClientRandomBin, Prf, EarlySecret, ServerHSSecret, ClientHSSecret) ++
+    {keylog_hs_1_3(ClientRandomBin, Prf, EarlySecret, ClientHSSecret, ServerHSSecret) ++
          ssl_logger:keylog_traffic_1_3(server, ClientRandomBin, Prf, TrafficSecret, 0),
      ClientRandomBin}.
 

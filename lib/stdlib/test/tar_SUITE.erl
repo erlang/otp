@@ -3,7 +3,7 @@
 %%
 %% SPDX-License-Identifier: Apache-2.0
 %%
-%% Copyright Ericsson AB 1997-2025. All Rights Reserved.
+%% Copyright Ericsson AB 1997-2026. All Rights Reserved.
 %%
 %% Licensed under the Apache License, Version 2.0 (the "License");
 %% you may not use this file except in compliance with the License.
@@ -29,11 +29,13 @@
 	 extract_from_binary_compressed/1, extract_filtered/1,
 	 extract_from_open_file/1, symlinks/1, open_add_close/1, cooked_compressed/1,
 	 memory/1,unicode/1,read_other_implementations/1,bsdtgz/1,
-         sparse/1, init/1, leading_slash/1, dotdot/1,
+         sparse/1, init/1, leading_slash/1, dotdot/1, incomplete_utf8_name/1,
          roundtrip_metadata/1, apply_file_info_opts/1,
          incompatible_options/1, table_absolute_names/1,
+         sparse_hole/1,
          streamed_extract/1, symlink_parent_dir/1,
-         streamed_extract/1, max_size/1]).
+         streamed_extract/1, max_size/1, pax_record_length/1,
+         ustar_prefix_length/1]).
 
 -include_lib("common_test/include/ct.hrl").
 -include_lib("kernel/include/file.hrl").
@@ -46,11 +48,12 @@ all() ->
      extract_from_binary_compressed, extract_from_open_file,
      extract_filtered,
      symlinks, open_add_close, cooked_compressed, memory, unicode,
-     read_other_implementations, bsdtgz,
+     read_other_implementations, bsdtgz, incomplete_utf8_name,
      sparse,init,leading_slash,dotdot,roundtrip_metadata,
      apply_file_info_opts,incompatible_options, table_absolute_names,
+     sparse_hole,
      streamed_extract, symlink_parent_dir,
-     max_size].
+     max_size, pax_record_length, ustar_prefix_length].
 
 groups() -> 
     [].
@@ -963,6 +966,39 @@ bsdtgz(Config) when is_list(Config) ->
     {ok, Table} = erl_tar:table({binary, Bin}, [compressed]),
     verify_ports(Config).
 
+%% Test that a name that ends with an incomplete UTF-8 sequence is read
+%% as its bytes, without the zero padding of the header field.
+incomplete_utf8_name(Config) when is_list(Config) ->
+    PrivDir = proplists:get_value(priv_dir, Config),
+    Dir = filename:join(PrivDir, ?FUNCTION_NAME),
+    ok = file:make_dir(Dir),
+    Tar = filename:join(Dir, "incomplete_utf8_name.tar"),
+
+    %% 16#E9 starts a three byte UTF-8 sequence. "caf" followed by it is
+    %% "café" in ISO Latin-1.
+    ok = erl_tar:create(Tar, [{"cafx", <<"contents">>}]),
+    {ok, Bin} = file:read_file(Tar),
+    ok = file:write_file(Tar, set_first_name(Bin, <<"caf", 16#E9>>)),
+
+    Name = "caf" ++ [16#E9],
+    {ok, [Name]} = erl_tar:table(Tar),
+    {ok, [{Name, <<"contents">>}]} = erl_tar:extract(Tar, [memory]),
+
+    ok = delete_files([Dir]),
+    verify_ports(Config).
+
+%% Replaces the name in the first header of a tar archive and updates the
+%% checksum of the header.
+set_first_name(<<_:100/binary, Fields:48/binary, _Chksum:8/binary,
+                 Tail:356/binary, Rest/binary>>, Name) ->
+    Padding = 100 - byte_size(Name),
+    NameField = <<Name/binary, 0:Padding/unit:8>>,
+    Sum = lists:sum(binary_to_list(<<NameField/binary, Fields/binary,
+                                     "        ", Tail/binary>>)),
+    Chksum = iolist_to_binary(io_lib:format("~6.8.0B", [Sum])),
+    <<NameField/binary, Fields/binary, Chksum/binary, 0, $\s,
+      Tail/binary, Rest/binary>>.
+
 %% Test handling of sparse files
 sparse(Config) when is_list(Config) ->
     DataDir = proplists:get_value(data_dir, Config),
@@ -1169,6 +1205,58 @@ table_absolute_names(Config) ->
 
     ok.
 
+sparse_hole(Config) ->
+    PrivDir = proplists:get_value(priv_dir, Config),
+    Dir = filename:join(PrivDir, ?FUNCTION_NAME),
+    ok = file:make_dir(Dir),
+    File = filename:join(Dir, "file"),
+
+    %% Data at offset 0, followed by a huge hole. erl_tar used to loop
+    %% forever.
+    Tar1 = make_sparse(0),
+
+    {Pid,Ref} =
+        spawn_monitor(fun() ->
+                              Res = erl_tar:extract({binary, Tar1},
+                                                    [{cwd, Dir}]),
+                              exit(Res)
+                      end),
+    receive
+        {'DOWN',Ref,process,Pid,Result} ->
+            ok = Result,
+            {ok, <<"data",0:((1 bsl 20) - 4)/unit:8>>} =
+                file:read_file(File),
+            ok = file:delete(File)
+    after 10_000 ->
+            error(not_finished)
+    end,
+
+    %% A hole of size 70000 (larger than the chunk size), followed by 4 bytes
+    %% of data, followed by another hole. Would raise a `badarg` exception.
+    Tar2 = make_sparse(70000),
+    ok = erl_tar:extract({binary, Tar2}, [{cwd, Dir}]),
+    {ok, <<0:70000/unit:8, "data", 0:((1 bsl 20) - 4 - 70000)/unit:8>>} =
+        file:read_file(File),
+    ok = file:delete(File),
+
+    ok.
+
+make_sparse(DataPos) ->
+    H = <<"file", 0:(96*8),                       % name
+          "0000644", 0, "0000000", 0, "0000000", 0, % mode, uid, gid
+          (octal(4))/binary, (octal(0))/binary,     % size (stored bytes), mtime
+          "        ", "S",                         % checksum placeholder, GNU sparse type
+          0:(100*8), "ustar ", " ", 0, 0:(121*8),  % linkname, GNU magic, unused fields
+          (octal(DataPos))/binary, (octal(4))/binary, % sparse[0]: offset DataPos, 4 bytes
+          0:(3*24*8), 0,                            % sparse[1..3], isextended
+          (octal(1 bsl 20))/binary, 0:(17*8)>>,      % realsize 1 MiB
+    <<Pre:148/binary, _:8/binary, Post/binary>> = H,
+    Sum = lists:sum(binary_to_list(H)),
+    <<Pre/binary, (io_lib:bformat("~6.8.0b", [Sum]))/binary, 0, " ",
+      Post/binary, "data", 0:(508*8), 0:(1024*8)>>.
+
+octal(N) -> <<(io_lib:bformat("~11.8.0b", [N]))/binary, 0>>.
+
 %% Test that extracting to disk streams file entries in chunks
 %% instead of loading them fully into memory.
 streamed_extract(Config) ->
@@ -1312,6 +1400,60 @@ max_size(Config) when is_list(Config) ->
 
     verify_ports(Config).
 
+%% Test that the length of a PAX record is counted in bytes.
+pax_record_length(Config) when is_list(Config) ->
+    PrivDir = proplists:get_value(priv_dir, Config),
+    Dir = filename:join(PrivDir, ?FUNCTION_NAME),
+    ok = file:make_dir(Dir),
+    Tar = filename:join(Dir, "pax.tar"),
+
+    %% U+00E9 is two bytes in UTF-8. From 42 of them the path record
+    %% is at least 100 bytes long but shorter than 100 characters.
+    Names = ["lib/" ++ lists:duplicate(N, 16#E9) ++ ".ex" ||
+                N <- lists:seq(40, 60)],
+    {ok, Fd} = erl_tar:open(Tar, [write]),
+    _ = [ok = erl_tar:add(Fd, <<"contents">>, Name, []) || Name <- Names],
+    ok = erl_tar:close(Fd),
+
+    {ok, Bin} = file:read_file(Tar),
+    Names = [unicode:characters_to_list(Path) ||
+                {<<"path">>, Path} <- pax_attributes(Bin)],
+    {ok, Names} = erl_tar:table(Tar),
+
+    ok = delete_files([Dir]),
+    verify_ports(Config).
+
+%% Test that the separator between the ustar prefix and name is counted
+%% when checking that a path fits in the ustar header.
+ustar_prefix_length(Config) when is_list(Config) ->
+    PrivDir = proplists:get_value(priv_dir, Config),
+    Dir = filename:join(PrivDir, ?FUNCTION_NAME),
+    ok = file:make_dir(Dir),
+
+    %% The ustar prefix of A/B/c is A/B, which is A+B+1 bytes long. It
+    %% fits in the 155 byte prefix field when A+B is at most 154.
+    Path = fun(A, B) ->
+                   lists:duplicate(A, $a) ++ "/" ++
+                       lists:duplicate(B, $b) ++ "/c"
+           end,
+    Names = [Path(A, B) || A <- lists:seq(75, 79), B <- lists:seq(75, 79)],
+    Tar = filename:join(Dir, "ustar.tar"),
+    ok = erl_tar:create(Tar, [{Name, list_to_binary(Name)} || Name <- Names]),
+    {ok, Names} = erl_tar:table(Tar),
+    {ok, Files} = erl_tar:extract(Tar, [memory]),
+    Expected = [{Name, list_to_binary(Name)} || Name <- Names],
+    Expected = lists:sort(Files),
+
+    Tar155 = filename:join(Dir, "prefix155.tar"),
+    ok = erl_tar:create(Tar155, [{Path(77, 77), <<>>}]),
+    true = is_ustar(Tar155),
+    Tar156 = filename:join(Dir, "prefix156.tar"),
+    ok = erl_tar:create(Tar156, [{Path(77, 78), <<>>}]),
+    false = is_ustar(Tar156),
+
+    ok = delete_files([Dir]),
+    verify_ports(Config).
+
 %% Delete the given list of files.
 delete_files([]) -> ok;
 delete_files([Item|Rest]) ->
@@ -1390,6 +1532,30 @@ is_ustar(File) ->
         _ -> true
     end.
 
+%% Returns the attributes in the PAX extended headers of a tar archive.
+%% A record is read by the length it starts with, which counts all bytes
+%% of the record including the length itself and the trailing newline.
+pax_attributes(<<0:512/unit:8, _/binary>>) ->
+    [];
+pax_attributes(<<Header:512/binary, Rest0/binary>>) ->
+    <<_:124/binary, Size0:11/binary, _:21/binary, Type, _/binary>> = Header,
+    Size = binary_to_integer(Size0, 8),
+    Padding = (512 - Size rem 512) rem 512,
+    <<Data:Size/binary, _:Padding/binary, Rest/binary>> = Rest0,
+    case Type of
+        $x -> pax_records(Data) ++ pax_attributes(Rest);
+        _ -> pax_attributes(Rest)
+    end.
+
+pax_records(<<>>) ->
+    [];
+pax_records(Data) ->
+    [Len, _] = binary:split(Data, <<" ">>),
+    RecordSize = binary_to_integer(Len) - byte_size(Len) - 2,
+    <<_:(byte_size(Len))/binary, " ", Record:RecordSize/binary, "\n",
+      Rest/binary>> = Data,
+    [Key, Value] = binary:split(Record, <<"=">>),
+    [{Key, Value}|pax_records(Rest)].
 
 verify_ports(Config) ->
     PortsBefore = proplists:get_value(ports, Config),

@@ -179,6 +179,7 @@ macros described here and in the User's Guide:
                                  ecdsa_public_key() |
                                  eddsa_public_key() |
                                  mldsa_public_key() |
+                                 ml_kem_public_key() |
                                  slh_dsa_public_key().
 -doc(#{title => <<"Keys">>}).
 -doc "Supported private keys".
@@ -188,6 +189,7 @@ macros described here and in the User's Guide:
                                  ecdsa_private_key() |
                                  eddsa_private_key() |
                                  mldsa_private_key() |
+                                 ml_kem_private_key() |
                                  slh_dsa_private_key() |
                                  #{algorithm := slh_dsa | mldsa | eddsa | rsa_pss_pss |
                                    ecdsa | rsa | dsa,
@@ -237,6 +239,12 @@ ML-DSA public key
 """.
 -type mldsa_public_key()       :: #'ML-DSAPublicKey'{}.
 
+-doc(#{title => <<"Keys">>}).
+-doc """
+ML-KEM public key
+""".
+-type ml_kem_public_key()       :: #'ML-KEMPublicKey'{}.
+
 -doc """
 SLH-DSA public key
 """.
@@ -263,6 +271,12 @@ ASN.1 defined private key format for the EDDSA algorithm, possible oids: ?'id-Ed
 ML-DSA private key
 """.
 -type mldsa_private_key()       :: #'ML-DSAPrivateKey'{}.
+
+-doc(#{title => <<"Keys">>}).
+-doc """
+ML-KEM private key
+""".
+-type ml_kem_private_key()       :: #'ML-KEMPrivateKey'{}.
 
 -doc """
 SLH-DSA private key
@@ -338,11 +352,14 @@ The value of the issuer part of a certificate.
 -doc """
 The reason that a certifcate gets rejected by the certificate path validation.
 """.
--type bad_cert_reason()      :: cert_expired | invalid_issuer | invalid_signature | name_not_permitted |
+-type bad_cert_reason()      :: cert_expired | invalid_issuer | invalid_signature |
+                                distinguished_name_not_permitted |
+                                name_not_permitted |
                                 missing_basic_constraint | invalid_key_usage | duplicate_cert_in_path |
                                 {key_usage_mismatch, term()} |
                                 {'policy_requirement_not_met', term()} | {'invalid_policy_mapping', term()} |
                                 {revoked, crl_reason()} | invalid_validity_dates |
+                                policy_tree_exceeded |
                                 {revocation_status_undetermined, term()} | atom().
 
 -doc(#{group => <<"Certificates">>}).
@@ -459,6 +476,8 @@ pem_entry_decode({'SubjectPublicKeyInfo', Der, _}) ->
             {#'ECPoint'{point = Key0}, ECCParams};
         'ML-DSAPublicKey' ->
             mldsa_pub_key(AlgId, Key0);
+        'ML-KEMPublicKey' ->
+            ml_kem_pub_key(AlgId, Key0);
         'SLH-DSAPublicKey' ->
             slh_dsa_pub_key(AlgId, Key0)
     end;
@@ -538,6 +557,11 @@ pem_entry_encode('SubjectPublicKeyInfo',
 pem_entry_encode('SubjectPublicKeyInfo',
 		 #'ML-DSAPublicKey'{algorithm = Algorithm, key = Key}) ->
     AlgOid = pubkey_cert_records:mldsa_algo_to_oid(Algorithm),
+    Spki = subject_public_key_info(#'AlgorithmIdentifier'{algorithm = AlgOid}, Key),
+    pem_entry_encode('SubjectPublicKeyInfo', Spki);
+pem_entry_encode('SubjectPublicKeyInfo',
+                 #'ML-KEMPublicKey'{algorithm = Algorithm, key = Key}) ->
+    AlgOid = pubkey_cert_records:ml_kem_algo_to_oid(Algorithm),
     Spki = subject_public_key_info(#'AlgorithmIdentifier'{algorithm = AlgOid}, Key),
     pem_entry_encode('SubjectPublicKeyInfo', Spki);
 pem_entry_encode('SubjectPublicKeyInfo',
@@ -707,6 +731,9 @@ get_asn1_module('ECPrivateKey') -> 'ECPrivateKey';
 get_asn1_module('ML-DSA-44-PrivateKey') -> 'X509-ML-DSA-2025';
 get_asn1_module('ML-DSA-65-PrivateKey') -> 'X509-ML-DSA-2025';
 get_asn1_module('ML-DSA-87-PrivateKey') -> 'X509-ML-DSA-2025';
+get_asn1_module('ML-KEM-512-PrivateKey') -> 'X509-ML-KEM-2025';
+get_asn1_module('ML-KEM-768-PrivateKey') -> 'X509-ML-KEM-2025';
+get_asn1_module('ML-KEM-1024-PrivateKey') -> 'X509-ML-KEM-2025';
 get_asn1_module('SLH-DSA-PrivateKey') -> 'SLH-DSA-Module-2024';
 %% Certification Request Syntax Specification RFC 2986
 get_asn1_module('CertificationRequest') -> 'PKCS-10';
@@ -820,6 +847,13 @@ der_priv_key_decode(#'PrivateKeyInfo'{version = v1,
                                                                   Alg == ?'id-ml-dsa-65';
                                                                   Alg == ?'id-ml-dsa-87' ->
     mldsa_priv_key_dec(Alg, PrivKey);
+der_priv_key_decode(#'PrivateKeyInfo'{version = v1,
+                                      privateKeyAlgorithm =
+                                          #'PrivateKeyAlgorithmIdentifier'{algorithm = Alg},
+                                      privateKey = PrivKey}) when Alg == ?'id-alg-ml-kem-512';
+                                                                  Alg == ?'id-alg-ml-kem-768';
+                                                                  Alg == ?'id-alg-ml-kem-1024' ->
+    ml_kem_priv_key_dec(Alg, PrivKey);
 der_priv_key_decode(#'PrivateKeyInfo'{version = v1,
                                       privateKeyAlgorithm =
                                           #'PrivateKeyAlgorithmIdentifier'{algorithm = Alg},
@@ -942,6 +976,13 @@ der_encode('PrivateKeyInfo', #'ECPrivateKey'{parameters = Parameters} = PrivKey)
 der_encode('PrivateKeyInfo', #'ML-DSAPrivateKey'{algorithm = Algorithm} = Key) ->
     Alg = #'PrivateKeyAlgorithmIdentifier'{algorithm = pubkey_cert_records:mldsa_algo_to_oid(Algorithm)},
     PrivKey = mldsa_priv_key_enc(Key),
+    der_encode('OneAsymmetricKey',
+               #'OneAsymmetricKey'{version = v1,
+                                   privateKeyAlgorithm = Alg,
+                                   privateKey = PrivKey});
+der_encode('PrivateKeyInfo', #'ML-KEMPrivateKey'{algorithm = Algorithm} = Key) ->
+    Alg = #'PrivateKeyAlgorithmIdentifier'{algorithm = pubkey_cert_records:ml_kem_algo_to_oid(Algorithm)},
+    PrivKey = ml_kem_priv_key_enc(Key),
     der_encode('OneAsymmetricKey',
                #'OneAsymmetricKey'{version = v1,
                                    privateKeyAlgorithm = Alg,
@@ -1544,9 +1585,9 @@ pkix_hash_type(?'id-sha384') ->
     sha384;
 pkix_hash_type(?'id-sha256') ->
     sha256;
-pkix_hash_type('id-sha224') ->
+pkix_hash_type(?'id-sha224') ->
     sha224;
-pkix_hash_type('id-md5') ->
+pkix_hash_type(?'id-md5') ->
     md5.
 
 %%--------------------------------------------------------------------
@@ -1729,6 +1770,9 @@ pkix_match_dist_point(#'CertificateList'{
 pkix_sign(#'OTPTBSCertificate'{signature =
 				   #'SignatureAlgorithm'{} = SigAlg} = TBSCert, Key) ->
 
+    #'SignatureAlgorithm'{algorithm = SigAlgOid} = SigAlg,
+    pubkey_cert:sig_alg_matches_key(SigAlgOid, Key, undefined) orelse
+        error({badarg, SigAlg}),
     Msg = pkix_encode('OTPTBSCertificate', TBSCert, otp),
     {DigestType, _, Opts} = pubkey_cert:x509_pkix_sign_types(SigAlg),
     Signature = sign(Msg, DigestType, format_pkix_sign_key(Key), Opts),
@@ -1746,22 +1790,26 @@ pkix_sign(#'OTPTBSCertificate'{signature =
                                                Key :: public_key() .
 
 %%--------------------------------------------------------------------
-pkix_verify(DerCert, {Key, #'Dss-Parms'{}} = DSAKey)
+pkix_verify(DerCert, Key) when is_binary(DerCert) ->
+    pubkey_cert:sig_algs_match(DerCert, Key) andalso
+        do_pkix_verify(DerCert, Key).
+
+do_pkix_verify(DerCert, {Key, #'Dss-Parms'{}} = DSAKey)
   when is_binary(DerCert), is_integer(Key) ->
     {DigestType, PlainText, Signature} = pubkey_cert:verify_data(DerCert),
     verify(PlainText, DigestType, Signature, DSAKey);
 
-pkix_verify(DerCert,  #'RSAPublicKey'{} = RSAKey) 
+do_pkix_verify(DerCert,  #'RSAPublicKey'{} = RSAKey)
   when is_binary(DerCert) ->
     {DigestType, PlainText, Signature} = pubkey_cert:verify_data(DerCert),
     verify(PlainText, DigestType, Signature, RSAKey);
 
-pkix_verify(DerCert,  {#'RSAPublicKey'{} = RSAKey, #'RSASSA-PSS-params'{} = Params}) 
+do_pkix_verify(DerCert,  {#'RSAPublicKey'{} = RSAKey, #'RSASSA-PSS-params'{} = Params})
   when is_binary(DerCert) ->
     {DigestType, PlainText, Signature} = pubkey_cert:verify_data(DerCert),
     verify(PlainText, DigestType, Signature, RSAKey, rsa_opts(Params));
 
-pkix_verify(DerCert, Key = {#'ECPoint'{}, {namedCurve, Curve}}) when (Curve == ?'id-Ed25519'orelse
+do_pkix_verify(DerCert, Key = {#'ECPoint'{}, {namedCurve, Curve}}) when (Curve == ?'id-Ed25519'orelse
                                                                       Curve == ?'id-Ed448') andalso is_binary(DerCert) ->
     case pubkey_cert:verify_data(DerCert) of
         {none = DigestType, PlainText, Signature} ->
@@ -1769,17 +1817,17 @@ pkix_verify(DerCert, Key = {#'ECPoint'{}, {namedCurve, Curve}}) when (Curve == ?
         _ ->
             false
     end;
-pkix_verify(DerCert, Key = {#'ECPoint'{}, _}) when is_binary(DerCert) ->
+do_pkix_verify(DerCert, Key = {#'ECPoint'{}, _}) when is_binary(DerCert) ->
     case pubkey_cert:verify_data(DerCert) of
         {none, _, _} ->
             false;
         {DigestType, PlainText, Signature} ->
             verify(PlainText, DigestType, Signature, Key)
     end;
-pkix_verify(DerCert, #'ML-DSAPublicKey'{} = Key) ->
+do_pkix_verify(DerCert, #'ML-DSAPublicKey'{} = Key) ->
     {DigestType, PlainText, Signature} = pubkey_cert:verify_data(DerCert),
     verify(PlainText, DigestType, Signature, Key);
-pkix_verify(DerCert, #'SLH-DSAPublicKey'{} = Key) ->
+do_pkix_verify(DerCert, #'SLH-DSAPublicKey'{} = Key) ->
     {DigestType, PlainText, Signature} = pubkey_cert:verify_data(DerCert),
     verify(PlainText, DigestType, Signature, Key).
 %%--------------------------------------------------------------------
@@ -2030,7 +2078,11 @@ Explanations of reasons for a bad certificate:
 - **invalid_signature** - Certificate was not signed by its issuer certificate
   in the chain.
 
-- **name_not_permitted** - Invalid Subject Alternative Name extension.
+- **distinguished_name_not_permitted** - Subject Name does not adhere to name constraints
+  which is mandatory in RFC 5280.
+
+- **name_not_permitted** - Subject Alternative Name does not adhere to name constraints,
+  which is optional in RFC 5280.
 
 - **missing_basic_constraint** - Certificate, required to have the basic
   constraints extension, does not have a basic constraints extension.
@@ -2042,6 +2094,11 @@ Explanations of reasons for a bad certificate:
 
 - **invalid_validity_dates** - The validity section of the X.509 certificate(s)
   contains invalid date formats not matching the RFC.
+
+- **policy_tree_exceeded** - The certificate chain's policy tree exceeded the
+  maximum allowed node count. This indicates a malformed or malicious chain with
+  exponentially expanding policy mappings. This error cannot be overridden by the
+  `verify_fun`.
 
 - **atom()** - Application-specific error reason that is to be checked by the
   `verify_fun`.
@@ -2284,26 +2341,8 @@ pkix_verify_hostname(Cert = #'OTPCertificate'{tbsCertificate = TbsCert}, Referen
     %% PresentedIDs example: [{dNSName,"ewstest.ericsson.com"}, {dNSName,"www.ericsson.com"}]}
     case PresentedIDs of
 	[] ->
-	    %% Fallback to CN-ids [rfc6125, ch6]
-	    case TbsCert#'OTPTBSCertificate'.subject of
-		{rdnSequence,RDNseq} ->
-		    PresentedCNs =
-			[{cn, to_string(V)}
-			 || ATVs <- RDNseq, % RDNseq is list-of-lists
-			    #'AttributeTypeAndValue'{type = ?'id-at-commonName',
-						     value = {_T,V}} <- ATVs
-						% _T = kind of string (teletexString etc)
-			],
-		    %% Example of PresentedCNs:  [{cn,"www.ericsson.se"}]
-		    %% match ReferenceIDs to PresentedCNs
-		    verify_hostname_match_loop(verify_hostname_fqdns(ReferenceIDs, FqdnFun),
-					       PresentedCNs,
-					       MatchFun, FailCB, Cert);
-		
-		_ ->
-		    false
-	    end;
-	_ ->
+          false;
+        _ ->
 	    %% match ReferenceIDs to PresentedIDs
 	    case verify_hostname_match_loop(ReferenceIDs, PresentedIDs,
 					    MatchFun, FailCB, Cert) of
@@ -2333,6 +2372,43 @@ rules for the protocol in the argument.
 > certificates (recommended from a security perspective) or otherwise customize
 > the hostname match the default match function used by ssl application will be
 > sufficient.
+
+The `https` fun applies to DNS names (`dns_id` reference identifiers matched
+against `dNSName` certificate identifiers). Other identifier types are left to
+the default match function. DNS names are compared case-insensitively. A
+wildcard in the certificate name is accepted under the following rules:
+
+- The wildcard `*` is only allowed in the leftmost label, and only one is
+  allowed. It can be the whole label (`*.example.com`), or the start or end of
+  the label (`f*.example.com`, `*o.example.com`). A wildcard in the middle of
+  a label (`f*o.example.com`) never matches.
+- The wildcard matches exactly one label of the host name, never across a
+  `.`, and the whole-label wildcard does not match an empty label. So
+  `*.example.com` matches `foo.example.com`, but neither `example.com` nor
+  `a.b.example.com`.
+- The wildcard label must be followed by at least two labels, and none of
+  them may be empty. So `*.com`, `*.com.`, `*..com` and `*.example.com.`
+  never match.
+- The part of the host name label covered by the wildcard may only contain
+  letters, digits, `-` and `_`.
+- A wildcard that is only part of a label (`f*`, `*o`) does not match
+  internationalized labels (starting with `xn--`), and a wildcard is not
+  accepted inside such a label in the certificate name. A whole-label
+  wildcard does match an `xn--` label.
+
+A host name with a trailing dot (an absolute name, `foo.example.com.`) only
+matches a certificate name that also has a trailing dot, and never matches a
+wildcard. Remove the trailing dot before the match if that is not wanted.
+
+The rules follow RFC 6125 section 6.4.3, which is the one HTTP refers to
+(RFC 9110 section 4.3.4). A wildcard is only matched against the leftmost
+label, and a wildcard that is only part of a label (`f*`, `*o`) is accepted as
+RFC 6125 allows, but not for internationalized labels. The requirements of
+at least two labels after the wildcard and of the characters covered by the
+wildcard are restrictions on top of that, to avoid matching names such as
+`*.com` or labels that are not valid in a host name. Note that RFC 9525, which
+obsoletes RFC 6125, only allows a wildcard that is the complete leftmost
+label, but it does not apply to HTTP.
 """.
 -doc(#{group => <<"Certificate API">>,
        since => <<"OTP 21.0">>}).
@@ -2711,9 +2787,11 @@ format_sign_key(#'ECPrivateKey'{privateKey = PrivKey, parameters = {namedCurve, 
 format_sign_key(#'ECPrivateKey'{privateKey = PrivKey, parameters = Param}) ->
     ECCurve = ec_curve_spec(Param),
     {ecdsa, [PrivKey, ECCurve]};
-format_sign_key(#'ML-DSAPrivateKey'{algorithm = Algo, seed = Key}) when Key =/= undefined ->
+format_sign_key(#'ML-DSAPrivateKey'{algorithm = Algo, seed = Key})
+  when is_binary(Key), byte_size(Key) > 0 ->
     {Algo, {seed, Key}};
-format_sign_key(#'ML-DSAPrivateKey'{algorithm = Algo, expandedkey = Key}) when Key =/= undefined ->
+format_sign_key(#'ML-DSAPrivateKey'{algorithm = Algo, expandedkey = Key})
+  when is_binary(Key), byte_size(Key) > 0 ->
     {Algo, {expandedkey, Key}};
 format_sign_key(#'SLH-DSAPrivateKey'{algorithm = Algo, key = Key}) ->
     {Algo, Key};
@@ -2740,6 +2818,8 @@ format_verify_key(#'ML-DSAPublicKey'{algorithm = Algo, key = Key}) ->
 format_verify_key({#'ML-DSAPublicKey'{algorithm = Algo, key = Key},_}) ->
     {Algo, Key};
 format_verify_key(#'SLH-DSAPublicKey'{algorithm = Algo, key = Key}) ->
+    {Algo, Key};
+format_verify_key({#'SLH-DSAPublicKey'{algorithm = Algo, key = Key},_}) ->
     {Algo, Key};
 %% Convert private keys to public keys
 format_verify_key(#'RSAPrivateKey'{modulus = Mod, publicExponent = Exp}) ->
@@ -3096,7 +3176,7 @@ mldsa_priv_key_dec(Type, DERKey, PrivKey) ->
     case der_decode(Type, DERKey) of
         {seed, Seed} ->
             PrivKey#'ML-DSAPrivateKey'{seed = Seed};
-        {expandedkey, ExpandedKey} ->
+        {expandedKey, ExpandedKey} ->
             PrivKey#'ML-DSAPrivateKey'{expandedkey = ExpandedKey};
         {both, {_, Seed, ExpandedKey}} ->
             PrivKey#'ML-DSAPrivateKey'{seed = Seed,
@@ -3110,7 +3190,7 @@ mldsa_priv_key_enc(#'ML-DSAPrivateKey'{algorithm = Alg,
 mldsa_priv_key_enc(#'ML-DSAPrivateKey'{algorithm = Alg,
                                        seed = <<>>,
                                        expandedkey = ExpandedKey}) ->
-    der_encode(mldsa_algo_to_type(Alg), {expandedkey, ExpandedKey});
+    der_encode(mldsa_algo_to_type(Alg), {expandedKey, ExpandedKey});
 mldsa_priv_key_enc(#'ML-DSAPrivateKey'{algorithm = Alg,
                                        seed = Seed,
                                        expandedkey = ExpandedKey}) ->
@@ -3123,6 +3203,47 @@ mldsa_algo_to_type(mldsa65) ->
     'ML-DSA-65-PrivateKey';
 mldsa_algo_to_type(mldsa87) ->
     'ML-DSA-87-PrivateKey'.
+
+ml_kem_pub_key(AlgOid, PubKey) ->
+    #'ML-KEMPublicKey'{algorithm = pubkey_cert_records:oid_to_ml_kem_algo(AlgOid),
+                       key = PubKey}.
+
+ml_kem_priv_key_dec(AlgOid, DERKey) ->
+    Alg = pubkey_cert_records:oid_to_ml_kem_algo(AlgOid),
+    ml_kem_priv_key_dec(ml_kem_algo_to_type(Alg), DERKey,
+                        #'ML-KEMPrivateKey'{algorithm = Alg}).
+
+ml_kem_priv_key_dec(Type, DERKey, PrivKey) ->
+    case der_decode(Type, DERKey) of
+        {seed, Seed} ->
+            PrivKey#'ML-KEMPrivateKey'{seed = Seed};
+        {expandedkey, ExpandedKey} ->
+            PrivKey#'ML-KEMPrivateKey'{expandedkey = ExpandedKey};
+        {both, {_, Seed, ExpandedKey}} ->
+            PrivKey#'ML-KEMPrivateKey'{seed = Seed,
+                                       expandedkey = ExpandedKey}
+    end.
+
+ml_kem_priv_key_enc(#'ML-KEMPrivateKey'{algorithm = Alg,
+                                        seed = Seed,
+                                        expandedkey = <<>>}) ->
+    der_encode(ml_kem_algo_to_type(Alg), {seed, Seed});
+ml_kem_priv_key_enc(#'ML-KEMPrivateKey'{algorithm = Alg,
+                                        seed = <<>>,
+                                        expandedkey = ExpandedKey}) ->
+    der_encode(ml_kem_algo_to_type(Alg), {expandedkey, ExpandedKey});
+ml_kem_priv_key_enc(#'ML-KEMPrivateKey'{algorithm = Alg,
+                                        seed = Seed,
+                                        expandedkey = ExpandedKey}) ->
+    Type = ml_kem_algo_to_type(Alg),
+    der_encode(Type, {both, {Type, Seed, ExpandedKey}}).
+
+ml_kem_algo_to_type(mlkem512) ->
+    'ML-KEM-512-PrivateKey';
+ml_kem_algo_to_type(mlkem768) ->
+    'ML-KEM-768-PrivateKey';
+ml_kem_algo_to_type(mlkem1024) ->
+    'ML-KEM-1024-PrivateKey'.
 
 slh_dsa_pub_key(AlgOid, PubKey) ->
     #'SLH-DSAPublicKey'{algorithm = pubkey_cert_records:oid_to_slh_dsa_algo(AlgOid),
@@ -3220,10 +3341,6 @@ verify_hostname_fqdns(L, FqdnFun) ->
 verify_hostname_match_default(Ref, Pres) ->
     verify_hostname_match_default0(to_lower_ascii(Ref), to_lower_ascii(Pres)).
 
-verify_hostname_match_default0(FQDN=[_|_], {cn,FQDN}) -> 
-    not lists:member($*, FQDN);
-verify_hostname_match_default0(FQDN=[_|_], {cn,Name=[_|_]}) -> 
-    verify_hostname_match_wildcard(FQDN, Name);
 verify_hostname_match_default0({dns_id,R}, {dNSName,P}) ->
     R==P;
 verify_hostname_match_default0({uri_id,R}, {uniformResourceIdentifier,P}) ->
@@ -3262,8 +3379,22 @@ verify_hostname_match_default0(_, _) ->
 verify_hostname_match_wildcard(FQDN, Name) ->
     [F1|Fs] = string:split(to_lower_ascii(FQDN), "."),
     [N1|Ns] = string:split(to_lower_ascii(Name), "."),
-    match_wild(F1,N1) andalso Fs==Ns.
+    Fs == Ns andalso
+        (not lists:member($*, N1) orelse wildcard_domain(Ns)) andalso
+        match_wild(F1, N1).
 
+%% A wildcard is only allowed in the leftmost label and the rest of the
+%% name must have at least two non-empty labels, so no *.com, *.com.,
+%% *..com or bare *.
+wildcard_domain([Domain]) ->
+    case string:split(Domain, ".", all) of
+        [_, _ | _] = Labels ->
+            not lists:member([], Labels);
+        _ ->
+            false
+    end;
+wildcard_domain(_) ->
+    false.
 
 ok({ok,X}) -> X.
 
@@ -3271,20 +3402,56 @@ l16_to_tup(L) -> list_to_tuple(l16_to_tup(L, [])).
 %%
 l16_to_tup([A,B|T], Acc) -> l16_to_tup(T, [(A bsl 8) bor B | Acc]);
 l16_to_tup([], Acc) -> lists:reverse(Acc).
-    
-match_wild(A,     [$*|B]) -> match_wild_suffixes(A, B);
-match_wild([C|A], [ C|B]) -> match_wild(A, B);
-match_wild([],        []) -> true;
-match_wild(_,          _) -> false.
 
-%% Match the parts after the only wildcard by comparing them from the end
-match_wild_suffixes(A, B) -> match_wild_sfx(lists:reverse(A), lists:reverse(B)).
+%% Match the leftmost label of the presented name against the
+%% reference label, following RFC 6125 6.4.3 (the rules HTTP refers to,
+%% RFC 9110 4.3.4):
+%%  - "*" matches any non-empty label
+%%  - "prefix*" or "*suffix" matches a label with that prefix or
+%%    suffix (rule 3, MAY), but not an IDNA (xn--) label (rule 3,
+%%    SHOULD NOT)
+%%  - a wildcard in the middle of the label ("f*o"), more than one
+%%    wildcard or a wildcard in an IDNA label never matches
+%%  - the part of the reference label covered by the wildcard may only
+%%    contain letters, digits, "-" and "_", which excludes U-labels
+%%    (non-ASCII), spaces and other special characters. This is a
+%%    restriction on top of the RFC; "_" is accepted as it is used in
+%%    host names in private deployments.
+match_wild(F, N) ->
+    case lists:member($*, F) of
+        true ->
+            false; %% Bad reference name (no wildcards allowed)
+        false ->
+            case string:split(N, "*", all) of
+                [N] ->
+                    F == N;
+                [[], []] ->
+                    F =/= [] andalso lists:all(fun is_wild_char/1, F);
+                [Prefix, Suffix] when Prefix == []; Suffix == [] ->
+                    not is_idna_label(N) andalso
+                        not is_idna_label(F) andalso
+                        length(F) >= length(Prefix) + length(Suffix) andalso
+                        lists:prefix(Prefix, F) andalso
+                        lists:suffix(Suffix, F) andalso
+                        lists:all(fun is_wild_char/1,
+                                  wild_covered(F, Prefix, Suffix));
+                _ ->
+                    false
+            end
+    end.
 
-match_wild_sfx([$*|_],      _) -> false; % Bad name (no wildcards allowed)
-match_wild_sfx(_,      [$*|_]) -> false; % Bad pattern (no more wildcards allowed)
-match_wild_sfx([A|Ar], [A|Br]) -> match_wild_sfx(Ar, Br);
-match_wild_sfx(Ar,         []) -> not lists:member($*, Ar); % Chk for bad name (= wildcards)
-match_wild_sfx(_,           _) -> false.
+%% The part of the label F covered by the wildcard
+wild_covered(F, Prefix, Suffix) ->
+    Start = length(Prefix) + 1,
+    lists:sublist(F, Start, length(F) - length(Prefix) - length(Suffix)).
+
+is_wild_char(C) when $a =< C, C =< $z; $0 =< C, C =< $9; C =:= $-; C =:= $_ ->
+    true;
+is_wild_char(_) ->
+    false.
+
+is_idna_label("xn--" ++ _) -> true;
+is_idna_label(_) -> false.
     
 
 verify_hostname_match_loop(Refs0, Pres0, undefined, FailCB, Cert) ->

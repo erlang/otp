@@ -3,7 +3,7 @@
 %%
 %% SPDX-License-Identifier: Apache-2.0
 %%
-%% Copyright Ericsson AB 2019-2025. All Rights Reserved.
+%% Copyright Ericsson AB 2019-2026. All Rights Reserved.
 %%
 %% Licensed under the Apache License, Version 2.0 (the "License");
 %% you may not use this file except in compliance with the License.
@@ -85,7 +85,9 @@
          hello_retry_client_auth_empty_cert_accepted/0,
          hello_retry_client_auth_empty_cert_accepted/1,
          hello_retry_client_auth_empty_cert_rejected/0,
-         hello_retry_client_auth_empty_cert_rejected/1
+         hello_retry_client_auth_empty_cert_rejected/1,
+         eddsa_curve_binding_client_auth/0,
+         eddsa_curve_binding_client_auth/1
          ]).
 
 -export([test_ciphers/2, openssl_ciphers/0]).
@@ -646,10 +648,10 @@ client_auth_sni(Config) when is_list(Config) ->
     ServerOpts = [{cacerts, [IntermidiateCA]} |
                   proplists:delete(cacertfile, ServerOpts0)],
     %% Basic test if hostname check is not performed the connection will succeed
-    ssl_test_lib:basic_alert(ClientOpts, ServerOpts0, Config, handshake_failure),
+    ssl_test_lib:basic_alert(ClientOpts, ServerOpts0, Config, bad_certificate),
     %% Also test that user verify_fun is run.
     %% If user verify fun is not used the ALERT will be unknown_ca
-    ssl_test_lib:basic_alert(ClientOpts, ServerOpts, Config, handshake_failure).
+    ssl_test_lib:basic_alert(ClientOpts, ServerOpts, Config, bad_certificate).
 
 %%--------------------------------------------------------------------
 client_auth_seelfsigned_peer() ->
@@ -703,7 +705,7 @@ invalid_signature_client(Config) when is_list(Config) ->
     [{'Certificate', ClientDerCert, _}] = ssl_test_lib:pem_to_der(ClientCertFile),
     ClientOTPCert = public_key:pkix_decode_cert(ClientDerCert, otp),
     ClientOTPTbsCert = ClientOTPCert#'OTPCertificate'.tbsCertificate,
-    NewClientDerCert = public_key:pkix_sign(ClientOTPTbsCert, Key),
+    NewClientDerCert = public_key:pkix_sign(own_key_tbs(ClientOTPTbsCert, Key), Key),
     ssl_test_lib:der_to_pem(NewClientCertFile, [{'Certificate', NewClientDerCert, not_encrypted}]),
     ClientOpts = [{certfile, NewClientCertFile} | proplists:delete(certfile, ClientOpts0)],
     ServerOpts = [{verify, verify_peer}, {fail_if_no_peer_cert, true} | ServerOpts0],
@@ -727,11 +729,27 @@ invalid_signature_server(Config) when is_list(Config) ->
     [{'Certificate', ServerDerCert, _}] = ssl_test_lib:pem_to_der(ServerCertFile),
     ServerOTPCert = public_key:pkix_decode_cert(ServerDerCert, otp),
     ServerOTPTbsCert = ServerOTPCert#'OTPCertificate'.tbsCertificate,
-    NewServerDerCert = public_key:pkix_sign(ServerOTPTbsCert, Key),
+    NewServerDerCert = public_key:pkix_sign(own_key_tbs(ServerOTPTbsCert, Key), Key),
     ssl_test_lib:der_to_pem(NewServerCertFile, [{'Certificate', NewServerDerCert, not_encrypted}]),
     ServerOpts = [{certfile, NewServerCertFile} | proplists:delete(certfile, ServerOpts0)],
     ClientOpts = [{verify, verify_peer} | ClientOpts0],
     ssl_test_lib:basic_alert(ClientOpts, ServerOpts, Config, unknown_ca).
+
+%% Re-signing a certificate with its own key gives an invalid signature for
+%% the real issuer. The signature algorithm must still fit the signing key,
+%% which for ML-DSA and SLH-DSA means naming the key's own parameter set.
+own_key_tbs(TBS, #'ML-DSAPrivateKey'{algorithm = Algo}) ->
+    TBS#'OTPTBSCertificate'{
+      signature = #'SignatureAlgorithm'{
+                     algorithm = pubkey_cert_records:mldsa_algo_to_oid(Algo),
+                     parameters = asn1_NOVALUE}};
+own_key_tbs(TBS, #'SLH-DSAPrivateKey'{algorithm = Algo}) ->
+    TBS#'OTPTBSCertificate'{
+      signature = #'SignatureAlgorithm'{
+                     algorithm = pubkey_cert_records:slh_dsa_algo_to_oid(Algo),
+                     parameters = asn1_NOVALUE}};
+own_key_tbs(TBS, _) ->
+    TBS.
 
 %%--------------------------------------------------------------------
 %% TLS 1.3 Test Cases --------------------------------------------------------
@@ -942,10 +960,38 @@ hello_retry_client_auth_empty_cert_rejected(Config) ->
                                              {verify, verify_peer} | ClientOpts0]),
 
     ssl_test_lib:basic_alert(ClientOpts, ServerOpts, Config, certificate_required).
+%%--------------------------------------------------------------------
+eddsa_curve_binding_client_auth() ->
+      [{doc, "TLS 1.3 client auth: an Ed25519 client certificate must be "
+        "paired with the eddsa_ed25519 scheme (not eddsa_ed448) in "
+        "CertificateVerify, even when the server offers both EdDSA schemes "
+        "with ed448 listed first (RFC 8446 4.2.3). Regression test for "
+        "OTP-20468."}].
+ eddsa_curve_binding_client_auth(Config) ->
+      %% eddsa_config/1 generates Ed25519 chains for both client and server
+      ClientOpts0 = ssl_test_lib:ssl_options(client_cert_opts, Config),
+      ServerOpts0 = ssl_test_lib:ssl_options(server_cert_opts, Config),
+      ServerOpts = [{versions, ['tlsv1.3']},
+                    {verify, verify_peer},
+                    {fail_if_no_peer_cert, true},
+                    %% ed448 deliberately first: pre-fix code would pick it
+                    %% for the Ed25519 client key and emit a mismatched
+                    %% CertificateVerify that this server then rejects.
+                    {signature_algs, [eddsa_ed448, eddsa_ed25519]}
+                    | ServerOpts0],
+      ClientOpts = [{versions, ['tlsv1.3']},
+                    {verify, verify_peer},
+                    {signature_algs, [eddsa_ed448, eddsa_ed25519]}
+                    | ClientOpts0],
+      %% With the fix the handshake completes; without it the server
+      %% rejects the CertificateVerify (illegal_parameter / decrypt_error).
+      ssl_test_lib:basic_test(ClientOpts, ServerOpts, Config).
+
 
 %%--------------------------------------------------------------------
-%% Utility functions  -----------------------------------------------
+%% Internal functions  -----------------------------------------------
 %%--------------------------------------------------------------------
+
 test_ciphers(_, 'tlsv1.3' = Version) ->
     Ciphers = ssl:cipher_suites(default, Version),
     ?CT_LOG("Version ~p Testing  ~p~n", [Version, Ciphers]),
@@ -981,9 +1027,7 @@ openssl_ciphers() ->
     Str = os:cmd("openssl ciphers"),
     string:split(string:strip(Str, right, $\n), ":", all).
 
-%%--------------------------------------------------------------------
-%% Internal functions  -----------------------------------------------
-%%--------------------------------------------------------------------
+
 mldsa_keys(DataDir) ->
     PrivFile1 = filename:join([DataDir, "mldsa-44.pem"]),
     PrivFile2 = filename:join([DataDir, "mldsa-65.pem"]),

@@ -175,8 +175,7 @@ value_option(Flag, Default, On, OnVal, Off, OffVal, Opts) ->
 %% Define the lint state record.
 %% 'called' and 'exports' contain {Anno, {Function, Arity}},
 %% the other function collections contain {Function, Arity}.
--record(lint, {state=start		:: 'start' | 'attribute' | 'function',
-               module='',                       %Module
+-record(lint, {module='',                        %Module
                behaviour=[],                    %Behaviour
                exports=gb_sets:empty()	:: gb_sets:set(fa()),%Exports
                imports=[] :: orddict:orddict(fa(), module()),%Imports
@@ -273,6 +272,8 @@ format_error_1(non_latin1_module_unsupported) ->
     ~"module names with non-latin1 characters are not supported";
 format_error_1(empty_module_name) ->
     ~"the module name must not be empty";
+format_error_1(bad_module_name) ->
+    ~"the module name must be an atom";
 format_error_1(blank_module_name) ->
     ~"the module name must contain at least one visible character";
 format_error_1(ctrl_chars_in_module_name) ->
@@ -286,8 +287,6 @@ format_error_1(invalid_record) ->
 format_error_1({future_feature, Ftr, Atom}) ->
     {~"atom '~p' is reserved in the experimental feature '~p'",
      [Atom, Ftr]};
-format_error_1({attribute,A}) ->
-    {~"attribute ~tw after function definitions", [A]};
 format_error_1({missing_qlc_hrl,A}) ->
     {~"qlc:q/~w called, but \"qlc.hrl\" not included", [A]};
 format_error_1({redefine_import,{{F,A},M}}) ->
@@ -319,6 +318,8 @@ format_error_1({invalid_unsafe,D}) ->
 format_error_1({bad_unsafe,{F,A}}) ->
     {~"unsafe function ~tw/~w undefined or not exported",
      [F,A]};
+format_error_1({invalid_fa_attribute,D}) ->
+    {~"badly formed attribute ~tw", [D]};
 format_error_1({bad_nowarn_unused_function,{F,A}}) ->
     {~"function ~tw/~w undefined", [F,A]};
 format_error_1({bad_nowarn_unused_function,{F,A},GuessFA}) ->
@@ -408,38 +409,28 @@ format_error_1({unsafe, MFA, Info, Rel}) ->
 format_error_1({unsafe, MFA, Info}) ->
     {~"~s is unsafe; ~s", [format_mfa(MFA), format_obsolete(Info)]};
 format_error_1({deprecated_type, {M1, F1, A1}, Info, Rel}) ->
-    {~"the type ~p:~p~s is deprecated and will be removed in ~s; ~s",
-                  [M1, F1, gen_type_paren(A1), Rel, format_obsolete(Info)]};
+    {~"the type ~p:~p/~w is deprecated and will be removed in ~s; ~s",
+     [M1, F1, A1, Rel, format_obsolete(Info)]};
 format_error_1({deprecated_type, {M1, F1, A1}, Info}) ->
-    {~"the type ~p:~p~s is deprecated; ~s",
-                  [M1, F1, gen_type_paren(A1), format_obsolete(Info)]};
+    {~"the type ~p:~p/~w is deprecated; ~s",
+     [M1, F1, A1, format_obsolete(Info)]};
 format_error_1({deprecated_callback, {M1, F1, A1}, Info, Rel}) ->
-    {~"the callback ~p:~p~s is deprecated and will be removed in ~s; ~s",
-                  [M1, F1, gen_type_paren(A1), Rel, format_obsolete(Info)]};
+    {~"the callback ~p:~p/~w is deprecated and will be removed in ~s; ~s",
+     [M1, F1, A1, Rel, format_obsolete(Info)]};
 format_error_1({deprecated_callback, {M1, F1, A1}, Info}) ->
-    {~"the callback ~p:~p~s is deprecated; ~s",
-                  [M1, F1, gen_type_paren(A1), format_obsolete(Info)]};
+    {~"the callback ~p:~p/~w is deprecated; ~s",
+     [M1, F1, A1, format_obsolete(Info)]};
 format_error_1({removed, MFA, ReplacementMFA, Rel}) ->
     {~"call to ~s will fail, since it was removed in ~s; use ~s",
      [format_mfa(MFA), Rel, format_mfa(ReplacementMFA)]};
 format_error_1({removed, MFA, Info}) ->
     {~"~s is removed; ~s", [format_mfa(MFA), format_obsolete(Info)]};
-format_error_1({removed_type, MNA, Info}) ->
+format_error_1({removed_type, MFA, Info}) ->
     {~"the type ~s is removed; ~s",
-     [format_mna(MNA), format_obsolete(Info)]};
-format_error_1({removed_callback, MNA, Info}) ->
+     [format_mfa(MFA), format_obsolete(Info)]};
+format_error_1({removed_callback, MFA, Info}) ->
     {~"the callback ~s is removed; ~s",
-     [format_mna(MNA), format_obsolete(Info)]};
-format_error_1({obsolete_guard, {F, A}}) ->
-    {~"""
-      ~p/~p as a type test is obsolete and will be
-      removed in OTP 30; use is_~p/~p instead.
-      """, [F, A, F, A]};
-format_error_1({obsolete_guard_overridden,Test}) ->
-    {~"""
-      obsolete ~s/1 (meaning is_~s/1) is illegal when there is a
-      local/imported function named is_~p/1
-      """, [Test,Test,Test]};
+     [format_mfa(MFA), format_obsolete(Info)]};
 format_error_1({too_many_arguments,Arity}) ->
     {~"too many arguments (~w) -- maximum allowed is ~w", [Arity,?MAX_ARGUMENTS]};
 format_error_1(update_literal) ->
@@ -451,7 +442,7 @@ format_error_1(compr_assign) ->
      matches using '=' are not allowed in comprehension qualifiers
      unless the experimental 'compr_assign' language feature is enabled.
      With 'compr_assign' enabled, a match 'P = E' will behave as a
-     strict generator 'P <-:- [E]'."
+     strict generator 'P <:- [E]'."
      """;
 format_error_1(illegal_map_exact_in_comprehension) ->
     ~"illegal map association, did you mean to use `=>`?";
@@ -462,6 +453,10 @@ format_error_1(illegal_expr) -> ~"illegal expression";
 format_error_1({illegal_guard_local_call, {F,A}}) ->
     {~"call to local/imported function ~tw/~w is illegal in guard",
      [F,A]};
+format_error_1({illegal_type_test, {F,A}}) ->
+    %% last remnant of old style type tests
+    {~"call to ~tw/~w is not a type test, use is_~tw/~w instead",
+     [F,A,F,A]};
 format_error_1(illegal_guard_expr) -> ~"illegal guard expression";
 format_error_1(match_float_zero) ->
     ~"""
@@ -523,6 +518,8 @@ format_error_1({unused_record,T}) ->
     {~"record ~tw is unused", [T]};
 format_error_1({untyped_record,T}) ->
     {~"record ~tw has field(s) without type information", [T]};
+format_error_1({native_record_header,T}) ->
+    {~"record ~tw is defined in a header file", [T]};
 %% --- variables ----
 format_error_1({unbound_var,V}) ->
     {~"variable ~w is unbound", [V]};
@@ -603,6 +600,38 @@ format_error_1({bad_bitsize,Type}) ->
     {~"bad ~s bit size", [Type]};
 format_error_1(unsized_binary_in_bin_gen_pattern) ->
     ~"binary fields without size are not allowed in patterns of bit string generators";
+format_error_1(latin1_binary) ->
+    ~"""
+     binary string will be Latin-1 encoded.
+     A binary text segment with no /utf8, /utf16, or /utf32 specifier is
+     encoded using 1 byte per character (Latin-1), for historical reasons.
+     You probably only want to do this with characters in the ASCII range (0-127).
+     Characters in the range 128-255 will not be compatible with UTF-8, and codes
+     above 255 cannot be represented at all.
+     Use compile directive 'nowarn_latin1_binary' to suppress this warning
+     if Latin-1 is really what you want; otherwise specify an encoding.
+     Note that `<<"..."/utf8>>` can simply be written `~"..."` since OTP 27.
+     """;
+format_error_1(truncated_character) ->
+    ~"""
+     character code larger than 255 will be truncated.
+     A binary text segment with no /utf8, /utf16, or /utf32 specifier is
+     encoded using 1 byte per character (Latin-1), for historical reasons.
+     Characters with code points above 255 will be truncated to a single byte
+     representing a different character than the one in the source code.
+     You should either specify another encoding or change the characters that
+     are out of range, or you may suppress this warning with compile directive
+     'nowarn_truncated_character'.
+     Note that `<<"..."/utf8>>` can simply be written `~"..."` since OTP 27.
+     """;
+format_error_1({truncated_integer,Int,Bits,Sign}) ->
+    {~"""
+      integer value outside range of binary segment will be truncated.
+      The value ~w cannot be encoded as ~w bits ~tw.
+      Compile directive 'nowarn_truncated_integer' can be used to suppress this
+      warning.
+      """,
+     [Int,Bits,Sign]};
 %% --- behaviours ---
 format_error_1({conflicting_behaviours,{Name,Arity},B,FirstL,FirstB}) ->
     {~"conflicting behaviours -- callback ~tw/~w required by both '~p' and '~p' ~s",
@@ -636,18 +665,16 @@ format_error_1({bad_export_type, _ETs}) ->
 format_error_1({duplicated_export_type, {T, A}}) ->
     {~"type ~tw/~w already exported", [T, A]};
 format_error_1({undefined_type, {TypeName, Arity}}) ->
-    {~"type ~tw~s undefined", [TypeName, gen_type_paren(Arity)]};
+    {~"type ~tw/~w undefined", [TypeName, Arity]};
 format_error_1({unused_type, {TypeName, Arity}}) ->
-    {~"type ~tw~s is unused", [TypeName, gen_type_paren(Arity)]};
+    {~"type ~tw/~w is unused", [TypeName, Arity]};
 format_error_1({redefine_builtin_type, {TypeName, Arity}}) ->
-    {~"local redefinition of built-in type: ~w~s",
-		  [TypeName, gen_type_paren(Arity)]};
+    {~"local redefinition of built-in type: ~w/~w", [TypeName, Arity]};
 format_error_1({renamed_type, OldName, NewName}) ->
     {~"type ~w() is now called ~w(); please use the new name instead",
      [OldName, NewName]};
 format_error_1({redefine_type, {TypeName, Arity}}) ->
-    {~"type ~tw~s already defined",
-     [TypeName, gen_type_paren(Arity)]};
+    {~"type ~tw/~w already defined", [TypeName, Arity]};
 format_error_1({type_syntax, Constr}) ->
     {~"bad ~tw type", [Constr]};
 format_error_1(old_abstract_code) ->
@@ -692,9 +719,8 @@ format_error_1(deprecated_catch) ->
      Compile directive 'nowarn_deprecated_catch' can be used to suppress
      warnings in selected modules.
      """;
- format_error_1({not_exported_opaque, {TypeName, Arity}}) ->
-    {~"opaque type ~tw~s is not exported",
-                  [TypeName, gen_type_paren(Arity)]};
+format_error_1({not_exported_opaque, {TypeName, Arity}}) ->
+    {~"opaque type ~tw/~w is not exported", [TypeName, Arity]};
 format_error_1({bad_dialyzer_attribute,Term}) ->
     {~"badly formed dialyzer attribute: ~tw", [Term]};
 format_error_1({bad_dialyzer_option,Term}) ->
@@ -702,13 +728,6 @@ format_error_1({bad_dialyzer_option,Term}) ->
 %% --- obsolete? unused? ---
 format_error_1({format_error, {Fmt, Args}}) ->
     {Fmt, Args}.
-
-gen_type_paren(Arity) when is_integer(Arity), Arity >= 0 ->
-    gen_type_paren_1(Arity, ")").
-
-gen_type_paren_1(0, Acc) -> "(" ++ Acc;
-gen_type_paren_1(1, Acc) -> "(_" ++ Acc;
-gen_type_paren_1(N, Acc) -> gen_type_paren_1(N - 1, ",_" ++ Acc).
 
 format_mfa({M, F, [_|_]=As}) ->
     ","++ArityString = lists:append([[$,|integer_to_list(A)] || A <- As]),
@@ -722,9 +741,6 @@ format_fa({F, [_|_]=As}) ->
 
 format_mf(M, F, ArityString) when is_atom(M), is_atom(F) ->
     atom_to_list(M) ++ ":" ++ atom_to_list(F) ++ "/" ++ ArityString.
-
-format_mna({M, N, A}) when is_integer(A) ->
-    atom_to_list(M) ++ ":" ++ atom_to_list(N) ++ gen_type_paren(A).
 
 format_where(L) when is_integer(L) ->
     io_lib:format("(line ~p)", [L]);
@@ -769,7 +785,7 @@ exprs(Exprs, BindingsList) ->
 exprs_opt(Exprs, BindingsList, Opts) ->
     {St0,Vs} = foldl(fun({{record,_SequenceNumber,_Name},Attr0}, {St1,Vs1}) ->
                              Attr = set_file(Attr0, "none"),
-			     {attribute_state(Attr, St1),Vs1};
+                             {form(Attr, St1),Vs1};
                         ({V,_}, {St1,Vs1}) ->
 			     {St1,[{V,{bound,unused,[]}} | Vs1]}
 		     end, {start("nofile",Opts),[]}, BindingsList),
@@ -887,8 +903,7 @@ start(File, Opts) ->
     %% and the compiler presents the total set of enabled features as
     %% the option `{features, ...}` to erl_lint and other passes; they
     %% do not change after the epp pass
-    #lint{state = start,
-          exports = gb_sets:from_list([{module_info,0},{module_info,1}]),
+    #lint{exports = gb_sets:from_list([{module_info,0},{module_info,1}]),
           compile = Opts,
           %% Internal pseudo-functions must appear as defined/reached.
           defined = gb_sets:from_list(pseudolocals()),
@@ -953,7 +968,6 @@ bool_options() ->
      {deprecated_type,true},
      {deprecated_callback,true},
      {deprecated_catch,true},
-     {obsolete_guard,true},
      {obsolete_bool_op,false},
      {untyped_record,false},
      {missing_spec,false},
@@ -977,7 +991,12 @@ bool_options() ->
      {novalue,true},
      {undefined_field,true},
      {unsafe_function,true},
-     {possibly_unsafe_function,false}].
+     {possibly_unsafe_function,false},
+     {latin1_binary,true},
+     {truncated_character,true},
+     {truncated_integer,true},
+     {native_record_header,true},
+     {invalid_include_lib,true}].
 
 %% is_warn_enabled(Category, St) -> boolean().
 %%  Check whether a warning of category Category is enabled.
@@ -1073,8 +1092,9 @@ forms(Forms0, St0) ->
     St3 = not_deprecated(Forms, St2),
     St4 = not_removed(Forms, St3),
     St5 = not_unsafe(Forms, St4),
-    St6 = foldl(fun form/2, pre_scan(Forms, St5), Forms),
-    post_traversal_check(Forms, St6).
+    {Rest,St6} = module_header(Forms, pre_scan(Forms, St5)),
+    St7 = foldl(fun form/2, St6, Rest),
+    post_traversal_check(Forms, St7).
 
 pre_scan([{attribute,A,compile,C} | Fs], St) ->
     case is_warn_enabled(export_all, St) andalso
@@ -1084,6 +1104,8 @@ pre_scan([{attribute,A,compile,C} | Fs], St) ->
  	false ->
 	    pre_scan(Fs, St)
     end;
+pre_scan([{attribute,A,import,Is} | Fs], St) ->
+    pre_scan(Fs, import(A, Is, St));
 pre_scan([_ | Fs], St) ->
     pre_scan(Fs, St);
 pre_scan([], St) ->
@@ -1126,89 +1148,88 @@ anno_set_file(T, File) ->
     F = fun(Anno) -> erl_anno:set_file(File, Anno) end,
     erl_parse:map_anno(F, T).
 
+module_header([{attribute,Anno,module,{_,_}}=Form | Forms], St0) ->
+    St1 = add_error(Anno, pmod_unsupported, St0),
+    {Forms,form(Form, St1)};
+module_header([{attribute,Anno,module,M} | Forms], St) ->
+    {Forms,check_module_name(M, Anno, St#lint{module=M})};
+module_header([{attribute,_,Tag,_}=Form | Forms], St)
+  when Tag =:= file; Tag =:= compile ->
+    module_header(Forms, form(Form, St));
+module_header([Form | Forms], St)
+  when element(1, Form) =:= error; element(1, Form) =:= warning ->
+    module_header(Forms, form(Form, St));
+module_header([Form | _]=Forms, St) ->
+    Anno = case Form of
+               {eof, Location} -> erl_anno:new(Location);
+               _ -> element(2, Form)
+           end,
+    {Forms,add_error(Anno, undefined_module, St)};
+module_header([], St) ->
+    {[],St}.
+
 %% form(Form, State) -> State'
 %%  Check a form returning the updated State. Handle generic cases here.
 
 form({error,E}, St)   -> add_error(E, St);
+form({warning,{_,epp,invalid_include_lib}=W}, St) ->
+    case is_warn_enabled(invalid_include_lib, St) of
+        true -> add_warning(W, St);
+        false -> St
+    end;
 form({warning,W}, St) -> add_warning(W, St);
 form({attribute,_A,file,{File,_Line}}, St) ->
     St#lint{file = File};
 form({attribute,_A,compile,_}, St) ->
     St;
-form(Form, #lint{state=State}=St) ->
-    case State of
-	start -> start_state(Form, St);
-	attribute -> attribute_state(Form, St);
-	function -> function_state(Form, St)
-    end.
-
-%% start_state(Form, State) -> State'
-
-start_state({attribute,Anno,module,{_,_}}=Form, St0) ->
-    St1 = add_error(Anno, pmod_unsupported, St0),
-    attribute_state(Form, St1#lint{state=attribute});
-start_state({attribute,Anno,module,M}, St0) ->
-    St1 = St0#lint{module=M},
-    St2 = St1#lint{state=attribute},
-    check_module_name(M, Anno, St2);
-start_state(Form, St) ->
-    Anno = case Form of
-               {eof, Location} -> erl_anno:new(Location);
-               %% {warning, Warning} and {error, Error} not possible here.
-               _ -> element(2, Form)
-           end,
-    St1 = add_error(Anno, undefined_module, St),
-    attribute_state(Form, St1#lint{state=attribute}).
-
-%% attribute_state(Form, State) ->
-%%      State'
-
-attribute_state({attribute,_A,module,_M}, #lint{module=''}=St) ->
+form({attribute,_A,module,_M}, #lint{module=''}=St) ->
     St;
-attribute_state({attribute,A,module,_M}, St) ->
+form({attribute,A,module,_M}, St) ->
     add_error(A, redefine_module, St);
-attribute_state({attribute,A,export,Es}, St) ->
+form({attribute,A,export,Es}, St) ->
     export(A, Es, St);
-attribute_state({attribute,A,export_type,Es}, St) ->
+form({attribute,A,export_type,Es}, St) ->
     export_type(A, Es, St);
-attribute_state({attribute,A,import,Is}, St) ->
-    import(A, Is, St);
-attribute_state({attribute,A,import_record,Ss}, St) ->
+form({attribute,_A,import,_Is}, St) ->
+    St;
+form({attribute,A,import_record,Ss}, St) ->
     import_native_record(A, Ss, St);
-attribute_state({attribute,A,record,{Name,Fields}}, St) ->
+form({attribute,A,record,{Name,Fields}}, St) ->
     record_def(A, tuple, Name, Fields, St);
-attribute_state({attribute,A,native_record,{Name,Fields}}, St) ->
+form({attribute,A,native_record,{Name,Fields}}, St) ->
     record_def(A, native, Name, Fields, St);
-attribute_state({attribute,Aa,behaviour,Behaviour}, St) ->
+form({attribute,Aa,behaviour,Behaviour}, St) ->
     St#lint{behaviour=St#lint.behaviour ++ [{Aa,Behaviour}]};
-attribute_state({attribute,Aa,behavior,Behaviour}, St) ->
+form({attribute,Aa,behavior,Behaviour}, St) ->
     St#lint{behaviour=St#lint.behaviour ++ [{Aa,Behaviour}]};
-attribute_state({attribute,A,type,{TypeName,TypeDef,Args}}, St) ->
+form({attribute,A,type,{TypeName,TypeDef,Args}}, St) ->
     St1 = untrack_doc({type, TypeName, length(Args)}, St),
     type_def(type, A, TypeName, TypeDef, Args, St1);
-attribute_state({attribute,A,opaque,{TypeName,TypeDef,Args}}, St) ->
+form({attribute,A,opaque,{TypeName,TypeDef,Args}}, St) ->
     St1 = untrack_doc({type, TypeName, length(Args)}, St),
     type_def(opaque, A, TypeName, TypeDef, Args, St1);
-attribute_state({attribute,A,nominal,{TypeName,TypeDef,Args}}=AST, St) ->
+form({attribute,A,nominal,{TypeName,TypeDef,Args}}=AST, St) ->
     St1 = untrack_doc(AST, St),
     type_def(nominal, A, TypeName, TypeDef, Args, St1);
-attribute_state({attribute,A,spec,{Fun,Types}}, St) ->
+form({attribute,A,spec,{Fun,Types}}, St) ->
     spec_decl(A, Fun, Types, St);
-attribute_state({attribute,A,callback,{Fun,Types}}, St) ->
+form({attribute,A,callback,{Fun,Types}}, St) ->
     St1 = untrack_doc({callback, Fun}, St),
     callback_decl(A, Fun, Types, St1);
-attribute_state({attribute,A,optional_callbacks,Es}, St) ->
+form({attribute,A,optional_callbacks,Es}, St) ->
     optional_callbacks(A, Es, St);
-attribute_state({attribute,A,on_load,Val}, St) ->
+form({attribute,A,on_load,Val}, St) ->
     on_load(A, Val, St);
-attribute_state({attribute, _A, moduledoc, _Doc}=AST, St)  ->
+form({attribute, _A, moduledoc, _Doc}=AST, St)  ->
     track_doc(AST, St);
-attribute_state({attribute, _A, doc, _Doc}=AST, St)  ->
+form({attribute, _A, doc, _Doc}=AST, St)  ->
     track_doc(AST, St);
-attribute_state({attribute,_A,_Other,_Val}, St) -> % Ignore others
+form({attribute,_A,_Other,_Val}, St) -> % Ignore others
     St;
-attribute_state(Form, St) ->
-    function_state(Form, St#lint{state=function}).
+form({function,Anno,N,A,Cs}, St) ->
+    St1 = untrack_doc({function, N, A}, St),
+    function(Anno, N, A, Cs, St1);
+form({eof,Location}, St) -> eof(Location, St).
 
 
 %% Tracks whether we have read a documentation attribute string multiple times.
@@ -1258,42 +1279,6 @@ untrack_doc({function, F, A}, #lint{ hidden_docs = Ds, moduledoc_defined = {_, _
 untrack_doc(_KFA, St) ->
     St#lint{ doc_defined = false }.
 
-
-%% function_state(Form, State) ->
-%%      State'
-%%  Allow for record, type and opaque type definitions and spec
-%%  declarations to be intersperced within function definitions.
-%%  Dialyzer attributes are also allowed everywhere.
-
-function_state({attribute,A,record,{Name,Fields}}, St) ->
-    record_def(A, tuple, Name, Fields, St);
-function_state({attribute,A,native_record,{Name,Fields}}, St) ->
-    record_def(A, native, Name, Fields, St);
-function_state({attribute,A,import_record,Ss}, St) ->
-    import_native_record(A, Ss, St);
-function_state({attribute,A,type,{TypeName,TypeDef,Args}}, St) ->
-    St1 = untrack_doc({type, TypeName, length(Args)}, St),
-    type_def(type, A, TypeName, TypeDef, Args, St1);
-function_state({attribute,A,opaque,{TypeName,TypeDef,Args}}, St) ->
-    St1 = untrack_doc({type, TypeName, length(Args)}, St),
-    type_def(opaque, A, TypeName, TypeDef, Args, St1);
-function_state({attribute,A,nominal,{TypeName,TypeDef,Args}}=AST, St) ->
-    St1 = untrack_doc(AST, St),
-    type_def(nominal, A, TypeName, TypeDef, Args, St1);
-function_state({attribute,A,spec,{Fun,Types}}, St) ->
-    spec_decl(A, Fun, Types, St);
-function_state({attribute,_A,doc,_Val}=AST, St) ->
-    track_doc(AST, St);
-function_state({attribute,_A,moduledoc,_Val}=AST, St) ->
-    track_doc(AST, St);
-function_state({attribute,_A,dialyzer,_Val}, St) ->
-    St;
-function_state({attribute,Aa,Attr,_Val}, St) ->
-    add_error(Aa, {attribute,Attr}, St);
-function_state({function,Anno,N,A,Cs}, St) ->
-    St1 = untrack_doc({function, N, A}, St),
-    function(Anno, N, A, Cs, St1);
-function_state({eof,Location}, St) -> eof(Location, St).
 
 %% eof(LastLocation, State) ->
 %%      State'
@@ -1386,33 +1371,38 @@ disallowed_compile_flags(Forms, St0) ->
 %% data about calls etc. have been collected.
 
 post_traversal_check(Forms, St0) ->
-    St1 = check_behaviour(St0),
-    St2 = check_deprecated(Forms, St1),
-    St3 = check_imports(Forms, St2),
-    St4 = check_inlines(Forms, St3),
-    St5 = check_undefined_functions(St4),
-    St6 = check_unused_functions(Forms, St5),
-    St7 = check_bif_clashes(Forms, St6),
-    St8 = check_specs_without_function(St7),
-    St9 = check_functions_without_spec(Forms, St8),
-    StA = check_undefined_types(St9),
-    StB = check_unused_types(Forms, StA),
-    StC = check_untyped_records(Forms, StB),
-    StD = check_on_load(StC),
-    StE = check_export_record(Forms, StD),
-    StF = check_unused_records(Forms, StE),
-    StG = check_local_opaque_types(StF),
-    StH = check_dialyzer_attribute(Forms, StG),
-    StI = check_callback_information(StH),
-    StJ = check_nifs(Forms, StI),
-    StK = check_unexported_functions(StJ),
-    StL = check_removed(Forms, StK),
-    check_unsafe(Forms, StL).
+    foldl(fun(F, Acc) -> F(Forms, Acc) end,
+          St0,
+          [fun check_behaviour/2,
+           fun check_deprecated/2,
+           fun check_deprecated_type_callback/2,
+           fun check_imports/2,
+           fun check_inlines/2,
+           fun check_undefined_functions/2,
+           fun check_unused_functions/2,
+           fun check_bif_clashes/2,
+           fun check_specs_without_function/2,
+           fun check_functions_without_spec/2,
+           fun check_undefined_types/2,
+           fun check_unused_types/2,
+           fun check_untyped_records/2,
+           fun check_on_load/2,
+           fun check_export_record/2,
+           fun check_unused_records/2,
+           fun check_native_records_header/2,
+           fun check_local_opaque_types/2,
+           fun check_dialyzer_attribute/2,
+           fun check_callback_information/2,
+           fun check_nifs/2,
+           fun check_unexported_functions/2,
+           fun check_removed/2,
+           fun check_unsafe/2
+          ]).
 
 %% check_behaviour(State0) -> State
 %% Check that the behaviour attribute is valid.
 
-check_behaviour(St) ->
+check_behaviour(_Forms, St) ->
     case is_warn_enabled(behaviours, St) of
         true ->
             behaviour_check(St#lint.behaviour, St);
@@ -1604,6 +1594,28 @@ deprecated_desc([Char | Str]) when is_integer(Char) -> deprecated_desc(Str);
 deprecated_desc([]) -> true;
 deprecated_desc(_) -> false.
 
+%% check_deprecated_type_callback(Forms, State0) -> State
+
+check_deprecated_type_callback(Forms, St0) ->
+    Bad = [{E,Anno} || {attribute, Anno, Attr, Depr} <- Forms,
+                       (Attr =:= deprecated_type orelse
+                        Attr =:= deprecated_callback),
+                       D <- lists:flatten([Depr]),
+                       E <- depr_cat_flag(D)],
+    foldl(fun ({E,Anno}, St1) ->
+                  add_error(Anno, E, St1)
+          end, St0, Bad).
+
+depr_cat_flag({_F, _A, Flg}=D) ->
+    case deprecated_flag(Flg) of
+        false -> [{invalid_deprecated,D}];
+        true -> []
+    end;
+depr_cat_flag({_F, _A}) ->
+    [];
+depr_cat_flag(D) ->
+    [{invalid_deprecated,D}].
+
 %% check_removed(Forms, State0) -> State
 
 check_removed(Forms, St0) ->
@@ -1790,7 +1802,7 @@ reached_functions([], [], _Ref, Reached) -> gb_sets:to_list(Reached).
 
 %% check_undefined_functions(State0) -> State
 
-check_undefined_functions(#lint{called=Called0,defined=Def0}=St0) ->
+check_undefined_functions(_Forms, #lint{called=Called0,defined=Def0}=St0) ->
     Called = sofs:relation(Called0, [{func,location}]),
     Def = sofs:from_external(gb_sets:to_list(Def0), [func]),
     Undef = sofs:to_external(sofs:drestriction(Called, Def)),
@@ -1815,9 +1827,9 @@ most_possible_string(Name, PossibleNames) ->
             end
     end.
 
-%% check_undefined_types(State0) -> State
+%% check_undefined_types(_Forms, State0) -> State
 
-check_undefined_types(#lint{usage=Usage,types=Def}=St0) ->
+check_undefined_types(_Forms, #lint{usage=Usage,types=Def}=St0) ->
     Used = Usage#usage.used_types,
     UTAs = maps:keys(Used),
     Undef = [{TA,map_get(TA, Used)} ||
@@ -1862,9 +1874,9 @@ check_nifs(Forms, St0) ->
     DefFunctions1 = gb_sets:to_list(DefFunctions),
     func_location_error(undefined_nif, Bad, St1, DefFunctions1).
 
-check_unexported_functions(#lint{callbacks=Cs,
-                                 optional_callbacks=OCs,
-                                 exports=Es0}=St) ->
+check_unexported_functions(_Forms, #lint{callbacks=Cs,
+                                         optional_callbacks=OCs,
+                                         exports=Es0}=St) ->
     Es = case Cs =/= #{} orelse OCs =/= #{} of
             true -> gb_sets:add({behaviour_info, 1}, Es0);
             false -> Es0
@@ -1894,8 +1906,7 @@ nowarn_function(Tag, Opts) ->
 func_location_warning(Type, Fs, St) ->
     foldl(fun ({F,Anno}, St0) -> add_warning(Anno, {Type,F}, St0) end, St, Fs).
 
-func_location_error(Type, [{F,Anno}|Fs], St0, FAList) ->
-    {Name, Arity} = F,
+func_location_error(Type, [{{Name, Arity}=F,Anno}|Fs], St0, FAList) ->
     PossibleAs = lists:sort([A || {FName, A} <:- FAList, FName =:= Name]),
     case PossibleAs of
         [] ->
@@ -1912,6 +1923,9 @@ func_location_error(Type, [{F,Anno}|Fs], St0, FAList) ->
             St1 = add_error(Anno, {Type,F,{Name,PossibleAs}}, St0),
             func_location_error(Type, Fs, St1, FAList)
     end;
+func_location_error(Type, [{F,Anno}|Fs], St0, FAList) ->
+    St1 = add_error(Anno, {invalid_fa_attribute,F}, St0),
+    func_location_error(Type, Fs, St1, FAList);
 func_location_error(_, [], St, _) ->
     St.
 
@@ -1967,8 +1981,22 @@ check_unused_records(Forms, St0) ->
             St0
     end.
 
-check_callback_information(#lint{callbacks = Callbacks,
-                                 optional_callbacks = OptionalCbs,
+check_native_records_header(Forms, #lint{records = Records}=St0) ->
+    AttrFiles = [File || {attribute,_A,file,{File,_Line}} <- Forms],
+    case {is_warn_enabled(native_record_header, St0),AttrFiles} of
+        {true,[FirstFile|_]} ->
+            InHeader = [{Name,Anno} ||
+                Name := {Anno,native,_Fields} <- Records,
+                element(1, loc(Anno, St0)) =/= FirstFile],
+            foldl(fun ({N,Anno}, St) ->
+                          add_warning(Anno, {native_record_header, N}, St)
+                  end, St0, InHeader);
+        _ ->
+            St0
+    end.
+
+check_callback_information(_Forms, #lint{callbacks = Callbacks,
+                                         optional_callbacks = OptionalCbs,
 				 defined = Defined} = St0) ->
     OptFun = fun(MFA, Anno, St) ->
                      case is_map_key(MFA, Callbacks) of
@@ -2202,8 +2230,8 @@ on_load(Anno, Val, St) ->
     %% Bad syntax.
     add_error(Anno, {bad_on_load,Val}, St).
 
--spec check_on_load(lint_state()) -> lint_state().
-check_on_load(#lint{defined=Defined,on_load=[{_,0}=Fa],
+-spec check_on_load(any(), lint_state()) -> lint_state().
+check_on_load(_Forms, #lint{defined=Defined,on_load=[{_,0}=Fa],
 		    on_load_anno=Anno}=St) ->
     case gb_sets:is_member(Fa, Defined) of
         true -> St;
@@ -2216,7 +2244,7 @@ check_on_load(#lint{defined=Defined,on_load=[{_,0}=Fa],
                 GuessF -> add_error(Anno, {undefined_on_load,Fa,GuessF}, St)
             end
     end;
-check_on_load(St) -> St.
+check_on_load(_Forms, St) -> St.
 
 -spec call_function(anno(), atom(), arity(), lint_state()) -> lint_state().
 %%  Add to both called and calls.
@@ -2600,8 +2628,9 @@ bin_element({bin_element,Anno,E,Sz0,Ts}, Vt, {Esvt,St0}, Check) ->
     {Vt1,St1} = Check(E, Vt, St0),
     {Sz1,Vt2,St2} = bit_size(Sz0, Vt, St1, Check),
     {Sz2,Bt,St3} = bit_type(Anno, Sz1, Ts, St2),
-    {_Sz3,St4} = bit_size_check(Anno, Sz2, Bt, St3),
-    {vtmerge([Vt2,Vt1,Esvt]),St4}.
+    {Sz3,St4} = bit_size_check(Anno, Sz2, Bt, St3),
+    St5 = bin_element_check(erl_eval:partial_eval(E), Sz3, Bt, St4),
+    {vtmerge([Vt2,Vt1,Esvt]),St5}.
 
 bit_size(default, _Vt, St, _Check) -> {default,[],St};
 bit_size({atom,_Anno,all}, _Vt, St, _Check) -> {all,[],St};
@@ -2660,6 +2689,29 @@ elemtype_check(Anno, float, _Size, St) ->
     add_warning(Anno, {bad_bitsize,"float"}, St);
 elemtype_check(_Anno, _Type, _Size, St) ->  St.
 
+bin_element_check({string,_,_}, _Bits, #bittype{type=Type}, St0)
+ when Type =:= utf8 ; Type =:= utf16 ; Type =:= utf32 ->
+    St0;
+bin_element_check({string,Anno,List}, _Bits, #bittype{}, St0) ->
+    case lists:any(fun(Char) -> Char > 255 end, List) of
+        true -> maybe_add_warning(Anno, truncated_character, St0);
+        false ->
+            case lists:any(fun(Char) -> Char > 127 end, List) of
+                false -> St0;
+                true -> maybe_add_warning(Anno, latin1_binary, St0)
+            end
+    end;
+bin_element_check({integer,Anno,Int}, Bits, #bittype{type=integer,sign=Sign}, St0) ->
+   case Sign of
+      unsigned when Int < 0; Int >= 1 bsl Bits ->
+          maybe_add_warning(Anno, {truncated_integer,Int,Bits,Sign}, St0);
+      signed when Int >= 1 bsl (Bits-1); -Int > 1 bsl (Bits-1) ->
+          maybe_add_warning(Anno, {truncated_integer,Int,Bits,Sign}, St0);
+      _ ->
+          St0
+    end;
+bin_element_check(_, _, _, St0) ->
+    St0.
 
 %% guard([GuardTest], VarTable, State) ->
 %%      {UsedVarTable,State}
@@ -2682,18 +2734,9 @@ guard_tests([], _Vt, St) -> {[],St}.
 
 %% guard_test(Test, VarTable, State) ->
 %%      {UsedVarTable,State'}
-%%  Check one guard test, returns NewVariables.  We now allow more
-%%  expressions in guards including the new is_XXX type tests, but
-%%  only allow the old type tests at the top level.
+%%  Check one guard test, returns NewVariables.
 
-guard_test(G, Vt, St0) ->
-    St1 = obsolete_guard(G, St0),
-    guard_test2(G, Vt, St1).
-
-%% Specially handle record type test here.
-guard_test2({call,Anno,{atom,Ar,record},[E,A]}, Vt, St0) ->
-    gexpr({call,Anno,{atom,Ar,is_record},[E,A]}, Vt, St0);
-guard_test2({call,Anno,{atom,_Aa,F},As}=G, Vt, St0) ->
+guard_test({call,Anno,{atom,_Aa,F},As}=G, Vt, St0) ->
     {Asvt,St1} = gexpr_list(As, Vt, St0),       %Always check this.
     A = length(As),
     case erl_internal:type_test(F, A) of
@@ -2702,12 +2745,18 @@ guard_test2({call,Anno,{atom,_Aa,F},As}=G, Vt, St0) ->
 		false ->
 		    {Asvt,add_error(Anno, {illegal_guard_local_call,{F,A}}, St1)};
 		true ->
-		    {Asvt,St1}
-	    end;
-	_ ->
-	    gexpr(G, Vt, St0)
+                    {Asvt,St1}
+            end;
+        _ ->
+            %% check for removed old style type tests whose names coincide with
+            %% other guard bifs so they do not become silently failing tests
+            if F =:= float, A =:= 1 ->
+                    {Asvt,add_error(Anno, {illegal_type_test,{F,A}}, St1)};
+               true ->
+                    gexpr(G, Vt, St0)
+            end
     end;
-guard_test2(G, Vt, St) ->
+guard_test(G, Vt, St) ->
     %% Everything else is a guard expression.
     gexpr(G, Vt, St).
 
@@ -2781,6 +2830,10 @@ gexpr({call,Anno,{atom,_Ar,is_record},[E0,{atom,_,_Name},{Type,_,_}]},
 gexpr({call,Anno,{atom,_Ar,is_record},[_,_,_]=Asvt0}, Vt, St0) ->
     {Asvt,St1} = gexpr_list(Asvt0, Vt, St0),
     {Asvt,add_error(Anno, illegal_guard_expr, St1)};
+gexpr({call,_Anno,{remote,_,{atom,_,erlang},{atom,_,is_record}},
+       [E0,{atom,_,_},{Type,_,_}]},
+      Vt, St0) when Type =:= integer; Type =:= atom ->
+    gexpr(E0, Vt, St0);
 gexpr({call,Anno,{remote,_,{atom,_,erlang},{atom,_,is_record}=Isr},[_,_,_]=Args},
       Vt, St0) ->
     gexpr({call,Anno,Isr,Args}, Vt, St0);
@@ -3232,18 +3285,15 @@ expr({maybe_match,Anno,P,E}, Vt, St0) ->
 expr({'maybe',Anno,Es}, Vt, St) ->
     %% No variables are exported.
     {Evt0, St1} = exprs(Es, Vt, St),
-    Evt1 = vtupdate(vtunsafe({'maybe',Anno}, Evt0, Vt), Vt),
-    Evt2 = vtmerge(Evt0, Evt1),
-    {Evt2,St1};
+    {vtupd_unsafe({'maybe',Anno}, Evt0, Vt),St1};
 expr({'maybe',MaybeAnno,Es,{'else',ElseAnno,Cs}}, Vt, St) ->
     %% No variables are exported.
     {Evt0, St1} = exprs(Es, Vt, St),
     Evt1 = vtupdate(vtunsafe({'maybe',MaybeAnno}, Evt0, Vt), Vt),
     {Cvt0, St2} = icrt_clauses(Cs, {'else',ElseAnno}, Evt1, St1),
-    Cvt1 = vtupdate(vtunsafe({'else',ElseAnno}, Cvt0, Vt), Vt),
-    Evt2 = vtmerge(Evt0, Evt1),
-    Cvt2 = vtmerge(Cvt0, Cvt1),
-    {vtmerge(Evt2, Cvt2),St2};
+    Evt2 = vtupd_unsafe({'maybe',MaybeAnno}, Evt0, Vt),
+    Cvt1 = vtupd_unsafe({'else',ElseAnno}, Cvt0, Vt),
+    {vtmerge(Evt2, Cvt1),St2};
 %% No comparison or boolean operators yet.
 expr({op,Anno,Op,A}, Vt, St) ->
     vtupd_export_expr_list({Op, Anno}, [A], Vt, St);
@@ -3264,7 +3314,7 @@ expr({remote,_Anno,M,_F}, _Vt, St) ->
     {[],add_error(erl_parse:first_anno(M), illegal_expr, St)};
 expr({executable_line,_,_}, _Vt, St) ->
     {[], St};
-expr({ssa_check_when,_Anno,_WantedResult,_Args,_Tag,_Exprs}, _Vt, St) ->
+expr({ssa_check_when,_Anno,_WantedResult,_Args,_AnnoCheck,_Tag,_Exprs}, _Vt, St) ->
     {[], St}.
 
 %% Check a call to function without a module name. This can be a call
@@ -3657,9 +3707,15 @@ check_fields(Fs, Flavor, Name, Fields, Vt0, St0, CheckFun, DiagFlavor) ->
               end, {[],[], St0}, Fs),
     {Uvt,St1}.
 
-check_field({record_field,_Af,_F,Val}, native, _Name, unknown,
+check_field({record_field,Af,{atom,_Aa,F},Val}, native, Name, unknown,
             Vt, St0, Rfs, CheckFun, _DiagFlavor) ->
-    {Rfs, CheckFun(Val, Vt, St0)};
+    %% External native records.
+    case member(F, Rfs) of
+        true ->
+            {Rfs,{[],add_error(Af, {redefine_field,Name,F}, St0)}};
+        false ->
+            {[F|Rfs], CheckFun(Val, Vt, St0)}
+    end;
 check_field({record_field,Af,{atom,Aa,F},Val}, Flavor, Name, Fields,
             Vt, St0, Rfs, CheckFun, DiagFlavor) ->
     case member(F, Rfs) of
@@ -4288,7 +4344,7 @@ is_fa({FuncName, Arity})
   when is_atom(FuncName), is_integer(Arity), Arity >= 0 -> true;
 is_fa(_) -> false.
 
-check_module_name(M, Anno, St0) ->
+check_module_name(M, Anno, St0) when is_atom(M) ->
     AllChars = atom_to_list(M),
     VisibleChars = remove_non_visible(AllChars),
     case {AllChars, VisibleChars} of
@@ -4311,7 +4367,9 @@ check_module_name(M, Anno, St0) ->
                 false ->
                     St1
             end
-    end.
+    end;
+check_module_name(_M, Anno, St) ->
+    add_error(Anno, bad_module_name, St).
 
 remove_non_visible(Cs) ->
     SP = $\s,                                   %Plain space.
@@ -4350,7 +4408,7 @@ nowarn() ->
     A1 = erl_anno:set_generated(true, A0),
     erl_anno:set_file("", A1).
 
-check_specs_without_function(#lint{module=Mod,defined=Funcs,specs=Specs}=St) ->
+check_specs_without_function(_Forms, #lint{module=Mod,defined=Funcs,specs=Specs}=St) ->
     Fun = fun({M, F, A}, Anno, AccSt) when M =:= Mod ->
                   FA = {F, A},
 		  case gb_sets:is_element(FA, Funcs) of
@@ -4450,7 +4508,7 @@ reached_types(#lint{usage = Usage}) ->
 initially_reached_types(Es) ->
     [FromTypeId || {{T, _}=FromTypeId, _} <- Es, T =/= type].
 
-check_local_opaque_types(St) ->
+check_local_opaque_types(_Forms, St) ->
     #lint{types=Ts, exp_types=ExpTs} = St,
     FoldFun =
         fun(_Type, #typeinfo{attr = type}, AccSt) ->
@@ -4730,23 +4788,33 @@ lc_quals([{m_generate,_Anno,P,E} | Qs], Vt0, Uvt0, St0) ->
 lc_quals([{m_generate_strict,_Anno,P,E} | Qs], Vt0, Uvt0, St0) ->
     {Vt,Uvt,St} = handle_generator(P,E,Vt0,Uvt0,St0),
     lc_quals(Qs, Vt, Uvt, St);
+lc_quals([{match,Anno,P0,E0}=F|Qs], Vt0, Uvt0, St0) ->
+    %% A top-level match is never a guard test.
+    case is_feature_enabled(compr_assign, St0) of
+        true ->
+            {P,E} = rewrite_compr_assign(P0, E0),
+            {Vt,Uvt,St} = handle_generator(P, E, Vt0, Uvt0, false, St0),
+            lc_quals(Qs, Vt, Uvt, St);
+        false ->
+            St1 = add_error(Anno, compr_assign, St0),
+            {Fvt,St2} = expr(F, Vt0, St1),
+            lc_quals(Qs, vtupdate(Fvt, Vt0), Uvt0, St2)
+    end;
 lc_quals([F|Qs], Vt, Uvt, St0) ->
     Info = is_guard_test2_info(St0),
     {Fvt,St1} = case is_guard_test2(F, Info) of
 		    true -> guard_test(F, Vt, St0);
-		    false -> expr(F, Vt, check_compr_assign(F, St0))
+                    false -> expr(F, Vt, St0)
 		end,
     lc_quals(Qs, vtupdate(Fvt, Vt), Uvt, St1);
 lc_quals([], Vt, Uvt, St) ->
     {Vt, Uvt, St}.
 
-check_compr_assign({match,Anno,_,_}, St) ->
-    case is_feature_enabled(compr_assign, St) of
-        true -> St;
-        false -> add_error(Anno, compr_assign, St)
-    end;
-check_compr_assign(_, St) ->
-    St.
+%% Same as v3_core:rewrite_compr_assign/2. Expansion here is for scoping.
+rewrite_compr_assign(P1, {match,L2,P2,E}) ->
+    rewrite_compr_assign({match,L2,P1,P2}, E);
+rewrite_compr_assign(P, E) ->
+    {P, E}.
 
 is_feature_enabled(Name, St) ->
     lists:member(Name, St#lint.features).
@@ -4796,10 +4864,19 @@ handle_generators(Gens,Vt,Uvt,St0) ->
     {Vt3,NUvt,St5}.
 
 handle_generator(P,E,Vt,Uvt,St0) ->
+    handle_generator(P,E,Vt,Uvt,true,St0).
+
+handle_generator(P,E,Vt,Uvt,CheckUnusedE,St0) ->
     {Evt,St1} = expr(E, Vt, St0),
     %% Forget variables local to E immediately.
     Vt1 = vtupdate(vtold(Evt, Vt), Vt),
-    {_, St2} = check_unused_vars(Evt, Vt, St1),
+    St2 = case CheckUnusedE of
+              true ->
+                  {_, St} = check_unused_vars(Evt, Vt, St1),
+                  St;
+              false ->
+                  St1
+          end,
     {Pvt,Pnew,St3} = comprehension_pattern(P, Vt1, St2),
     %% Have to keep fresh variables separated from used variables somehow
     %% in order to handle for example X = foo(), [X || <<X:X>> <- bar()].
@@ -5260,7 +5337,7 @@ check_record_info_call(_Anno,_Aa,[{atom,Ai,Info},{atom,_An,Name}], St) ->
         true ->
             case St#lint.records of
                 #{Name := {_,tuple,_}} ->
-                    St;
+                    used_record(Name, St);
                 #{} ->
                     add_error(Ai, native_record_illegal_record_info, St)
             end;
@@ -5417,27 +5494,6 @@ deprecated_type(Anno, M, N, As, St) ->
             add_warning(Anno, {removed_type, {M,N,NAs}, String}, St);
         no ->
             St
-    end.
-
-obsolete_guard({call,Anno,{atom,Ar,F},As}, St0) ->
-    Arity = length(As),
-    case erl_internal:old_type_test(F, Arity) of
-	false ->
-	    deprecated_function(Anno, erlang, F, As, St0);
-	true ->
-	    St = maybe_add_warning(Ar, {obsolete_guard, {F, Arity}}, St0),
-	    test_overriden_by_local(Ar, F, Arity, St)
-    end;
-obsolete_guard(_G, St) ->
-    St.
-
-test_overriden_by_local(Anno, OldTest, Arity, St) ->
-    ModernTest = list_to_atom("is_"++atom_to_list(OldTest)),
-    case is_local_function(St#lint.locals, {ModernTest, Arity}) of
-	true ->
-	    add_error(Anno, {obsolete_guard_overridden,OldTest}, St);
-	false ->
-	    St
     end.
 
 feature_keywords() ->
@@ -5601,15 +5657,15 @@ check_format_string(Fmt, Strict) when is_binary(Fmt) ->
 check_format_string(Fmt, Strict) ->
     extract_sequences(Fmt, [], Strict).
 
-extract_sequences(Fmt, Need0, Strict) ->
-    case string:find(Fmt, [$~]) of
-        nomatch -> {ok,lists:reverse(Need0)};         %That's it
-        [$~|Fmt1] ->
-            case extract_sequence(1, Fmt1, Need0, Strict) of
-                {ok,Need1,Rest} -> extract_sequences(Rest, Need1, Strict);
-                Error -> Error
-            end
-    end.
+extract_sequences([$~|Fmt], Need0, Strict) ->
+    case extract_sequence(1, Fmt, Need0, Strict) of
+        {ok,Need1,Rest} -> extract_sequences(Rest, Need1, Strict);
+        Error -> Error
+    end;
+extract_sequences([_|Fmt], Need, Strict) ->
+    extract_sequences(Fmt, Need, Strict);
+extract_sequences([], Need, _Strict) ->
+    {ok,lists:reverse(Need)}.
 
 extract_sequence(1, [$-,C|Fmt], Need, Strict)
   when is_integer(C), C >= $0, C =< $9 ->

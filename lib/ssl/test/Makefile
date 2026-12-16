@@ -3,7 +3,7 @@
 #
 # SPDX-License-Identifier: Apache-2.0
 #
-# Copyright Ericsson AB 1999-2025. All Rights Reserved.
+# Copyright Ericsson AB 1999-2026. All Rights Reserved.
 #
 # Licensed under the Apache License, Version 2.0 (the "License");
 # you may not use this file except in compliance with the License.
@@ -46,6 +46,7 @@ MODULES = \
 	ssl_api_SUITE\
 	tls_api_SUITE\
 	dtls_api_SUITE\
+        dtls_fragment_SUITE\
         ssl_basic_SUITE \
 	ssl_bench_SUITE \
 	ssl_cipher_SUITE \
@@ -68,6 +69,7 @@ MODULES = \
 	openssl_server_cert_SUITE\
 	openssl_client_cert_SUITE\
 	ssl_crl_SUITE\
+	ssl_crl_white_box_SUITE\
 	ssl_dist_SUITE \
 	ssl_dist_bench_SUITE \
 	ssl_engine_SUITE\
@@ -93,6 +95,7 @@ MODULES = \
 	ssl_eqc_SUITE \
 	ssl_rfc_5869_SUITE \
 	tls_1_3_record_SUITE\
+	tls_record_SUITE\
 	openssl_tls_1_3_version_SUITE\
 	tls_1_3_version_SUITE\
 	ssl_socket_SUITE\

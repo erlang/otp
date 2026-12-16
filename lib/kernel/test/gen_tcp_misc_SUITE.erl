@@ -114,8 +114,15 @@
          otp_18883/1,
 	 otp_18707/1,
          otp_19560_inet/1, otp_19560_inet6/1,
+         otp_20104_ipv4/1, otp_20104_ipv6/1,
          send_block_unblock/1,
-         prim_inet_recv_marker/1
+         prim_inet_recv_marker/1,
+         otp_20257/1,
+         cve_2026_75538/1,
+         cve_2026_128875/1,
+         cve_2026_128875_b/1,
+         cve_2026_133565/1,
+         gen_tcp_line_length/1
 	]).
 
 %% Internal exports.
@@ -126,6 +133,9 @@
 	 %% oct_acceptor/1,
          otp_3924_sender/5,
          zombie_server/4]).
+
+%% Debug exports
+-export([gen_tcp_line_length/2]).
 
 init_per_testcase(_Func, Config) ->
     ?P("init_per_testcase -> entry with"
@@ -206,7 +216,8 @@ groups() ->
      {accept,                 [], accept_cases()},
      {send_timeout,           [], send_timeout_cases()},
      {socket_monitor,         [], socket_monitor_cases()},
-     {otp_19560,              [], otp_19560_cases()}
+     {otp_19560,              [], otp_19560_cases()},
+     {otp_20104,              [], otp_20104_cases()}
     ].
 
 inet_backend_default_cases() ->
@@ -246,14 +257,21 @@ all_std_cases() ->
      otp_17492,
      otp_18707,
      send_block_unblock,
-     t_kernel_options
+     t_kernel_options,
+     otp_20257,
+     cve_2026_75538,
+     cve_2026_128875,
+     cve_2026_128875_b,
+     cve_2026_133565,
+     gen_tcp_line_length
     ].
 
 ticket_cases() ->
     [
      otp_18357,
      otp_18883,
-     {group, otp_19560}
+     {group, otp_19560},
+     {group, otp_20104}
     ].
 
 close_cases() ->
@@ -371,6 +389,12 @@ otp_19560_cases() ->
     [
      otp_19560_inet,
      otp_19560_inet6
+    ].
+
+otp_20104_cases() ->
+    [
+     otp_20104_ipv4,
+     otp_20104_ipv6
     ].
 
 init_per_suite(Config0) ->
@@ -829,7 +853,10 @@ close_with_pending_output(Config) when is_list(Config) ->
     ?TC_TRY(?FUNCTION_NAME, Pre, TC, Post).
 
 do_close_with_pending_output(Node, Config) ->
-    {ok, Addr}      = ?WHICH_LOCAL_ADDR(inet),
+    Addr = case ?WHICH_LOCAL_ADDR(inet) of
+               {ok, LocalAddr} -> LocalAddr;
+               {error, Reason} -> throw({skip, Reason})
+           end,
     ?P("~w -> try create listen socket", [?FUNCTION_NAME]),
     {ok, L}         = ?LISTEN(Config, 0, [binary, {ip, Addr}, {active, false}]),
     ?P("~w -> try get port", [?FUNCTION_NAME]),
@@ -1109,16 +1136,13 @@ otp_3924(Config) when is_list(Config) ->
        "~n      Config: ~p"
        "~n      Nodes:  ~p", [?FUNCTION_NAME, Config, nodes()]),
     Cond = fun() ->
-                   case lists:keysearch(kernel_factor, 1, Config) of
+                   case check_factor(Config, {lte, ?OTP_3924_MIN_FACTOR}) of
                        %% Only run this on machines that are "fast enough"...
-                       {value, {kernel_factor, Factor}}
-                         when (Factor =< ?OTP_3924_MIN_FACTOR) ->
-                           ?P("~w:condition -> "
-                              "*fast* enough (~w)", [?FUNCTION_NAME, Factor]),
-                           ok;
-                       _ ->
-                           ?P("~w:condition -> "
-                              "*not* fast enough", [?FUNCTION_NAME]),
+                       true -> 
+                            ?P("~w:factor-condition -> *fast* enough",
+                               [?FUNCTION_NAME]),
+                          ok;
+                       false ->
                            {skip, "Too slow for this test"}
                    end
            end,
@@ -3737,7 +3761,12 @@ fill_sendq(Config) when is_list(Config) ->
     Cond = fun() ->
 		   is_windows() andalso ?IS_SOCKET_BACKEND(Config) andalso
 		       skip("Unstable for 'socket on Windows'"),
-		   ok
+                   case check_factor(Config, {gt, 6}) of
+                       true ->
+                           {skip, "Too slow"};
+                       false ->
+                           ok
+                   end
 	   end,
     Pre  = fun() -> case ?WHICH_LOCAL_ADDR(inet) of
                         {ok, Addr} ->
@@ -5928,10 +5957,17 @@ do_several_accepts_in_one_go(Config, Addr) ->
     ?P("done"),
     ok.
 
+
+flush() ->
+    flush([]).
+%%
 flush(Msgs) ->
+    flush(0, Msgs).
+%%
+flush(Timeout, Msgs) ->
     erlang:yield(),
-    receive Msg -> flush([Msg|Msgs])
-    after     0 -> lists:reverse(Msgs)
+    receive Msg   -> flush(Timeout, [Msg|Msgs])
+    after Timeout -> lists:reverse(Msgs)
     end.
 
 wait_until_accepting(Proc,0) ->
@@ -6409,11 +6445,10 @@ send_timeout_basic(Config, Addr, BinData, SndBuf, TslTimeout, SndTimeout,
 %% Test the send_timeout socket option.
 send_timeout_check_length(Config) when is_list(Config) ->
     Cond = fun() ->
-                   Key = kernel_factor,
-                   case lists:keysearch(Key, 1, Config) of
-                       {value, {Key, Factor}} when (Factor > 6) ->
-                           {skip, ?F("Too slow (factor = ~w)", [Factor])};
-                       _ ->
+                   case check_factor(Config, {gt, 6}) of
+                       true ->
+                           {skip, "Too slow"};
+                       false ->
                            ok
                    end
            end,
@@ -6480,11 +6515,10 @@ do_send_timeout_check_length(Config, Addr, RNode) ->
 %% Test the send_timeout socket option.
 send_timeout_para_wo_autoclose(Config) when is_list(Config) ->
     Cond = fun() ->
-                   Key = kernel_factor,
-                   case lists:keysearch(Key, 1, Config) of
-                       {value, {Key, Factor}} when (Factor > 6) ->
-                           {skip, ?F("Too slow (factor = ~w)", [Factor])};
-                       _ ->
+                   case check_factor(Config, {gt, 6}) of
+                       true ->
+                           {skip, "Too slow"};
+                       false ->
                            ok
                    end
            end,
@@ -6526,12 +6560,10 @@ send_timeout_para_w_autoclose(Config) when is_list(Config) ->
                        true ->
                            {skip, "Unstable with 'socket' backend"};
                        false ->
-                           Key = kernel_factor,
-                           case lists:keysearch(Key, 1, Config) of
-                               {value, {Key, Factor}} when (Factor > 6) ->
-                                   {skip,
-                                    ?F("Too slow (factor = ~w)", [Factor])};
-                               _ ->
+                           case check_factor(Config, {gt, 6}) of
+                               true ->
+                                   {skip, "Too slow"};
+                               false ->
                                    ok
                            end
                    end
@@ -6850,16 +6882,52 @@ do_send_timeout_active(Config, Addr, AutoClose, RNode) ->
                         ?P("[sink action] send payload"),
 			Res = gen_tcp:send(A, ListData),
 			Res;
+                    {'EXIT', Pid, {timetrap_timeout, _Timeout, _StackTrace}} ->
+                        ?P("[sink action] timetrap timeout when"
+                           "~n   Socket Info: ~p", [inet:info(A)]),
+                        gen_tcp:close(A),
+                        ct:fail(timetrap_timeout);
 		    Unexpected ->
 			?P("[sink action] unexpected message: "
                            "~n      ~p", [Unexpected]),
 			Unexpected
 		end
 	end,
-    {{error, timeout}, _} = timeout_sink_loop(F, 1),
+    {Result, _} = timeout_sink_loop(F, 1),
+    ?P("~s -> results:"
+       "~n   Mad Sender info: "
+       "~n      ~p"
+       "~n   (mad sender) Socket Info:"
+       "~n      ~p"
+       "~n   (sink loop) info: "
+       "~n      ~p"
+       "~n   (sink loop) Socket Info:"
+       "~n      ~p",
+       [?FUNCTION_NAME,
+        try erlang:process_info(Mad)
+        catch
+            _:_ ->
+                undefined
+        end,
+        try inet:info(C)
+        catch
+            _:_ ->
+                undefined
+        end,
+        try erlang:process_info(self())
+        catch
+            _:_ ->
+                undefined
+        end,
+        try inet:info(A)
+        catch
+            _:_ ->
+                undefined
+        end]),
     unlink(Mad),
     exit(Mad, kill),
     flush(),
+    {error, timeout} = Result,
     ok.
 
 mad_sender(S) ->
@@ -6909,14 +6977,6 @@ mad_sender(S, N) ->
                "~n   Elapsed (send) time: ~w msec",
                [ERROR4, N2, cmillis(get(elapsed))]),
             ERROR4
-    end.
-
-flush() ->
-    receive
-	_X ->
-	    flush()
-    after 0 ->
-	    ok
     end.
 
 setup_closed_ao(Config, Addr) ->
@@ -7102,6 +7162,7 @@ setup_active_timeout_sink(Config, RNode, Addr, Timeout, AutoClose) ->
 	     end,
     {ok, C} = Remote(fun() ->
 			     ?CONNECT(Config, Addr, Port, [{ip,     Addr},
+                                                           {recbuf, 8192},
 			                                   {active, false}])
 		     end),
     {ok, A} = gen_tcp:accept(L),
@@ -7182,12 +7243,10 @@ send_timeout_resume(Config) when is_list(Config) ->
                        true ->
                            {skip, "Unstable with 'socket' backend"};
                        false ->
-                           Key = kernel_factor,
-                           case lists:keysearch(Key, 1, Config) of
-                               {value, {Key, Factor}} when (Factor > 6) ->
-                                   {skip,
-                                    ?F("Too slow (factor = ~w)", [Factor])};
-                               _ ->
+                           case check_factor(Config, {gt, 6}) of
+                               true ->
+                                   {skip, "Too slow"};
+                               false ->
                                    ok
                            end
                    end
@@ -7213,6 +7272,7 @@ do_send_timeout_resume(Config, RNode, BlockPow) ->
         [inet,
          binary,
          {backlog, 2},
+         {recbuf,  BlockSize bsr 1},
          {active,  false}],
     ConnectOpts =
         [inet,
@@ -7950,9 +8010,9 @@ do_otp_8102(Config, Addr) ->
     ?P("Listening on ~w with port number ~p", [LSocket, PortNum]),
 
     [otp_8102_do(Config, LSocket, Addr, PortNum, otp_8102_packet(Type, Size))
-     || Size <- lists:seq(-10,-1), 
+     || Size <- lists:seq(-10,-1),
 	Type <- [4, {cdr,big}, {cdr,little}]],
-    
+
     gen_tcp:close(LSocket),
     ok.
 
@@ -7978,10 +8038,12 @@ otp_8102_do(Config, LSocket, Addr, PortNum, {Bin,PType}) ->
 
     ?P("Sending complete...",[]),
 
-    {tcp_error,RSocket,emsgsize} = receive M -> M end,
+    Msgs = flush(10, []),
+    ?P("Received: ~p", [Msgs]),
+    [{tcp_error,RSocket,emsgsize}, {tcp_closed,RSocket}] = Msgs,
 
     ?P("Got error msg, ok."),
-    gen_tcp:close(SSocket),    
+    gen_tcp:close(SSocket),
     gen_tcp:close(RSocket).
 
 %% Verify packet_size handles long HTTP header lines.
@@ -8543,7 +8605,10 @@ wait(Mref) ->
 %% Test that send error works correctly for delay_send
 delay_send_error(Config) ->
     ?P("create listen socket"),
-    {ok, Addr} = ?WHICH_LOCAL_ADDR(inet),
+    Addr = case ?WHICH_LOCAL_ADDR(inet) of
+               {ok, LocalAddr} -> LocalAddr;
+               {error, Reason} -> throw({skip, Reason})
+           end,
     {ok, L}    = ?LISTEN(Config, 0, [{ip,        Addr},
                                      {reuseaddr, true},
                                      {packet,    1},
@@ -9649,7 +9714,7 @@ otp_18357(Config) when is_list(Config) ->
                               [?FUNCTION_NAME, Name, Addr]),
                            #{name => Name, addr => Addr};
                        {error, Reason} ->
-                           {skip, ?F("Failed get local address: ~p", [Reason])}
+                           throw({skip, ?F("Failed get local address: ~p", [Reason])})
                    end
            end,
     Case = fun(State) -> do_otp_18357(State) end,
@@ -9785,6 +9850,7 @@ do_otp_18707(_Config) ->
     ?P("done"),
     ok.
 
+
 %%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%
 
 %% This is the most basic of tests.
@@ -9845,6 +9911,68 @@ do_otp_19560(Family) ->
 
     ?P("done"),
     ok.
+
+
+%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%
+
+%% This is the most basic of tests.
+otp_20104_ipv4(Config) when is_list(Config) ->
+    ?TC_TRY(?FUNCTION_NAME,
+            fun() ->
+		    is_socket_supported(),
+		    is_on_windows(),
+                    ?HAS_SUPPORT_IPV4()
+            end,
+            fun() -> do_otp_20104(inet, {127, 0, 0, 1}) end).
+
+
+otp_20104_ipv6(Config) when is_list(Config) ->
+    ?TC_TRY(?FUNCTION_NAME,
+            fun() ->
+		    is_socket_supported(),
+		    is_on_windows(),
+                    ?HAS_SUPPORT_IPV6()
+            end,
+            fun() -> do_otp_20104(inet6, {0,0,0,0,0,0,0,1}) end).
+
+
+do_otp_20104(Family, LoopbackAddr) ->
+    {ok, LS} = gen_tcp:listen(0,
+			      [{inet_backend, socket},
+			       Family,
+			       {ip, LoopbackAddr}]),
+    {ok, LPort} = inet:port(LS),
+    case gen_tcp:connect(LoopbackAddr, LPort,
+			 [{inet_backend, socket}, Family]) of
+	{ok, CS} ->
+	    {ok, AS} = gen_tcp:accept(LS),
+	    case inet:sockname(CS) of
+		{ok, {LoopbackAddr, _}} ->
+		    ?CATCH_AND_IGNORE( gen_tcp:close(CS) ),
+		    ?CATCH_AND_IGNORE( gen_tcp:close(AS) ),
+		    ?CATCH_AND_IGNORE( gen_tcp:close(LS) ),
+		    ?P("done"),
+		    ok;
+		{error, SNReason} ->
+		    ?P("Failed get sockname:"
+		       "~n   CS:       ~p"
+		       "~n   info(CS): ~p"
+		       "~n   Reason:   ~p",
+		       [CS, ?CATCH_AND_RETURN( inet:info(CS) ), SNReason]),
+		    ?CATCH_AND_IGNORE( gen_tcp:close(CS) ),
+		    ?CATCH_AND_IGNORE( gen_tcp:close(AS) ),
+		    ?CATCH_AND_IGNORE( gen_tcp:close(LS) ),
+		    ct:fail({sockname, SNReason})
+	    end;
+	{error, CReason} ->
+	    ?P("Failed connect:"
+	       "~n   LS:       ~p"
+	       "~n   info(LS): ~p"
+	       "~n   Reason:   ~p",
+	       [LS, ?CATCH_AND_RETURN( inet:info(LS) ), CReason]),
+	    ?CATCH_AND_IGNORE( gen_tcp:close(LS) ),
+	    ct:fail({connect, CReason})
+    end.
 
 
 %%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%
@@ -10089,6 +10217,348 @@ do_kernel_options_remote(Config, Addr) ->
 
 %%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%
 
+otp_20257(Config) when is_list(Config) ->
+    Cond = fun() ->
+                   %% This is only because we use family = inet
+                   %% in the test case.
+                   ?HAS_SUPPORT_IPV4()
+           end,
+    Pre  = fun() ->
+                   Addr = case ?WHICH_LOCAL_ADDR(inet) of
+                              {ok, A} ->
+                                  A;
+                              {error, Reason} ->
+                                  throw({skip, Reason})
+                          end,
+                   #{addr   => Addr,
+                     config => Config}
+           end,
+    TC   = fun(State) ->
+                   do_otp_20257(State)
+           end,
+    Post = fun(_) ->
+                   ok
+           end,
+    ?TC_TRY(?FUNCTION_NAME,
+            Cond, Pre, TC, Post).
+
+
+do_otp_20257(#{config := Config, addr := Addr} = State) ->
+    ?P("[main] start server"),
+    {ServerPid, ServerMRef, ServerPort} = stc_server_start(State),
+    ?P("[main] connect to server"),
+    {ok, _Socket} = ?CONNECT(Config,
+                             Addr, ServerPort, [{active, false}]),
+    ?P("[main] connected - not reading anything - await server termination"),
+    receive
+        {'DOWN', ServerMRef, process, ServerPid, normal} ->
+            ?P("[main] expected server termination"),
+            ok;
+
+        {'DOWN', ServerMRef, process, ServerPid, Reason} ->
+            ?P("[main] server terminated: "
+               "~n   Reason: ~p", [Reason]),
+            exit(Reason)
+    end.
+
+stc_server_start(#{config := Config, addr := Addr}) ->
+    Self = self(),
+    {ServerPid, ServerMRef} =
+        spawn_monitor(fun() -> stc_server(Self, Config, Addr) end),
+    receive
+        {?MODULE, ServerPid, ServerPort} ->
+            {ServerPid, ServerMRef, ServerPort}
+    end.
+
+stc_server(ParentPid, Config, Addr) ->
+    ?P("[stc-server] starting"),
+    ParentMRef = erlang:monitor(process, ParentPid),
+    Opts       = [{ip,                 Addr},
+                  {send_timeout,       2000},
+                  {send_timeout_close, true},
+                  {active,             false},
+                  {reuseaddr,          true}],
+    ?P("[stc-server] try listen"),
+    {ok, ListenSocket} = ?LISTEN(Config, 0, Opts),
+    {ok, Port}         = inet:port(ListenSocket),
+    ?P("[stc-server] started - listening on port ~w:"
+       "~n   Listen Socket: ~p", [Port, ListenSocket]),
+    ParentPid ! {?MODULE, self(), Port},
+    ?P("[stc-server] try accept connection"),
+    {ok, AcceptSock} = gen_tcp:accept(ListenSocket),
+    ?P("[stc-server] connection accepted - monitor socket: "
+       "~n   Accepted Socket: ~p", [AcceptSock]),
+    ?P("[stc-server] activate socket (and enable debug)"),
+    ok = inet:setopts(AcceptSock, [{active, true}, {debug, true}]),
+    ?P("[stc-server] spawn sender"),
+    {SenderPid, SenderMRef} =
+        erlang:spawn_monitor(fun() -> stc_server_sender(AcceptSock) end),
+    stc_server_handle_connection(#{parent      => ParentPid,
+                                   parent_mref => ParentMRef,
+                                   sender      => SenderPid,
+                                   sender_mref => SenderMRef,
+                                   sock        => AcceptSock}).
+
+stc_server_handle_connection(#{sender := undefined,
+                               sock   := undefined}) ->
+    ?P("[stc-server-connection-handler] done"),
+    exit(normal);
+stc_server_handle_connection(#{sender := SenderPid,
+                               sock   := Sock} = State) ->
+    ?P("[stc-server-connection-handler] await event when"
+       "~n   Sender: ~p"
+       "~n   Sock:   ~p", [SenderPid, Sock]),
+    receive
+        {tcp_closed, Sock} ->
+            ?P("[stc-server-connection-handler] "
+               "received expected (tcp) 'closed' message"),
+            stc_server_handle_connection(State#{sock => undefined});
+
+        {'DOWN', _SenderMRef, process, SenderPid, {send, timeout}} ->
+            ?P("[stc-server-connection-handler] expected sender termination"),
+            stc_server_handle_connection(State#{sender      => undefined,
+                                                sender_mref => undefined});
+
+        {'DOWN', _SenderMRef, process, SenderPid, Reason} ->
+            ?P("[stc-server-connection-handler] unexpected sender termination:"
+               "~n   Reason: ~p", [Reason]),
+            exit({sender, Reason});
+
+
+        %% The message below is a failure case.
+        %% That also includes the timeout.
+
+        {tcp_error, Sock, Reason} ->
+            ?P("[stc-server-connection-handler] error: "
+               "~n   Reason: ~p", [Reason]),
+            exit({error, Reason})
+
+    after 16000 ->
+            ?P("[stc-server-connection-handler] timeout"),
+            exit(SenderPid, kill),
+            exit(timeout)
+    end.
+        
+stc_server_sender(Sock) ->
+    stc_server_sender(Sock, 0).
+
+stc_server_sender(Sock, Sent) ->
+    Chunk = crypto:strong_rand_bytes(65536),
+    case gen_tcp:send(Sock, Chunk) of
+        ok ->
+            stc_server_sender(Sock, Sent + byte_size(Chunk));
+        {error, Reason} ->
+            ?P("[stc-server-sender] send failed after ~p bytes:"
+               "~n   Reason: ~p", [Sent, Reason]),
+            exit({send, Reason})
+    end.    
+   
+
+%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%
+
+cve_2026_75538(Config) when is_list(Config) ->
+    %%
+    %% Test in a peer node since when it fails the node crashes
+    %%
+    test_in_peer(?FUNCTION_NAME, fun cve_2026_75538_test/0).
+
+cve_2026_75538_test() ->
+    %% Buffer overflow in inet_drv for {packet,4}
+    %% when receiving a packet of size just below INT_MAX
+
+    %% A 1 KB binary
+    BinK = binary:copy(<<0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0>>, 16*4),
+    %% A 16 MB binary
+    Bulk = binary:copy(BinK, 16 bsl 10),
+
+    %% A packet of size 4 followed by an attack packet
+    Data = <<4:32, 1,2,3,4, 16#7FFF_FFFB:32, Bulk/binary>>,
+    %%
+    %% The first small packet lingers in the receive buffer,
+    %% and the calculation in tcp_expand_buffer with the resulting
+    %% length 16#7FFF_FFFF (16#7FFF_FFFB + 4 (header size))
+    %% plus the lingering packet size 5 will overflow to a negative
+    %% number which is less than the currently allocated size,
+    %% so the buffer is not expanded.
+    %%
+    %% After this the Bulk data is received into the small initial buffer
+    %% and destroys allocator metadata and subsequent blocks.
+    %%
+    %% The Bulk Data should be large enough to overwrite most of the VM
+    %% after the inet_drv buffer, so it should crash.
+
+    Parent = self(),
+    _ = spawn_link( % Watchdog
+          fun () ->
+                  receive
+                  after 20_000 ->
+                          exit(Parent, timeout)
+                  end
+          end),
+    {ok, L} = gen_tcp:listen(0, [{packet,4}, {active, true}]),
+    {ok, Port} = inet:port(L),
+    {ok, C} = gen_tcp:connect({127,0,0,1}, Port, []),
+    {ok, A} = gen_tcp:accept(L),
+    ok = gen_tcp:close(L),
+    ok = gen_tcp:send(C, Data),
+    gen_tcp:close(C),
+    receive {tcp, A, [1,2,3,4]} -> ok end,
+    receive {tcp_error, A, emsgsize} -> ok end,
+    receive {tcp_closed, A} -> ok end,
+    gen_tcp:close(A),
+
+    case flush([]) of
+        [] -> ok;
+        Garbage ->
+            exit({peer_garbage, Garbage})
+    end.
+
+%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%
+
+cve_2026_128875(Config) when is_list(Config) ->
+    %%
+    %% Test in a peer node since when it fails the node gets corrupted
+    %%
+    test_in_peer(?FUNCTION_NAME, fun cve_2026_128875_test/0).
+
+cve_2026_128875_test() ->
+    %% Buffer overflow in inet_drv for example for {packet,asn1}
+    %% with {read_ahead,false}
+
+    ListenOpts =
+        [binary, {packet,asn1}, {buffer,1024}, {read_ahead,false}],
+    ConnectOpts =
+        [binary, {packet,asn1}],
+
+    %% A 1 KB binary
+    BinK = binary:copy(<<16#80>>, 1024),
+    %% A 32 KB binary
+    Bulk = binary:copy(BinK, 32),
+    %% Make an ASN.1 packet of it,
+    Data = <<16#1f, Bulk/binary, 1, 0>>,
+    %% This is an ASN.1 packet with 32 KB of long format length tag
+
+    %% With {read_ahead,false}, the ASN.1 header has to be read
+    %% read one byte at the time, wich lacked a buffer size check,
+    %% so it overwrites past the end of the binary
+    %% and trashes allocator metadata, which would crashes the VM
+    %% when we so something with the binary such as sending it back
+    %%
+
+    gen_tcp_ping_pong(ListenOpts, ConnectOpts, Data).
+
+%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%
+
+cve_2026_128875_b(Config) when is_list(Config) ->
+    %%
+    %% Test in a peer node since when it fails the node gets corrupted
+    %%
+    test_in_peer(?FUNCTION_NAME, fun cve_2026_128875_b_test/0).
+
+cve_2026_128875_b_test() ->
+    ListenOpts  = [binary, {packet,cdr}, {read_ahead,false}, {buffer,1}],
+    ConnectOpts = [binary, {packet,cdr}],
+    Data        = <<"GIOP",1,2,0,0,0:32>>,
+    gen_tcp_ping_pong(ListenOpts, ConnectOpts, Data).
+
+%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%
+
+gen_tcp_ping_pong(ListenOpts, ConnectOpts, Data) ->
+    Parent = self(),
+    _ = spawn_link( % Watchdog
+          fun () ->
+                  receive
+                  after 20_000 ->
+                          exit(Parent, timeout)
+                  end
+          end),
+
+    {ok, L} = gen_tcp:listen(0, [{active,false} | ListenOpts]),
+    {ok, Port} = inet:port(L),
+    {ok, C} =
+        gen_tcp:connect({127,0,0,1}, Port, [{active,false} | ConnectOpts]),
+    {ok, A} = gen_tcp:accept(L),
+    ok = gen_tcp:close(L),
+
+    ok = gen_tcp:send(C, Data),
+    {ok, Data2} = gen_tcp:recv(A, 0, 1_000),
+    Data2 =:= Data orelse exit({data_mismatch, ?LINE}),
+    ok = gen_tcp:send(A, Data2),
+    {ok, Data3} = gen_tcp:recv(C, 0, 1_000),
+    Data3 =:= Data orelse exit({data_mismatch, ?LINE}),
+
+    gen_tcp:close(C),
+    {error, closed} = gen_tcp:recv(A, 0, 1_000),
+    ok = gen_tcp:close(A),
+    case flush([]) of
+        [] -> ok;
+        Garbage ->
+            exit({peer_garbage, Garbage})
+    end.
+
+%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%
+
+cve_2026_133565(Config) when is_list(Config) ->
+    %%
+    %% Test in a peer node since when it fails the node crashes
+    %%
+    test_in_peer(?FUNCTION_NAME, fun cve_2026_133565_test/0).
+
+cve_2026_133565_test() ->
+    %%
+    %% Used by gen_tcp_socket, so kind of relevant in this suite
+    case
+        erlang:decode_packet(
+          4,
+          <<16#ffff_ffff:32, $a,$b,$c>>,
+          [{packet_size, 16#ffff_ffff}])
+        %% Packet header size 16#ffff_ffff + header size 4
+        %% wraps an unsigned in to 3, without handling the wrap
+    of
+        {ok, Bin, _Rest} ->
+            error({decode_packet_succeeded, byte_size(Bin)});
+        {error, invalid} ->
+            ok
+    end.
+
+%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%
+
+gen_tcp_line_length(Config) when is_list(Config) ->
+    gen_tcp_line_length([], []).
+
+gen_tcp_line_length(ListenOpts, ConnectOpts) ->
+    ListenOpts2  =  [binary, {active,false}, {buffer,20}, {packet,line}],
+    ConnectOpts2 = [binary, {active,false}],
+
+    {ok, L} = gen_tcp:listen(0, ListenOpts ++ ListenOpts2),
+    {ok, Port} = inet:port(L),
+    {ok, C} = gen_tcp:connect({127,0,0,1}, Port, ConnectOpts ++ ConnectOpts2),
+    {ok, A} = gen_tcp:accept(L),
+    ok = gen_tcp:close(L),
+
+    Data  = <<"01234567890123456789\n">>,
+    Data2 = <<"01234567890123456789">>,
+    Data3 = <<"\n">>,
+
+    ok = gen_tcp:send(C, Data),
+    {ok, Data2} = gen_tcp:recv(A, 0, 1_000),
+    {ok, Data3} = gen_tcp:recv(A, 0, 1_000),
+
+    ok = inet:setopts(A, [{packet_size,20}]),
+    ok = gen_tcp:send(C, Data),
+    {error,emsgsize} = gen_tcp:recv(A, 0, 1_000),
+    %% The two backends give different error reasons here;
+    %% the 'inet' backend says 'enotconn' and 'socket' says 'einval'.
+    %% I leave that for a rainy week to sort out...
+    {error,_}        = gen_tcp:recv(A, 0, 1_000),
+
+    ok = gen_tcp:close(C),
+    _  = gen_tcp:close(A),
+
+    ok.
+
+%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%
+
 is_windows() ->
     case os:type() of
         {win32, nt} ->
@@ -10097,6 +10567,14 @@ is_windows() ->
             false
     end.
 
+is_on_windows() ->
+    case is_windows() of
+	true ->
+	    ok;
+	false ->
+	    skip("Require Windows")
+    end.
+    
 is_linux() ->
     is_unix(linux, "Linux").
 
@@ -10173,6 +10651,30 @@ has_support_socket_option(Level, Option) ->
 
 %%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%
 
+which_factor(Config) ->
+    Key = kernel_factor,
+    case lists:keysearch(Key, 1, Config) of
+        {value, {Key, Factor}} ->
+            Factor;
+        _ ->
+            false
+    end.
+
+check_factor(Config, Limit) ->
+    check_factor2(which_factor(Config), Limit).
+
+check_factor2(Factor, {lte, Limit})
+  when is_integer(Factor) andalso (Factor =< Limit) ->
+    true;
+check_factor2(Factor, {gt, Limit})
+  when is_integer(Factor) andalso (Factor > Limit) ->
+    true;
+check_factor2(_, _) ->
+    false.
+
+
+%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%
+
 skip(Reason) ->
     throw({skip, Reason}).
 
@@ -10209,8 +10711,39 @@ pi(Item) ->
 
 pi(Pid, Item) ->
     {Item, Val} = process_info(Pid, Item),
-    Val.    
+    Val.
 
+
+%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%
+
+test_in_peer(Name, Fun) ->
+    {ok, Peer, Node} =
+        test_server:start_peer([], ?MODULE, Name),
+
+    try
+        _ = process_flag(trap_exit, true),
+
+        Ref    = make_ref(),
+        Pid = spawn_link(Node, fun () -> exit({Ref,Fun()}) end),
+        receive
+            {'EXIT', Pid, {Ref, ok}} ->
+                ok;
+            {'EXIT', Pid, Other} ->
+                error({'EXIT', Other})
+        end,
+
+        case flush([]) of
+            [] ->
+                ok;
+            Garbage ->
+                error({garbage, Garbage})
+        end
+
+    after
+        try peer:stop(Peer)
+        catch _ : _ -> ok
+        end
+    end.
 
 %%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%
 

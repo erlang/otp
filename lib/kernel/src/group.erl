@@ -3,7 +3,7 @@
 %%
 %% SPDX-License-Identifier: Apache-2.0
 %%
-%% Copyright Ericsson AB 1996-2023. All Rights Reserved.
+%% Copyright Ericsson AB 1996-2026. All Rights Reserved.
 %%
 %% Licensed under the Apache License, Version 2.0 (the "License");
 %% you may not use this file except in compliance with the License.
@@ -23,6 +23,7 @@
 -moduledoc false.
 
 -compile([nowarn_deprecated_catch,
+          {nowarn_deprecated_function, [{erlang,exit,2}]},
           {nowarn_unsafe_function, {os, cmd, 1}}]).
 
 -include_lib("kernel/include/logger.hrl").
@@ -185,8 +186,10 @@ whereis_shell() ->
             case user_drv:whereis_group() of
                 undefined -> undefined;
                 GroupPid ->
-                    {dictionary, Dict} = erlang:process_info(GroupPid, dictionary),
-                    proplists:get_value(shell, Dict)
+                    case erlang:process_info(GroupPid, dictionary) of
+                        {dictionary, Dict} -> proplists:get_value(shell, Dict);
+                        undefined -> undefined
+                    end
             end;
         OtherNode ->
             erpc:call(OtherNode, group, whereis_shell, [])

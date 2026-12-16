@@ -2,7 +2,7 @@
 //
 // SPDX-License-Identifier: Apache-2.0
 //
-// Copyright Ericsson AB 2025. All Rights Reserved.
+// Copyright Ericsson AB 2025-2026. All Rights Reserved.
 //
 // %CopyrightEnd%
 [
@@ -17,6 +17,7 @@
       "versionInfo": "2.72",
       "path": ["./erts/autoconf/config.guess", "./erts/autoconf/config.sub", "./erts/autoconf/install-sh"],
       "supplier": "Organization: Free Software Foundation",
-      "purl": "pkg:generic/autoconf"
+      "purl": "pkg:generic/autoconf",
+      "annotation": "Vendor package modified in Erlang/OTP"
     }
 ]

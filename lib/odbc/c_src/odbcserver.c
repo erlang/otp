@@ -3,7 +3,7 @@
  *
  * SPDX-License-Identifier: Apache-2.0
  *
- * Copyright Ericsson AB 1999-2025. All Rights Reserved.
+ * Copyright Ericsson AB 1999-2026. All Rights Reserved.
  *
  * Licensed under the Apache License, Version 2.0 (the "License");
  * you may not use this file except in compliance with the License.
@@ -28,7 +28,7 @@
   database using the Microsoft ODBC API. The c-process is implemented
   using two threads the supervisor thread and the database handler thread.
   If the database thread should hang erlang can close the c-process down
-  by sendig a shutdown request to the supervisor thread.
+  by sending a shutdown request to the supervisor thread.
 
   Erlang will start this c-process as a port-program and send information
   regarding inet-port numbers through the erlang-port.
@@ -62,7 +62,10 @@
    they are converted to string values.
 
    [?OPEN_CONNECTION, C_AutoCommitMode, C_TraceDriver, C_SrollableCursors,
-   C_TupelRow, BinaryStrings, ConnectionStr]
+   C_TupelRow, BinaryStrings, ExtendedErrors, 255, 1,
+   MaxLongColumnSizeOctets (4 bytes, big-endian, 0 = default), ConnectionStr]
+   Legacy layout: same first six bytes then ConnectionStr; optional tuning via
+   ERL_ODBC_MAX_LONG_COLUMN_SIZE.
    [?CLOSE_CONNECTION]		     
    [?COMMIT_TRANSACTION, CommitMode]
    [?QUERY, SQLQuery]
@@ -80,6 +83,7 @@
    C_SrollableCursors - ?ON | ?OFF
    C_TupelRow -  - ?ON | ?OFF
    BinaryStrings - ?ON | ?OFF
+   ExtendedErrors - ?ON | ?OFF
    ConnectionStr -  String
    CommitMode -  ?COMMIT | ?ROLLBACK
    SQLQuery  - String
@@ -105,6 +109,7 @@
 #include <stdlib.h>
 #include <string.h>
 #include <stdio.h>
+#include <errno.h>
 
 #ifdef UNIX
 #include <unistd.h>
@@ -130,6 +135,7 @@
 #endif
 
 #include <limits.h>
+#include <stdint.h>
 
 #include "ei.h"
 #include "odbcserver.h"
@@ -141,11 +147,12 @@ DWORD WINAPI database_handler(const char *port);
 #else
 void database_handler(const char *port);
 #endif
-static db_result_msg handle_db_request(byte *reqstring, db_state *state);
+static db_result_msg handle_db_request(byte *reqstring, size_t msg_len,
+                                       db_state *state);
 static void supervise(const char *port);
 /* ----------------- ODBC functions --------------------------------------*/
 
-static db_result_msg db_connect(byte *connStrIn, db_state *state);
+static db_result_msg db_connect(byte *args, size_t args_len, db_state *state);
 static db_result_msg db_close_connection(db_state *state);
 static db_result_msg db_end_tran(byte compleationtype, db_state *state);
 static db_result_msg db_query(byte *sql, db_state *state);
@@ -193,7 +200,7 @@ static byte * receive_erlang_port_msg(void);
 #ifdef WIN32
 static SOCKET connect_to_erlang(const char *port); 
 static void send_msg(db_result_msg *msg, SOCKET socket);
-static byte *receive_msg(SOCKET socket);
+static byte *receive_msg(SOCKET socket, size_t *msg_len_out);
 static Boolean receive_msg_part(SOCKET socket,
 				byte * buffer, size_t msg_len);
 static Boolean send_msg_part(SOCKET socket, byte * buffer, size_t msg_len);
@@ -202,7 +209,7 @@ static void init_winsock(void);
 #elif defined(UNIX)
 static int connect_to_erlang(const char *port);
 static void send_msg(db_result_msg *msg, int socket);
-static byte *receive_msg(int socket);
+static byte *receive_msg(int socket, size_t *msg_len_out);
 static Boolean receive_msg_part(int socket, byte * buffer, size_t msg_len);
 static Boolean send_msg_part(int socket, byte * buffer, size_t msg_len);
 static void close_socket(int socket); 
@@ -212,8 +219,9 @@ static void clean_socket_lib(void);
 
 /*------------- Memory handling functions --------------------------------*/
 
-static void * safe_malloc(int size);
-static void * safe_realloc(void * ptr, int size);
+static void * safe_malloc(size_t size);
+static void * safe_realloc(void * ptr, size_t size);
+static void * safe_array_malloc(size_t nmemb, size_t size);
 static db_column * alloc_column_buffer(int n);
 static void free_column_buffer(db_column **columns, int n);
 static void free_params(param_array **params, int cols);
@@ -251,6 +259,7 @@ static int num_out_params(int num_of_params, param_array* params);
 /* ------------- Error handling functions --------------------------------*/
 
 static diagnos get_diagnos(SQLSMALLINT handleType, SQLHANDLE handle, Boolean extendedErrors);
+static void append_error_msg(diagnos *diagnosp, const char *str);
 
 /* ------------- Boolean functions ---------------------------------------*/
 
@@ -333,7 +342,7 @@ void supervise(const char *port) {
 #endif
     
     socket = connect_to_erlang(port);
-    msg = receive_msg(socket);
+    msg = receive_msg(socket, NULL);
 
     if(msg[0] == SHUTDOWN) {
 	reason = EXIT_SUCCESS;
@@ -357,7 +366,7 @@ DWORD WINAPI database_handler(const char *port)
     byte *request_buffer = NULL;
     db_state state =
     {NULL, NULL, NULL, NULL, 0, {NULL, 0, 0},
-     FALSE, FALSE, FALSE, FALSE, FALSE, FALSE, FALSE};
+     FALSE, FALSE, FALSE, FALSE, FALSE, FALSE, FALSE, (SQLULEN)0};
     byte request_id;
 #ifdef WIN32
     SOCKET socket;
@@ -369,23 +378,26 @@ DWORD WINAPI database_handler(const char *port)
     socket = connect_to_erlang(port);
   
     do {      
-	request_buffer = receive_msg(socket);
+        {
+            size_t req_len;
+            request_buffer = receive_msg(socket, &req_len);
 
-	request_id = request_buffer[0];
-	msg = handle_db_request(request_buffer, &state);
+            request_id = request_buffer[0];
+            msg = handle_db_request(request_buffer, req_len, &state);
+        }
 
-	send_msg(&msg, socket); /* Send answer to erlang */
-	    
-	if (msg.dyn_alloc) {
-	    ei_x_free(&(state.dynamic_buffer));
-	} else {
-	    free(msg.buffer);
-	    msg.buffer = NULL;
-	}   
-	
-	free(request_buffer);
-	request_buffer = NULL;
-    
+        send_msg(&msg, socket); /* Send answer to erlang */
+
+        if (msg.dyn_alloc) {
+            ei_x_free(&(state.dynamic_buffer));
+        } else {
+            free(msg.buffer);
+            msg.buffer = NULL;
+        }
+
+        free(request_buffer);
+        request_buffer = NULL;
+
     } while(request_id != CLOSE_CONNECTION);
 
     shutdown(socket, 2);
@@ -400,47 +412,78 @@ DWORD WINAPI database_handler(const char *port)
 /* Description: Calls the appropriate function to handle the database
    request received from the erlang-process. Returns a message to send back
    to erlang. */
-static db_result_msg handle_db_request(byte *reqstring, db_state *state)
+static db_result_msg handle_db_request(byte *reqstring, size_t msg_len,
+                                       db_state *state)
 {
     byte *args;
     byte request_id;
+    size_t args_len;
   
     /* First byte is an index that identifies the requested command the
        rest is the argument string. */
     request_id = reqstring[0]; 
     args = reqstring + sizeof(byte);
+    args_len = (msg_len > sizeof(byte)) ? (msg_len - sizeof(byte)) : 0;
   
     switch(request_id) {
     case OPEN_CONNECTION:
-	return db_connect(args, state); 
+        return db_connect(args, args_len, state);
     case CLOSE_CONNECTION:
-	return db_close_connection(state);
+        return db_close_connection(state);
     case COMMIT_TRANSACTION:
-	if(args[0] == COMMIT) {
-	    return db_end_tran((byte)SQL_COMMIT, state);
-	} else { /* args[0] == ROLLBACK */
-	    return db_end_tran((byte)SQL_ROLLBACK, state);
-	}
+        if(args[0] == COMMIT) {
+            return db_end_tran((byte)SQL_COMMIT, state);
+        } else { /* args[0] == ROLLBACK */
+            return db_end_tran((byte)SQL_ROLLBACK, state);
+        }
     case QUERY:
-	return db_query(args, state);
+        return db_query(args, state);
     case SELECT_COUNT:
-	return db_select_count(args, state);
+        return db_select_count(args, state);
     case SELECT:
-	return db_select(args, state);
+        return db_select(args, state);
     case PARAM_QUERY:
-	return db_param_query(args, state);
+        return db_param_query(args, state);
     case DESCRIBE:
-	return db_describe_table(args, state);
+        return db_describe_table(args, state);
     default:
-	DO_EXIT(EXIT_FAILURE); /* Should not happen */
-    }  
+        DO_EXIT(EXIT_FAILURE); /* Should not happen */
+    }
 }
  
 /* ----------------- ODBC-functions  ----------------------------------*/
+
+static SQLULEN
+clamp_max_long_col_size(SQLULEN value)
+{
+    if (value == (SQLULEN)0)
+        return (SQLULEN)DEFAULT_MAX_LONG_COL_SIZE;
+    if (value > (SQLULEN)HARD_MAX_LONG_COL_SIZE)
+        return (SQLULEN)HARD_MAX_LONG_COL_SIZE;
+    return value;
+}
+
+static SQLULEN
+max_long_col_size_from_env(void)
+{
+    const char *e = getenv("ERL_ODBC_MAX_LONG_COLUMN_SIZE");
+    unsigned long v;
+    char *end = NULL;
+
+    if (e == NULL || e[0] == '\0')
+        return (SQLULEN)0;
+    errno = 0;
+    v = strtoul(e, &end, 10);
+    if (end == e || *end != '\0')
+        return (SQLULEN)0;
+    if (errno == ERANGE)
+        return (SQLULEN)0;
+    return (SQLULEN)v;
+}
  
 /* Description: Tries to open a connection to the database using
    <connStrIn>, returns a message indicating the outcome. */
-static db_result_msg db_connect(byte *args, db_state *state)
+static db_result_msg db_connect(byte *args, size_t args_len, db_state *state)
 {
     /*
      * Danil Onishchenko aka RubberCthulhu, alevandal@gmail.com. 2013.01.09.
@@ -465,14 +508,32 @@ static db_result_msg db_connect(byte *args, db_state *state)
     int erl_auto_commit_mode, erl_trace_driver,
 	    use_srollable_cursors, tuple_row_state, binary_strings,
 	    extended_errors;
+    SQLULEN long_col_cfg;
   
+    if (args_len < 6)
+        DO_EXIT(EXIT_FAILURE);
+
     erl_auto_commit_mode = args[0];
     erl_trace_driver = args[1];
     use_srollable_cursors = args[2];
     tuple_row_state = args[3];
     binary_strings = args[4];
     extended_errors = args[5];
-    connStrIn = args + 6 * sizeof(byte);
+
+    if (args_len >= 13 && args[6] == OPEN_CONNECTION_PROTO_V1_A &&
+        args[7] == OPEN_CONNECTION_PROTO_V1_B) {
+        long_col_cfg = ((SQLULEN)args[8] << 24) | ((SQLULEN)args[9] << 16) |
+            ((SQLULEN)args[10] << 8) | (SQLULEN)args[11];
+        connStrIn = args + 12;
+        max_long_column_size(state) = clamp_max_long_col_size(long_col_cfg);
+    } else {
+        connStrIn = args + 6;
+        max_long_column_size(state) =
+            clamp_max_long_col_size(max_long_col_size_from_env());
+    }
+
+    if ((size_t)(connStrIn - args) >= args_len)
+        DO_EXIT(EXIT_FAILURE);
 
     if(tuple_row_state == ON) {
 	    tuple_row(state) = TRUE;  
@@ -509,8 +570,8 @@ static db_result_msg db_connect(byte *args, db_state *state)
   
     if (!sql_success(result)) {
 	diagnos = get_diagnos(SQL_HANDLE_DBC, connection_handle(state), extended_errors(state));
-	strcat((char *)diagnos.error_msg,
-	       " Connection to database failed.");
+        append_error_msg(&diagnos,
+                         " Connection to database failed.");
 	msg = encode_error_message((char *)diagnos.error_msg,
                                    extended_error(state, diagnos.sqlState),
                                    diagnos.nativeError );
@@ -546,7 +607,7 @@ static db_result_msg db_connect(byte *args, db_state *state)
 				      SQL_ATTR_AUTOCOMMIT,
 				      (SQLPOINTER)auto_commit_mode, 0))) {
 	diagnos = get_diagnos(SQL_HANDLE_DBC, connection_handle(state), extended_errors(state));
-	strcat((char *)diagnos.error_msg, " Set autocommit mode failed.");
+        append_error_msg(&diagnos, " Set autocommit mode failed.");
 
 	msg = encode_error_message((char*)diagnos.error_msg,
                                    extended_error(state, diagnos.sqlState),
@@ -1325,9 +1386,9 @@ static db_result_msg encode_column_name_list(SQLSMALLINT num_of_columns,
     SQLULEN size;
 
     msg = encode_empty_message();
-    
+
     ei_x_encode_list_header(&dynamic_buffer(state), num_of_columns);
-  
+
     for (i = 0; i < num_of_columns; ++i) {
 
 	if(!sql_success(SQLDescribeCol(statement_handle(state),
@@ -1337,13 +1398,18 @@ static db_result_msg encode_column_name_list(SQLSMALLINT num_of_columns,
 				       &nullable)))
 	    DO_EXIT(EXIT_DESC);
 
-	if(size == 0 && (sql_type == SQL_LONGVARCHAR || sql_type == SQL_LONGVARBINARY || sql_type == SQL_WLONGVARCHAR))
-	    size = MAXCOLSIZE;
-    
+        if(sql_type == SQL_LONGVARCHAR || sql_type == SQL_LONGVARBINARY || sql_type == SQL_WLONGVARCHAR) {
+            if(size == 0) {
+                size = max_long_column_size(state);
+            } else if(size > max_long_column_size(state)) {
+                size = max_long_column_size(state);
+            }
+        }
+
 	(columns(state)[i]).type.decimal_digits = dec_digits;
 	(columns(state)[i]).type.sql = sql_type;
 	(columns(state)[i]).type.col_size = size;
-      
+
 	msg = map_sql_2_c_column(&columns(state)[i], state);
 	if (msg.length > 0) {
 	    return msg; /* An error has occurred */
@@ -1351,18 +1417,18 @@ static db_result_msg encode_column_name_list(SQLSMALLINT num_of_columns,
 	    if (columns(state)[i].type.len > 0) {
 		columns(state)[i].buffer =
 		    (char *)safe_malloc(columns(state)[i].type.len);
-	
+
 		if (columns(state)[i].type.c == SQL_C_BINARY) {
 		    /* retrieved later by retrive_binary_data */
 		} else {
 		    if(!sql_success(
-			SQLBindCol
-			(statement_handle(state),
-			 (SQLSMALLINT)(i+1),
-			 columns(state)[i].type.c,
-			 columns(state)[i].buffer,
-			 columns(state)[i].type.len,
-			 &columns(state)[i].type.strlen_or_indptr)))
+                                    SQLBindCol
+                                    (statement_handle(state),
+                                     (SQLSMALLINT)(i+1),
+                                     columns(state)[i].type.c,
+                                     columns(state)[i].buffer,
+                                     columns(state)[i].type.len,
+                                     &columns(state)[i].type.strlen_or_indptr)))
 			DO_EXIT(EXIT_BIND);
 		}
 		ei_x_encode_string_len(&dynamic_buffer(state),
@@ -1395,9 +1461,9 @@ static db_result_msg encode_value_list(SQLSMALLINT num_of_columns,
 	result = SQLFetch(statement_handle(state)); 
     
 	if (result == SQL_NO_DATA) /* Reached end of result set */
-	{
-	    break;
-	}
+            {
+                break;
+            }
 
 	ei_x_encode_list_header(&dynamic_buffer(state), 1);
 
@@ -1712,71 +1778,87 @@ static Boolean decode_params(db_state *state, char *buffer, int *index, param_ar
 
     switch (param->type.c) {
     case SQL_C_CHAR:
-	    if (binary_strings(state)) {
-		    ei_decode_binary(buffer, index,
-				     &(param->values.string[param->offset]), &bin_size);
-		    param->offset += param->type.len;
-	    } else {
-		    if(erl_type != ERL_STRING_EXT) {
-			    return FALSE;
-		    }
-		    ei_decode_string(buffer, index, (char*)&(param->values.string[param->offset]));
-		    param->offset += param->type.len;
-	    }
-	    break;
+        if (binary_strings(state)) {
+            /* Guard against a value larger than the slot allocated
+             * from the declared maximum (param->type.len). Without
+             * this ei_decode_binary would write past the slot and
+             * corrupt the port program heap. */
+            if (size < 0 || size > param->type.len) {
+                return FALSE;
+            }
+            ei_decode_binary(buffer, index,
+                             &(param->values.string[param->offset]), &bin_size);
+            param->offset += param->type.len;
+        } else {
+            if(erl_type != ERL_STRING_EXT) {
+                return FALSE;
+            }
+            /* ei_decode_string writes size bytes plus a NUL
+             * terminator; both must fit in the slot. */
+            if (size < 0 || size + 1 > param->type.len) {
+                return FALSE;
+            }
+            ei_decode_string(buffer, index, (char*)&(param->values.string[param->offset]));
+            param->offset += param->type.len;
+        }
+        break;
     case SQL_C_WCHAR:
-	    ei_decode_binary(buffer, index, &(param->values.string[param->offset]), &bin_size);
-	    param->offset += param->type.len;
-	    break;
+        /* Same bound as the binary_strings SQL_C_CHAR case. */
+        if (size < 0 || size > param->type.len) {
+            return FALSE;
+        }
+        ei_decode_binary(buffer, index, &(param->values.string[param->offset]), &bin_size);
+        param->offset += param->type.len;
+        break;
     case SQL_C_TYPE_TIMESTAMP:
-	    ts = (TIMESTAMP_STRUCT*) param->values.string;
-	    ei_decode_tuple_header(buffer, index, &size);
-	    ei_decode_long(buffer, index, &val);
-	    ts[j].year = (SQLUSMALLINT)val;
-	    ei_decode_long(buffer, index, &val);
-	    ts[j].month = (SQLUSMALLINT)val;
-	    ei_decode_long(buffer, index, &val);
-	    ts[j].day = (SQLUSMALLINT)val;
-	    ei_decode_long(buffer, index, &val);
-	    ts[j].hour = (SQLUSMALLINT)val;
-	    ei_decode_long(buffer, index, &val);
-	    ts[j].minute = (SQLUSMALLINT)val;
-	    ei_decode_long(buffer, index, &val);
-	    ts[j].second = (SQLUSMALLINT)val;
-	    ts[j].fraction = (SQLINTEGER)0;
-	    break;
+        ts = (TIMESTAMP_STRUCT*) param->values.string;
+        ei_decode_tuple_header(buffer, index, &size);
+        ei_decode_long(buffer, index, &val);
+        ts[j].year = (SQLUSMALLINT)val;
+        ei_decode_long(buffer, index, &val);
+        ts[j].month = (SQLUSMALLINT)val;
+        ei_decode_long(buffer, index, &val);
+        ts[j].day = (SQLUSMALLINT)val;
+        ei_decode_long(buffer, index, &val);
+        ts[j].hour = (SQLUSMALLINT)val;
+        ei_decode_long(buffer, index, &val);
+        ts[j].minute = (SQLUSMALLINT)val;
+        ei_decode_long(buffer, index, &val);
+        ts[j].second = (SQLUSMALLINT)val;
+        ts[j].fraction = (SQLINTEGER)0;
+        break;
     case SQL_C_SLONG:
-	    if(!((erl_type == ERL_SMALL_INTEGER_EXT) ||
-		 (erl_type == ERL_INTEGER_EXT) ||
-		 (erl_type == ERL_SMALL_BIG_EXT) ||
-		 (erl_type == ERL_LARGE_BIG_EXT))) {
-		    return FALSE;
-	    }
+        if(!((erl_type == ERL_SMALL_INTEGER_EXT) ||
+             (erl_type == ERL_INTEGER_EXT) ||
+             (erl_type == ERL_SMALL_BIG_EXT) ||
+             (erl_type == ERL_LARGE_BIG_EXT))) {
+            return FALSE;
+        }
 	    
-	    if(ei_decode_long(buffer, index, &l64)) {
-		    return FALSE;
-	    }
+        if(ei_decode_long(buffer, index, &l64)) {
+            return FALSE;
+        }
 	    
-	    /* For 64-bit platforms we downcast 8-byte long
-	     * to 4-byte SQLINTEGER, checking for overflow */
+        /* For 64-bit platforms we downcast 8-byte long
+         * to 4-byte SQLINTEGER, checking for overflow */
 	    
-	    if(l64>INT_MAX || l64<INT_MIN) {
-		    return FALSE;
-	    }
+        if(l64>INT_MAX || l64<INT_MIN) {
+            return FALSE;
+        }
 
 	param->values.integer[j]=(SQLINTEGER)l64;
 	break;
 	
     case SQL_C_DOUBLE: 
-	    if((erl_type != ERL_FLOAT_EXT)) { 
-		    return FALSE;
-	    } 
-	    ei_decode_double(buffer, index, &(param->values.floating[j])); 
-	    break;
+        if((erl_type != ERL_FLOAT_EXT)) {
+            return FALSE;
+        }
+        ei_decode_double(buffer, index, &(param->values.floating[j]));
+        break;
 	    
     case SQL_C_BIT:
 	if((erl_type != ERL_ATOM_EXT)) {
-		return FALSE;
+            return FALSE;
 	}
 	if (strncmp((char*)atomarray,"true",4) == 0)
 	    param->values.boolean[j] = TRUE;
@@ -1786,7 +1868,7 @@ static Boolean decode_params(db_state *state, char *buffer, int *index, param_ar
 	    return -1;
 	break;
     default:
-	    return FALSE;
+        return FALSE;
     }
     
     return TRUE;
@@ -1956,9 +2038,9 @@ static void close_socket(int socket)
 #endif
 
 #ifdef WIN32
-static byte * receive_msg(SOCKET socket) 
+static byte * receive_msg(SOCKET socket, size_t *msg_len_out)
 #elif defined(UNIX)
-static byte * receive_msg(int socket) 
+static byte * receive_msg(int socket, size_t *msg_len_out)
 #endif
 {
     byte lengthstr[LENGTH_INDICATOR_SIZE];
@@ -1971,13 +2053,26 @@ static byte * receive_msg(int socket)
     }
     
     msg_len = length_buffer_to_size(lengthstr);
-    
+
+    /* The request is decoded with the ei API, whose read index is an
+     * int. A message larger than INT_MAX would wrap the index and make
+     * later ei_decode_* calls read outside the buffer. odbc.erl rejects
+     * such requests before sending (?MAX_ODBC_MSG_SIZE); this is
+     * defence in depth. */
+    if (msg_len > INT_MAX) {
+        close_socket(socket);
+        DO_EXIT(EXIT_SOCKET_RECV_MSGSIZE);
+    }
+
     buffer = (byte *)safe_malloc(msg_len);
 
     if(!receive_msg_part(socket, buffer, msg_len)) {
 	close_socket(socket);
 	DO_EXIT(EXIT_SOCKET_RECV_BODY);
     }
+
+    if (msg_len_out != NULL)
+        *msg_len_out = msg_len;
 
     return buffer;
 }
@@ -2085,7 +2180,7 @@ static void clean_socket_lib(void)
     
 
 /*------------- Memory handling functions -------------------------------*/
-static void *safe_malloc(int size)
+static void *safe_malloc(size_t size)
 {
     void *memory;
   
@@ -2096,7 +2191,22 @@ static void *safe_malloc(int size)
     return memory;
 }
 
-static void *safe_realloc(void *ptr, int size)
+/* Allocate nmemb * size bytes, rejecting a multiplication that would
+ * overflow size_t. Without this an attacker-independent but
+ * application-chosen combination of row count (num_param_values) and
+ * declared column width (type.len) can wrap the product to a small
+ * value, under-allocate the values buffer, and cause out-of-bounds
+ * writes when the slots are filled. Overflow is treated like an
+ * allocation failure (controlled port exit), not silently truncated. */
+static void *safe_array_malloc(size_t nmemb, size_t size)
+{
+    if (size != 0 && nmemb > SIZE_MAX / size)
+        DO_EXIT(EXIT_ALLOC);
+
+    return safe_malloc(nmemb * size);
+}
+
+static void *safe_realloc(void *ptr, size_t size)
 {
     void *memory;
 
@@ -2116,7 +2226,7 @@ static db_column * alloc_column_buffer(int n)
     int i;
     db_column *columns;
   
-    columns = (db_column *)safe_malloc(n * sizeof(db_column));
+    columns = (db_column *)safe_array_malloc(n, sizeof(db_column));
     for(i = 0; i < n; i++)
 	columns[i].buffer = NULL;
   
@@ -2173,7 +2283,7 @@ static void clean_state(db_state *state)
 static SQLLEN* alloc_strlen_indptr(int n, int val)
 {
     int i;
-    SQLLEN* arr = (SQLLEN*)safe_malloc(n * sizeof(SQLLEN));
+    SQLLEN* arr = (SQLLEN*)safe_array_malloc(n, sizeof(SQLLEN));
 
     for( i=0; i < n; ++i )
 	arr[i] = val;
@@ -2248,7 +2358,7 @@ static void init_param_column(param_array *params, char *buffer, int *index,
 	params->type.len = sizeof(SQLINTEGER);
 	params->type.col_size = COL_SQL_SMALLINT;
 	params->values.integer =
-	    (SQLINTEGER*)safe_malloc(num_param_values * params->type.len);
+            (SQLINTEGER*)safe_array_malloc(num_param_values, params->type.len);
 	break;
     case USER_INT:
 	params->type.sql = SQL_INTEGER;
@@ -2256,7 +2366,7 @@ static void init_param_column(param_array *params, char *buffer, int *index,
 	params->type.len = sizeof(SQLINTEGER);
 	params->type.col_size = COL_SQL_INTEGER;
 	params->values.integer =
-	    (SQLINTEGER*)safe_malloc(num_param_values * params->type.len);
+            (SQLINTEGER*)safe_array_malloc(num_param_values, params->type.len);
 	break;
     case USER_TINY_INT:
 	params->type.sql = SQL_TINYINT;
@@ -2264,7 +2374,7 @@ static void init_param_column(param_array *params, char *buffer, int *index,
 	params->type.len = sizeof(SQLINTEGER);
 	params->type.col_size = COL_SQL_TINYINT;
 	params->values.integer =
-	    (SQLINTEGER*)safe_malloc(num_param_values * params->type.len);
+            (SQLINTEGER*)safe_array_malloc(num_param_values, params->type.len);
 	break;
     case USER_DECIMAL:
     case USER_NMERIC:
@@ -2278,35 +2388,45 @@ static void init_param_column(param_array *params, char *buffer, int *index,
 	map_dec_num_2_c_column(&params->type, (int)precision, (int)scale);
 	if( params->type.c == SQL_C_SLONG) {
 	    params->values.integer =
-		(SQLINTEGER *)safe_malloc(num_param_values * params->type.len);
+                (SQLINTEGER *)safe_array_malloc(num_param_values, params->type.len);
 	} else if( params->type.c == SQL_C_DOUBLE) {
 	    params->values.floating =
-		(double *)safe_malloc(num_param_values * params->type.len);
+                (double *)safe_array_malloc(num_param_values, params->type.len);
 	} else if(params->type.c == SQL_C_CHAR) {
 	    params->type.strlen_or_indptr_array
 		= alloc_strlen_indptr(num_param_values, SQL_NTS);
 	    params->values.string =
-		(byte *)safe_malloc(num_param_values *
-				    sizeof(byte)* params->type.len);
+                (byte *)safe_array_malloc(num_param_values, params->type.len);
 	}    
 	break;
     case USER_CHAR:
     case USER_VARCHAR:
 	if(user_type == USER_CHAR) {
-	     params->type.sql = SQL_CHAR;
+            params->type.sql = SQL_CHAR;
 	} else {
-	     params->type.sql = SQL_VARCHAR;
+            params->type.sql = SQL_VARCHAR;
 	}
-	ei_decode_long(buffer, index, &length);
-	/* Max string length + string terminator */
-	 params->type.len = length+1;
-	 params->type.c = SQL_C_CHAR;
-	 params->type.col_size = (SQLUINTEGER)length;
+        ei_decode_long(buffer, index, &length);
+        /* A negative declared maximum is malformed; clamp to 0 so the slot
+         * is just the terminator and decode_params rejects any non-empty
+         * value rather than under-allocating the values buffer. */
+        if (length < 0) {
+            length = 0;
+        }
+        /* Slot holds up to `length` characters plus two NUL bytes.
+         * Only one NUL is actually wanted: odbc.erl NUL-terminates the
+         * value so the driver can read it as SQL_NTS. The second NUL is
+         * unavoidable - ei_decode_string always writes its own trailing
+         * NUL after the (already NUL-terminated) data. So a value of
+         * exactly `length` characters needs length+2 bytes; sizing the
+         * slot at length+1 made the last row overrun by one byte. */
+         params->type.len = length+2;
+         params->type.c = SQL_C_CHAR;
+         params->type.col_size = (SQLUINTEGER)length;
 	 params->type.strlen_or_indptr_array
 	     = alloc_strlen_indptr(num_param_values, SQL_NTS);
 	 params->values.string =
-	    (byte *)safe_malloc(num_param_values *
-				sizeof(byte)* params->type.len);
+            (byte *)safe_array_malloc(num_param_values, params->type.len);
 	
 	break;
     case USER_WCHAR:
@@ -2321,6 +2441,11 @@ static void init_param_column(param_array *params, char *buffer, int *index,
 		params->type.sql = SQL_WLONGVARCHAR; break;
 	}
 	ei_decode_long(buffer, index, &length);
+        /* A negative declared maximum is malformed; clamp to 0 (see the
+         * USER_VARCHAR case above). */
+        if (length < 0) {
+            length = 0;
+        }
 	/* Max string length + string terminator */
 	params->type.len = (length+1)*sizeof(SQLWCHAR);
         params->type.c = SQL_C_WCHAR;
@@ -2328,7 +2453,7 @@ static void init_param_column(param_array *params, char *buffer, int *index,
 	params->type.strlen_or_indptr_array
 	    = alloc_strlen_indptr(num_param_values, SQL_NTS);
         params->values.string =
-          (byte *)safe_malloc(num_param_values * sizeof(byte) * params->type.len);
+          (byte *)safe_array_malloc(num_param_values, params->type.len);
 	
 	break;
     case USER_TIMESTAMP:
@@ -2337,7 +2462,7 @@ static void init_param_column(param_array *params, char *buffer, int *index,
       params->type.c = SQL_C_TYPE_TIMESTAMP;
       params->type.col_size = (SQLUINTEGER)COL_SQL_TIMESTAMP;
       params->values.string =
-        (byte *)safe_malloc(num_param_values * params->type.len);
+        (byte *)safe_array_malloc(num_param_values, params->type.len);
       break;
     case USER_FLOAT:
 	params->type.sql = SQL_FLOAT;
@@ -2346,7 +2471,7 @@ static void init_param_column(param_array *params, char *buffer, int *index,
 	ei_decode_long(buffer, index, &length);
 	params->type.col_size = (SQLUINTEGER)length;
 	params->values.floating =
-	    (double *)safe_malloc(num_param_values * params->type.len);
+            (double *)safe_array_malloc(num_param_values, params->type.len);
 	break;
     case USER_REAL:
 	params->type.sql = SQL_REAL;
@@ -2354,7 +2479,7 @@ static void init_param_column(param_array *params, char *buffer, int *index,
 	params->type.len = sizeof(double);
 	params->type.col_size = COL_SQL_REAL;
 	params->values.floating =
-	    (double *)safe_malloc(num_param_values * params->type.len);
+            (double *)safe_array_malloc(num_param_values, params->type.len);
 	break;
     case USER_DOUBLE:
 	params->type.sql = SQL_DOUBLE;
@@ -2362,7 +2487,7 @@ static void init_param_column(param_array *params, char *buffer, int *index,
 	params->type.len = sizeof(double);
 	params->type.col_size = COL_SQL_DOUBLE;
 	params->values.floating =
-	    (double *)safe_malloc(num_param_values * params->type.len);
+            (double *)safe_array_malloc(num_param_values, params->type.len);
 	break;
     case USER_BOOLEAN:
 	params->type.sql = SQL_BIT;
@@ -2370,7 +2495,7 @@ static void init_param_column(param_array *params, char *buffer, int *index,
 	params->type.len = sizeof(byte);
 	params->type.col_size = params->type.len;
 	params->values.boolean =
-		(byte *)safe_malloc(num_param_values * params->type.len);
+                (byte *)safe_array_malloc(num_param_values, params->type.len);
 	break;
     }
     params->offset = 0;
@@ -2396,7 +2521,7 @@ static void init_param_statement(int cols, SQLLEN num_param_values,
     int i;
 
     status -> param_status_array =
-	(SQLUSMALLINT *)safe_malloc(num_param_values * sizeof(SQLUSMALLINT));
+        (SQLUSMALLINT *)safe_array_malloc(num_param_values, sizeof(SQLUSMALLINT));
 
     for(i=0; i<num_param_values; i++) {
     	status -> param_status_array[i] = SQL_PARAM_PROCEED;
@@ -2550,7 +2675,7 @@ static param_array * bind_parameter_arrays(char *buffer, int *index,
     void *Values;
     param_array *params;
     
-    params = (param_array *)safe_malloc(cols * sizeof(param_array)); 
+    params = (param_array *)safe_array_malloc(cols, sizeof(param_array));
     
     for (i = 0; i < cols; i++) {
     
@@ -2730,8 +2855,8 @@ static db_result_msg more_result_sets(db_state *state)
 	   sets */
 	exists_more_result_sets(state) = FALSE;
 	diagnos = get_diagnos(SQL_HANDLE_STMT, statement_handle(state), extended_errors(state));
-	strcat((char *)diagnos.error_msg,
-	       "Failed to create on of the result sets");
+        append_error_msg(&diagnos,
+                         "Failed to create on of the result sets");
 	msg = encode_error_message((char*)diagnos.error_msg,
                                    extended_error(state, diagnos.sqlState),
                                    diagnos.nativeError);
@@ -2745,6 +2870,25 @@ static Boolean sql_success(SQLRETURN result)
 }
 
 /* ------------- Error handling functions --------------------------------*/
+
+/* Description: Append <str> to diagnos->error_msg, never writing past the
+   end of the MAX_ERR_MSG-byte buffer. get_diagnos() may fill error_msg
+   completely (up to MAX_ERR_MSG - 1 bytes), leaving no room for the
+   context strings that callers used to append with an unbounded strcat().
+   That overflowed the stack-allocated buffer when a database/driver
+   returned a long diagnostic message. This helper truncates instead,
+   always keeping the buffer NUL-terminated. */
+static void append_error_msg(diagnos *diagnosp, const char *str)
+{
+    size_t used = strlen((char *)diagnosp->error_msg);
+    size_t avail;
+
+    if (used >= MAX_ERR_MSG - 1) {
+        return; /* buffer already full, nothing fits */
+    }
+    avail = (MAX_ERR_MSG - 1) - used; /* space left excluding NUL */
+    strncat((char *)diagnosp->error_msg, str, avail);
+}
 
 /* Description: An ODBC function can post zero or more diagnostic records
    each time it is called. This function loops through the current set of

@@ -3,7 +3,7 @@
 %%
 %% SPDX-License-Identifier: Apache-2.0
 %%
-%% Copyright Ericsson AB 2019-2025. All Rights Reserved.
+%% Copyright Ericsson AB 2019-2026. All Rights Reserved.
 %%
 %% Licensed under the Apache License, Version 2.0 (the "License");
 %% you may not use this file except in compliance with the License.
@@ -155,11 +155,16 @@ groups() ->
                 rsa_3des_ede_cbc,
                 rsa_aes_128_cbc,
                 rsa_aes_256_cbc,
+                rsa_aes_128_gcm,
+                rsa_aes_256_gcm,
                 rsa_rc4_128
                ]},
-     {dhe_dss, [parallel], [dhe_dss_3des_ede_cbc,
+     {dhe_dss, [parallel], [dhe_dss_des_cbc,
+                    dhe_dss_3des_ede_cbc,
                     dhe_dss_aes_128_cbc,
-                    dhe_dss_aes_256_cbc]},
+                    dhe_dss_aes_256_cbc,
+                    dhe_dss_aes_128_gcm,
+                    dhe_dss_aes_256_gcm]},
      %% {srp_rsa, [], [srp_rsa_3des_ede_cbc,
      %%                srp_rsa_aes_128_cbc,
      %%                srp_rsa_aes_256_cbc]},

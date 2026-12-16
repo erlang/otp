@@ -32,9 +32,16 @@
 %% information.
 -define(MAX_REPETITIONS, 16).
 
--include("beam_ssa_opt.hrl").
+-include("beam_ssa.hrl").
+
 -include("beam_types.hrl").
 -include("beam_ssa_alias_debug.hrl").
+
+-type func_id() :: beam_ssa_opt:func_id().
+-type func_info_db() :: beam_ssa_opt:func_info_db().
+-type st_map() :: beam_ssa_opt:st_map().
+
+-import_record(beam_ssa_opt, [func_info, opt_st]).
 
 -ifdef(DEBUG_ALIAS).
 -define(DP(FMT, ARGS), io:format(FMT, ARGS)).
@@ -68,7 +75,10 @@ fn(#b_local{name=#b_literal{val=N},arity=A}) ->
               prune_strategy = #{} :: #{ func_id() =>
                                              #{beam_ssa:label() =>
                                                    'add' | 'del'} },
-              forced_aliases :: #{ func_id() => var_set() }
+              forced_aliases :: #{ func_id() => var_set() },
+              %% Result status of local calls in the current function
+              call_result_cache = #{} :: #{ {func_id(), beam_types:type()} =>
+                                                term() }
              }).
 
 %% A code location refering to either the #b_set{} defining a variable
@@ -101,7 +111,7 @@ fn(#b_local{name=#b_literal{val=N},arity=A}) ->
 
 -type sharing_state() :: any(). % A graph
 
--type type_db() :: #{ beam_ssa:b_var() := type() }.
+-type type_db() :: #{ beam_ssa:b_var() := beam_types:type() }.
 
 %%%
 %%% Optimization pass which calculates the alias status of values and
@@ -416,7 +426,8 @@ aa_fun(F, #opt_st{ssa=Linear0,args=Args},
     Strategy0 = maps:get(F, StrategyMap0, #{}),
     {SS,Strategy,AAS1} =
         aa_blocks(Linear0, LiveIns, PhiLiveIns,
-                  Kills, #{0=>SS0}, Strategy0, AAS0#aas{cnt=Cnt},
+                  Kills, #{0=>SS0}, Strategy0,
+                  AAS0#aas{cnt=Cnt,call_result_cache=#{}},
                   maps:get(F, ForcedAliases)),
     Lbl2SS0 = maps:get(F, AliasMap0, #{}),
     Type2Status0 = maps:get(returns, Lbl2SS0, #{}),
@@ -1215,10 +1226,13 @@ aa_bif(Dst, tl, [Pair], _Types, SS, _AAS) ->
     aa_pair_extraction(Dst, Pair, tl, SS);
 aa_bif(Dst, map_get, [_Key,Map], _Types, SS, AAS) ->
     aa_map_extraction(Dst, Map, SS, AAS);
-aa_bif(Dst, binary_part, Args, _Types, SS0, _AAS) ->
-    %% bif:binary_part/{2,3} is the only guard bif which could lead to
-    %% aliasing, it extracts a sub-binary with a reference to its
-    %% argument.
+aa_bif(Dst, Bif, Args, _Types, SS0, _AAS) when Bif =:= binary_part;
+                                               Bif =:= min;
+                                               Bif =:= max ->
+    %% bif:binary_part/{2,3}, min/2, max/2 are guard bifs that could lead to
+    %% aliasing. binary_part extracts a sub-binary with a reference to its
+    %% argument. min and max return one of their arguments unchanged, so the
+    %% result aliases one of them.
     SS = beam_ssa_ss:add_var(Dst, unique, SS0),
     aa_set_aliased([Dst|Args], SS);
 aa_bif(Dst, Bif, Args, Types, SS, _AAS) ->
@@ -1315,13 +1329,24 @@ aa_call(Dst, [#b_local{}=Callee|Args], Anno, SS0,
             %% same as one of the types in ReturnStatusByType.
             ?DP("  returned type: ~s~n",
                 [beam_ssa_pp:format_type(ReturnedType)]),
-            ResultStatus = aa_get_status_by_type(ReturnedType,
-                                                 ReturnStatusByType),
+            %% The callee's alias map cannot change while this function
+            %% is analyzed, so the status can be reused for each call site.
+            #aas{call_result_cache=Cache0} = AAS,
+            CacheKey = {Callee,ReturnedType},
+            {ResultStatus,Cache} =
+                case Cache0 of
+                    #{CacheKey:=Cached} ->
+                        {Cached,Cache0};
+                    #{} ->
+                        Status = aa_get_status_by_type(ReturnedType,
+                                                       ReturnStatusByType),
+                        {Status,Cache0#{CacheKey=>Status}}
+                end,
             ?DP("  result status: ~p~n", [ResultStatus]),
             {SS,Cnt} =
                 beam_ssa_ss:set_call_result(Dst, ResultStatus, SS1, Cnt0),
             ?DP("~s~n", [beam_ssa_ss:dump(SS)]),
-            {SS, AAS#aas{cnt=Cnt}};
+            {SS, AAS#aas{cnt=Cnt,call_result_cache=Cache}};
         false ->
             ?DP("  The callee has not been analyzed~n"),
             %% We don't know anything about the function, so

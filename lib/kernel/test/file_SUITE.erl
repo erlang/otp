@@ -3,7 +3,7 @@
 %%
 %% SPDX-License-Identifier: Apache-2.0
 %%
-%% Copyright Ericsson AB 1996-2025. All Rights Reserved.
+%% Copyright Ericsson AB 1996-2026. All Rights Reserved.
 %%
 %% Licensed under the Apache License, Version 2.0 (the "License");
 %% you may not use this file except in compliance with the License.
@@ -61,7 +61,7 @@
 	  file_info_bad/1, file_info_times/1, file_write_file_info/1,
           file_wfi_helpers/1]).
 -export([ file_handle_info_basic_file/1, file_handle_info_basic_directory/1,
-	  file_handle_info_times/1]).
+          file_handle_info_times/1, file_handle_info_wrapped/1]).
 -export([rename/1, access/1, truncate/1, datasync/1, sync/1,
 	 read_write/1, pread_write/1, append/1, exclusive/1]).
 -export([ e_delete/1, e_rename/1, e_make_dir/1, e_del_dir/1]).
@@ -91,7 +91,8 @@
 
 -export([large_file/0, large_file/1, large_write/0, large_write/1]).
 
--export([read_line_1/1, read_line_2/1, read_line_3/1,read_line_4/1]).
+-export([read_line_1/1,read_line_2/1,read_line_3/1,read_line_4/1,read_line_5/1,
+         read_line_6/1]).
 
 -export([advise/1]).
 
@@ -139,7 +140,7 @@ all() ->
      delayed_write, read_ahead, segment_read, segment_write,
      ipread, interleaved_read_write, otp_5814, otp_10852,
      large_file, large_write, read_line_1, read_line_2, read_line_3,
-     read_line_4, standard_io, old_io_protocol,
+     read_line_4, read_line_5, read_line_6, standard_io, old_io_protocol,
      unicode_mode, {group, bench}
     ].
 
@@ -160,7 +161,7 @@ groups() ->
       [file_info_basic_file, file_info_basic_directory,
        file_info_bad, file_info_times,
        file_handle_info_basic_file, file_handle_info_basic_directory,
-       file_handle_info_times,
+       file_handle_info_times, file_handle_info_wrapped,
        file_write_file_info,
        file_wfi_helpers]},
      {consult, [], [consult1, path_consult]},
@@ -853,7 +854,7 @@ untranslatable_names_1(Config) ->
     after
 	catch peer:stop(Peer),
 	file:set_cwd(OldCwd),
-	[file:delete(F) || {_,F} <- untranslatable_names()],
+        [file:delete(filename:join(Dir, F)) || {_,F} <- untranslatable_names()],
 	file:del_dir(Dir)
     end,
     ok.
@@ -889,7 +890,7 @@ untranslatable_names_error_1(Config) ->
     after
 	catch peer:stop(Peer),
 	file:set_cwd(OldCwd),
-	[file:delete(F) || {_,F} <- untranslatable_names()],
+        [file:delete(filename:join(Dir, F)) || {_,F} <- untranslatable_names()],
 	file:del_dir(Dir)
     end,
     ok.
@@ -1689,6 +1690,35 @@ test_directory_handle(Name, ExpectedAccess) ->
     end.
 
 %% Test that the file times behave as they should.
+
+%% read_file_info/1,2 on a file that is opened with delayed_write. The option
+%% puts a wrapper process between the caller and the file, and the request has
+%% to name the operation for that process to run it.
+file_handle_info_wrapped(Config) when is_list(Config) ->
+    RootDir = proplists:get_value(priv_dir, Config),
+    Name = filename:join(RootDir,
+                         atom_to_list(?MODULE) ++ "_" ++
+                         atom_to_list(?FUNCTION_NAME) ++ ".fil"),
+
+    %% A delayed_write file reports the file info of the file on disk. The
+    %% wrapper process must survive the request, so the data written after it
+    %% still reaches the file.
+    {ok, FdW} = ?FILE_MODULE:open(Name, [raw, write, delayed_write]),
+    {ok, #file_info{type=regular}} = ?FILE_MODULE:read_file_info(FdW),
+    {ok, #file_info{type=regular}} =
+        ?FILE_MODULE:read_file_info(FdW, [{time, posix}]),
+    ok = ?FILE_MODULE:write(FdW, "delayed"),
+    ok = ?FILE_MODULE:close(FdW),
+    {ok, <<"delayed">>} = ?FILE_MODULE:read_file(Name),
+
+    {ok, FdR} = ?FILE_MODULE:open(Name, [raw, read, delayed_write]),
+    {ok, #file_info{size=7}} = ?FILE_MODULE:read_file_info(FdR),
+    ok = ?FILE_MODULE:close(FdR),
+
+    ok = ?FILE_MODULE:delete(Name),
+
+    [] = flush(),
+    ok.
 
 file_handle_info_times(Config) when is_list(Config) ->
     %% We have to try this twice, since if the test runs across the change
@@ -4044,47 +4074,51 @@ otp_10852_1(Config) ->
     {ok, Peer, Node} = ?CT_PEER(["+fnu"]),
     Dir = proplists:get_value(priv_dir, Config),
     B = filename:join(Dir, <<"\xE4">>),
-    ok = rpc_call(Node, get_cwd, [B]),
-    {error, no_translation} = rpc_call(Node, set_cwd, [B]),
-    ok = rpc_call(Node, delete, [B]),
-    ok = rpc_call(Node, rename, [B, B]),
-    ok = rpc_call(Node, read_file_info, [B]),
-    ok = rpc_call(Node, read_link_info, [B]),
-    ok = rpc_call(Node, read_link, [B]),
-    ok = rpc_call(Node, write_file_info, [B,#file_info{}]),
-    ok = rpc_call(Node, list_dir, [B]),
-    ok = rpc_call(Node, list_dir_all, [B]),
-    ok = rpc_call(Node, read_file, [B]),
-    ok = rpc_call(Node, make_link, [B,B]),
-    case rpc_call(Node, make_symlink, [B,B]) of
-        {error, eilseq} ->
-            %% Some versions of OS X refuse to create files with illegal names.
-            {unix,darwin} = os:type();
-        {error, eperm} ->
-            %% The test user might not have permission to create symlinks.
-            {win32,_} = os:type();
-        ok ->
-            ok
+    try
+        ok = rpc_call(Node, get_cwd, [B]),
+        {error, no_translation} = rpc_call(Node, set_cwd, [B]),
+        ok = rpc_call(Node, delete, [B]),
+        ok = rpc_call(Node, rename, [B, B]),
+        ok = rpc_call(Node, read_file_info, [B]),
+        ok = rpc_call(Node, read_link_info, [B]),
+        ok = rpc_call(Node, read_link, [B]),
+        ok = rpc_call(Node, write_file_info, [B,#file_info{}]),
+        ok = rpc_call(Node, list_dir, [B]),
+        ok = rpc_call(Node, list_dir_all, [B]),
+        ok = rpc_call(Node, read_file, [B]),
+        ok = rpc_call(Node, make_link, [B,B]),
+        case rpc_call(Node, make_symlink, [B,B]) of
+            {error, eilseq} ->
+                %% Some versions of OS X refuse to create files with illegal names.
+                {unix,darwin} = os:type();
+            {error, eperm} ->
+                %% The test user might not have permission to create symlinks.
+                {win32,_} = os:type();
+            ok ->
+                ok
+        end,
+        ok = rpc_call(Node, delete, [B]),
+        case rpc_call(Node, make_dir, [B]) of
+            {error, eilseq} ->
+                {unix,darwin} = os:type();
+            ok ->
+                ok
+        end,
+        ok = rpc_call(Node, del_dir, [B]),
+        case rpc_call(Node, write_file, [B,B]) of
+            {error, eilseq} ->
+                {unix,darwin} = os:type();
+            ok ->
+                {ok, Fd} = rpc_call(Node, open, [B,[read]]),
+                ok = rpc_call(Node, close, [Fd]),
+                {ok,0} = rpc_call(Node, copy, [B,B]),
+                {ok, Fd2, B} = rpc_call(Node, path_open, [["."], B, [read]]),
+                ok = rpc_call(Node, close, [Fd2])
+        end
+    after
+        file:delete(B),
+        peer:stop(Peer)
     end,
-    ok = rpc_call(Node, delete, [B]),
-    case rpc_call(Node, make_dir, [B]) of
-        {error, eilseq} ->
-            {unix,darwin} = os:type();
-        ok ->
-            ok
-    end,
-    ok = rpc_call(Node, del_dir, [B]),
-    case rpc_call(Node, write_file, [B,B]) of
-        {error, eilseq} ->
-            {unix,darwin} = os:type();
-        ok ->
-            {ok, Fd} = rpc_call(Node, open, [B,[read]]),
-            ok = rpc_call(Node, close, [Fd]),
-            {ok,0} = rpc_call(Node, copy, [B,B]),
-            {ok, Fd2, B} = rpc_call(Node, path_open, [["."], B, [read]]),
-            ok = rpc_call(Node, close, [Fd2])
-    end,
-    peer:stop(Peer),
     ok.
 
 rpc_call(N, F, As) ->
@@ -4166,6 +4200,25 @@ do_large_file(Name) ->
     end,
     ok = ?FILE_MODULE:close(F2),
 
+    %% The same with pread; used to fail on macOS
+    {ok, F3} = ?FILE_MODULE:open(Name, [raw,read,binary]),
+    case {?FILE_MODULE:pread(F3, 0, P), erlang:system_info(wordsize)} of
+        {{ok, B3}, 8} ->
+            P = byte_size(B3);
+        {eof, 8} when IsWindows ->
+            ok;
+        {eof, 4} ->
+            ok;
+        {{error,enomem}, 8} ->
+            case memsize() of
+                MemSize3 when MemSize3 < 12_000_000_000 ->
+                    ok;
+                _ ->
+                    error(enomem)
+            end
+    end,
+    ok = ?FILE_MODULE:close(F3),
+
     ok.
 
 %%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%
@@ -4197,6 +4250,13 @@ do_large_write(Name) ->
             %% Even multiples of MAX_SYSIOVEC_IOVLEN would cause a crash
             ok = file:write_file(Name, binary:part(Bin, 0, 1 bsl 31)),
 	    {ok,#file_info{size=1 bsl 31}} = file:read_file_info(Name),
+
+            %% pwrite of more than 2 GB used to fail on macOS
+            {ok,F} = file:open(Name, [raw,read,write,binary]),
+            ok = file:pwrite(F, 1, binary:part(Bin, 0, (1 bsl 31) + 1)),
+            ok = file:close(F),
+            {ok,#file_info{size=(1 bsl 31) + 2}} = file:read_file_info(Name),
+
 	    ok
     end.
 
@@ -4602,6 +4662,50 @@ read_line_4(Config) when is_list(Config) ->
       end || {_,File,_,Y} <- All , Y =:= fail],
     read_line_remove_files(All),
     ok.
+%% read_line with ram file.
+read_line_5(Config) when is_list(Config) ->
+    PrivDir = proplists:get_value(priv_dir, Config),
+    All = read_line_testdata(PrivDir),
+    read_line_create_files(All),
+    [ begin
+          io:format("read_line_all: ~s~n",[File]),
+          {X,_} = read_line_all5(File),
+          true
+      end || {_,File,X,_} <- All ],
+    [ begin
+          io:format("read_line_all_alternating: ~s~n",[File]),
+          {Y,_} = read_line_all_alternating5(File),
+          true
+      end || {_,File,_,Y} <- All , Y =/= fail],
+    [ begin
+          io:format("read_line_all_alternating (failing as should): ~s~n",[File]),
+          {'EXIT',_} = (catch read_line_all_alternating5(File)),
+          true
+      end || {_,File,_,Y} <- All , Y =:= fail],
+    read_line_remove_files(All),
+    ok.
+%% read_line with cooked ram file.
+read_line_6(Config) when is_list(Config) ->
+    PrivDir = proplists:get_value(priv_dir, Config),
+    All = read_line_testdata(PrivDir),
+    read_line_create_files(All),
+    [ begin
+          io:format("read_line_all: ~s~n",[File]),
+          {X,_} = read_line_all6(File),
+          true
+      end || {_,File,X,_} <- All ],
+    [ begin
+          io:format("read_line_all_alternating: ~s~n",[File]),
+          {Y,_} = read_line_all_alternating6(File),
+          true
+      end || {_,File,_,Y} <- All , Y =/= fail],
+    [ begin
+          io:format("read_line_all_alternating (failing as should): ~s~n",[File]),
+          {'EXIT',_} = (catch read_line_all_alternating6(File)),
+          true
+      end || {_,File,_,Y} <- All , Y =:= fail],
+    read_line_remove_files(All),
+    ok.
 
 rl_lines() ->
     [ <<"hej">>,<<"hopp">>,<<"i">>,<<"lingon\rskogen">>].
@@ -4716,6 +4820,24 @@ read_line_all4(Filename) ->
     Bin = re:replace(list_to_binary([element(2,file:read_file(Filename))]),
 		     "\r\n","\n",[global,{return,binary}]),
     {length(X),Bin}.
+read_line_all5(Filename) ->
+    {ok, Content} = file:read_file(Filename),
+    {ok,F} = file:open(Content,[read,binary,ram]),
+    X=read_rl_lines2(F),
+    file:close(F),
+    Bin = list_to_binary([B || {ok,B} <- X]),
+    Bin = re:replace(list_to_binary([element(2,file:read_file(Filename))]),
+                     "\r\n","\n",[global,{return,binary}]),
+    {length(X),Bin}.
+read_line_all6(Filename) ->
+    {ok, Content} = file:read_file(Filename),
+    {ok,F} = file:open(Content,[read,binary,ram,cooked]),
+    X=read_rl_lines2(F),
+    file:close(F),
+    Bin = list_to_binary([B || {ok,B} <- X]),
+    Bin = re:replace(list_to_binary([element(2,file:read_file(Filename))]),
+                     "\r\n","\n",[global,{return,binary}]),
+    {length(X),Bin}.
 
 read_rl_lines(F) ->
     case ?PRIM_FILE:read_line(F) of
@@ -4769,6 +4891,24 @@ read_line_all_alternating4(Filename) ->
     Bin = list_to_binary([B || {ok,B} <- X]),
     Bin = re:replace(list_to_binary([element(2,file:read_file(Filename))]),
 		     "\r\n","\n",[global,{return,binary}]),
+    {length(X),Bin}.
+read_line_all_alternating5(Filename) ->
+    {ok, Content} = file:read_file(Filename),
+    {ok,F} = file:open(Content,[read,binary,ram]),
+    X=read_rl_lines2(F,true),
+    file:close(F),
+    Bin = list_to_binary([B || {ok,B} <- X]),
+    Bin = re:replace(list_to_binary([element(2,file:read_file(Filename))]),
+                     "\r\n","\n",[global,{return,binary}]),
+    {length(X),Bin}.
+read_line_all_alternating6(Filename) ->
+    {ok, Content} = file:read_file(Filename),
+    {ok,F} = file:open(Content,[read,binary,ram,cooked]),
+    X=read_rl_lines2(F,true),
+    file:close(F),
+    Bin = list_to_binary([B || {ok,B} <- X]),
+    Bin = re:replace(list_to_binary([element(2,file:read_file(Filename))]),
+                     "\r\n","\n",[global,{return,binary}]),
     {length(X),Bin}.
 
 read_rl_lines(F,Alternate) ->

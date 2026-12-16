@@ -43,6 +43,7 @@
 
 -include_lib("common_test/include/ct.hrl").
 -include_lib("common_test/include/ct_event.hrl").
+-include_lib("stdlib/include/assert.hrl").
 
 -export([all/0, suite/0,groups/0,init_per_suite/1, end_per_suite/1, 
 	 init_per_group/2,end_per_group/2, 
@@ -67,9 +68,11 @@
 	 bad_size/1,
          unsorted_map_in_map/1,
 	 bad_term_to_binary/1,
+         bad_binary_to_term_3/1,
 	 bad_binary_to_term_2/1,safe_binary_to_term2/1,
 	 bad_binary_to_term/1, bad_terms/1, more_bad_terms/1,
          big_binary_to_term/1,
+         binary_to_term_trap_crash/1,
 	 otp_5484/1,otp_5933/1,
 	 ordering/1,unaligned_order/1,gc_test/1,
 	 bit_sized_binary_sizes/1,
@@ -80,10 +83,15 @@
          t2b_system_limit/1,
          term_to_iovec/1,
          is_binary_test/1,
+         pid_to_binary_test/1,
+         port_to_binary_test/1,
+         ref_to_binary_test/1,
          local_ext/1]).
 
 %% Internal exports.
 -export([sleeper/0,trapping_loop/4]).
+
+-include_lib("stdlib/include/assert.hrl").
 
 suite() -> [{ct_hooks,[ts_install_cth]},
 	    {timetrap,{minutes,4}}].
@@ -98,9 +106,11 @@ all() ->
      {group, iolist_size_benchmarks},
      b2t_used_big, t2b_deterministic,
      t2b_minor_version,
+     bad_binary_to_term_3,
      bad_binary_to_term_2, safe_binary_to_term2,
      bad_binary_to_term, bad_terms, t_hash, bad_size,
      big_binary_to_term,
+     binary_to_term_trap_crash,
      sub_bin_copy, bad_term_to_binary, t2b_system_limit,
      term_to_iovec, more_bad_terms,
      unsorted_map_in_map,
@@ -110,6 +120,7 @@ all() ->
      robustness, otp_8180, trapping, large,
      error_after_yield, cmp_old_impl,
      is_binary_test,
+     pid_to_binary_test, port_to_binary_test, ref_to_binary_test,
      local_ext].
 
 groups() -> 
@@ -158,6 +169,9 @@ end_per_testcase(_Func, _Config) ->
 
 -define(heap_binary_size, 64).
 
+-define(EXPORT_EXT, 113).
+-define(NEW_FUN_EXT, 112).
+-define(INTEGER_EXT, 98).
 -define(MAP_EXT, 116).
 -define(SMALL_INTEGER_EXT, 97).
 -define(SMALL_ATOM_UTF8_EXT, 119).
@@ -166,6 +180,11 @@ end_per_testcase(_Func, _Config) ->
 -define(MAP_SMALL_MAP_LIMIT, 32).
 -define(FLOAT_EXT, 99).
 -define(NEW_FLOAT_EXT, 70).
+-define(NEW_REFERENCE_EXT, 114).
+-define(NEWER_REFERENCE_EXT, 90).
+-define(SMALL_TUPLE_EXT, 104).
+-define(BINARY_EXT, 109).
+-define(LARGE_TUPLE_EXT, 105).
 
 copy_terms(Config) when is_list(Config) ->
     Self = self(),
@@ -331,9 +350,9 @@ bad_list_to_binary(Config) when is_list(Config) ->
     test_bad_bin([atom_in_list]),
     test_bad_bin([[<<8>>]|bad_tail]),
 
-    {'EXIT',{badarg,_}} = (catch list_to_binary(id(<<1,2,3>>))),
-    {'EXIT',{badarg,_}} = (catch list_to_binary(id([<<42:7>>]))),
-    {'EXIT',{badarg,_}} = (catch list_to_bitstring(id(<<1,2,3>>))),
+    ?assertError(badarg, list_to_binary(id(<<1,2,3>>))),
+    ?assertError(badarg, list_to_binary(id([<<42:7>>]))),
+    ?assertError(badarg, list_to_bitstring(id(<<1,2,3>>))),
     
     %% Funs used to be implemented as a type of binary internally.
     test_bad_bin(fun(X, Y) -> X*Y end),
@@ -354,18 +373,18 @@ huge_iolists() ->
     Base = <<0:(1 bsl 20)/unit:8>>,
     [begin
 	 L = build_iolist(Sz, Base),
-	 {'EXIT',{system_limit,_}} = (catch list_to_binary([L])),
-	 {'EXIT',{system_limit,_}} = (catch list_to_bitstring([L])),
-	 {'EXIT',{system_limit,_}} = (catch binary:list_to_bin([L])),
-	 {'EXIT',{system_limit,_}} = (catch iolist_to_binary(L))
+         ?assertError(system_limit, list_to_binary([L])),
+         ?assertError(system_limit, list_to_bitstring([L])),
+         ?assertError(system_limit, binary:list_to_bin([L])),
+         ?assertError(system_limit, iolist_to_binary(L))
 	 end || Sz <- Sizes],
     ok.
 
 test_bad_bin(List) ->
-    {'EXIT',{badarg,_}} = (catch list_to_binary(List)),
-    {'EXIT',{badarg,_}} = (catch iolist_to_binary(List)),
-    {'EXIT',{badarg,_}} = (catch list_to_bitstring(List)),
-    {'EXIT',{badarg,_}} = (catch iolist_size(List)).
+    ?assertError(badarg, list_to_binary(List)),
+    ?assertError(badarg, iolist_to_binary(List)),
+    ?assertError(badarg, list_to_bitstring(List)),
+    ?assertError(badarg, iolist_size(List)).
 
 %% Tries binary_to_list/1,3 with bad arguments.
 bad_binary_to_list(Config) when is_list(Config) ->
@@ -376,15 +395,15 @@ bad_binary_to_list(Config) when is_list(Config) ->
     bad_bin_to_list(GoodBin, 0, 1),
     bad_bin_to_list(GoodBin, 2, 1),
     bad_bin_to_list(GoodBin, 11, 11),
-    {'EXIT',{badarg,_}} = (catch binary_to_list(id(<<42:7>>))),
+    ?assertError(badarg, binary_to_list(id(<<42:7>>))),
     ok.
 
 bad_bin_to_list(BadBin) ->
-    {'EXIT',{badarg,_}} = (catch binary_to_list(BadBin)),
-    {'EXIT',{badarg,_}} = (catch bitstring_to_list(BadBin)).
+    ?assertError(badarg, binary_to_list(BadBin)),
+    ?assertError(badarg, bitstring_to_list(BadBin)).
 
 bad_bin_to_list(Bin, First, Last) ->
-    {'EXIT',{badarg,_}} = (catch binary_to_list(Bin, First, Last)).
+    ?assertError(badarg, binary_to_list(Bin, First, Last)).
     
     
 %% Tries to split a binary at all possible positions.
@@ -441,7 +460,7 @@ bad_split(Config) when is_list(Config) ->
     ok.
     
 bad_split(Bin, Pos) ->
-    {'EXIT',{badarg,_}} = (catch split_binary(Bin, Pos)).
+    ?assertError(badarg, split_binary(Bin, Pos)).
 
 %% Test hash/2 with different type of binaries.
 t_hash(Config) when is_list(Config) ->
@@ -469,21 +488,21 @@ test_hash_1(Bin, Sbin, Unaligned, Hash) when is_function(Hash, 2) ->
 
 %% Try bad arguments to size/1.
 bad_size(Config) when is_list(Config) ->
-    {'EXIT',{badarg,_}} = (catch size(fun(X) -> X + 33 end)),
+    ?assertError(badarg, size(fun(X) -> X + 33 end)),
     ok.
 
 bad_term_to_binary(Config) when is_list(Config) ->
     T = id({a,b,c}),
-    {'EXIT',{badarg,_}} = (catch term_to_binary(T, not_a_list)),
-    {'EXIT',{badarg,_}} = (catch term_to_binary(T, [blurf])),
-    {'EXIT',{badarg,_}} = (catch term_to_binary(T, [iovec])),
-    {'EXIT',{badarg,_}} = (catch term_to_binary(T, [{compressed,-1}])),
-    {'EXIT',{badarg,_}} = (catch term_to_binary(T, [{compressed,10}])),
-    {'EXIT',{badarg,_}} = (catch term_to_binary(T, [{compressed,cucumber}])),
-    {'EXIT',{badarg,_}} = (catch term_to_binary(T, [{compressed}])),
-    {'EXIT',{badarg,_}} = (catch term_to_binary(T, [{version,1}|bad_tail])),
-    {'EXIT',{badarg,_}} = (catch term_to_binary(T, [{minor_version,-1}])),
-    {'EXIT',{badarg,_}} = (catch term_to_binary(T, [{minor_version,x}])),
+    ?assertError(badarg, term_to_binary(T, not_a_list)),
+    ?assertError(badarg, term_to_binary(T, [blurf])),
+    ?assertError(badarg, term_to_binary(T, [iovec])),
+    ?assertError(badarg, term_to_binary(T, [{compressed,-1}])),
+    ?assertError(badarg, term_to_binary(T, [{compressed,10}])),
+    ?assertError(badarg, term_to_binary(T, [{compressed,cucumber}])),
+    ?assertError(badarg, term_to_binary(T, [{compressed}])),
+    ?assertError(badarg, term_to_binary(T, [{version,1}|bad_tail])),
+    ?assertError(badarg, term_to_binary(T, [{minor_version,-1}])),
+    ?assertError(badarg, term_to_binary(T, [{minor_version,x}])),
 
     ok.
 
@@ -542,7 +561,9 @@ test_t2b_system_limit(HugeBin, Name, F1, F2) ->
     ok.
 
 t2b_eval(F) ->
-    Result = (catch F()),
+    Result = try F()
+             catch error:Reason:Stk -> {'EXIT', {Reason, Stk}}
+             end,
     io:put_chars(io_lib:format("~P\n", [Result,100])),
     Result.
 
@@ -758,6 +779,25 @@ t2b_deterministic(_Config) ->
 
     Map1 = maps:merge(make_map(10000), Map0),
     test_deterministic(Map1),
+
+    %% Test deterministic encoding of maps with maps as keys
+    CmpTerm =
+        fun(Map) ->
+                {ok, Peer, Node} = ?CT_PEER(),
+                try
+                    erpc:call(Node,
+                              fun() ->
+                                      erlang:term_to_binary(
+                                        erl_eval:eval_str(Map ++ ".\n"),
+                                     [deterministic])
+                              end)
+                after
+                    peer:stop(Peer)
+                end
+        end,
+    Res1 = CmpTerm("#{ #{ bbb => 2, aaa => 1 } => 1, #{ bbb => 1, aaa => 2 } => 2 }"),
+    Res2 = CmpTerm("#{ #{ aaa => 1, bbb => 2 } => 1, #{ aaa => 2, bbb => 1 } => 2 }"),
+    ?assertEqual(Res1, Res2),
 
     case total_memory() of
         Amount when Amount > 15 ->
@@ -1016,7 +1056,7 @@ t_iolist_size_huge_bad_arg_list(Config)  when is_list(Config) ->
               spawn_link(fun() ->
                                  IOListTmp = duplicate_iolist(approx_1GB_bin(), 32),
                                  IOList = [IOListTmp, [badarg]],
-                                 {'EXIT',{badarg,_}} = catch iolist_size(IOList),
+                                 ?assertError(badarg, iolist_size(IOList)),
                                  P ! ok
                          end),
               receive ok -> ok end
@@ -1083,7 +1123,7 @@ run_iolist_size_test_and_benchmark(Lengths, ListGenerator) ->
                                     fun({Size, List}) -> Size = iolist_size(List) end,
                                     GoodListsWithSizes),
                                   lists:foreach(
-                                    fun({_, List}) -> {'EXIT',_} = (catch (iolist_size(List))) end,
+                                    fun({_, List}) -> ?assertError(_, iolist_size(List)) end,
                                     BadListsWithSizes)
                           end,
                           lists:seq(1,3))
@@ -1131,7 +1171,45 @@ run_when_enough_resources(Fun) ->
              io_lib:format("Not enough resources (System Memory >= ~p, Word Size = ~p)",
                            [Mem, WordSize])}
     end.
-    
+
+%% OTP-20528: Bad reference with Len=0
+bad_binary_to_term_3(Config) when is_list(Config) ->
+    [begin
+         io:format("Tag=~p, Input ~p bytes~n", [RefTag, byte_size(Bin)]),
+         R = try binary_to_term(Bin) of T -> {ok, T} catch C:E -> {C, E} end,
+         io:format("Result: ~P~n", [R, 12]),
+         {error, badarg} = R,
+         erlang:garbage_collect(),
+         io:format("Survived GC~n")
+     end
+     || RefTag <- [?NEW_REFERENCE_EXT, ?NEWER_REFERENCE_EXT],
+        Bin <- [<<131, (make_bad_0ref(RefTag))/binary>>,
+                bad_0ref_in_term(4000, RefTag),
+                bad_0ref_in_term(40, RefTag)
+               ]],
+    ok.
+
+%% decoded_size() sees Bin as BINARY_EXT whose payload is
+%% opaque bytes. dec_term(), shifted by 4, starts at the low byte of the
+%% binary length (105 = LARGE_TUPLE_EXT) and decodes a tuple of N small
+%% integers from the payload. Heap was sized for a ref and a refc binary.
+bad_0ref_in_term(N, RefTag) ->
+    Elems = binary:copy(<<?SMALL_INTEGER_EXT, 65>>, N),
+    Payload0 = <<N:32, Elems/binary>>,
+    Len = (byte_size(Payload0) bor 16#ff) + 1 + ?LARGE_TUPLE_EXT, % low byte must be 105
+    ?LARGE_TUPLE_EXT = Len band 16#ff,
+    Payload = <<Payload0/binary, 0:((Len - byte_size(Payload0)) * 8)>>,
+    <<131, ?SMALL_TUPLE_EXT, 2,
+      (make_bad_0ref(RefTag))/binary,
+      ?BINARY_EXT, Len:32, Payload/binary>>.
+
+make_bad_0ref(RefTag) ->
+    Node = <<?SMALL_ATOM_UTF8_EXT, 13, "nonode@nohost">>,
+    CreationBits = case RefTag of
+                       ?NEW_REFERENCE_EXT -> 8;
+                       ?NEWER_REFERENCE_EXT -> 32
+                   end,
+    <<RefTag, 0:16, Node/binary, 1:CreationBits>>.
 
 %% OTP-4053
 bad_binary_to_term_2(Config) when is_list(Config) ->
@@ -1157,18 +1235,49 @@ bad_binary_to_term(Config) when is_list(Config) ->
     bad_bin_to_term(fun(X, Y, Z) -> {X,Y,Z} end),
     bad_bin_to_term(bit_sized_binary(term_to_binary({you,should,'not',see,this,term}))),
 
-    %% Bad float.
+    %% Bad floats.
     bad_bin_to_term(<<131,70,-1:64>>),
+    bad_bin_to_term(<<131,?FLOAT_EXT,"1.3456789012345678901234567e+01">>),
+    bad_bin_to_term(<<131,?FLOAT_EXT,"1.3456789012345678901234567e+01",0>>),
 
     %% Truncated UTF8 character (ERL-474)
     bad_bin_to_term(<<131,119,1,194,163>>),
+
+    %% Overlong 0-bit bitstring (should be encoded as 0-byte binary)
+    bad_bin_to_term(<<131,77,0,0,0,0,0>>),
+
+    %% Bad EXPORT_EXT with arity > 255
+    Atom = <<?SMALL_ATOM_UTF8_EXT, 1, $x>>,
+    bad_bin_to_term(<<131, ?EXPORT_EXT, Atom/binary, Atom/binary, ?INTEGER_EXT, 256:32>>),
+
+    %% Bad recursive EXPORT_EXT that exhausted the C-stack
+    %% when dec_term() called itself for sub term Arity.
+    NRecurs = 10_000,
+    bad_bin_to_term(list_to_binary([131, lists:duplicate(NRecurs, [?EXPORT_EXT, Atom, Atom]), Atom])),
+
+    %% Bad recursive NEW_FUN_EXT that exhausted the C-stack
+    %% when dec_term() called itself for sub terms OldIndex, OldUniq and Pid.
+    Size = <<0:4/unit:8>>, % ignored
+    Arity = 0,
+    Uniq = <<0:16/unit:8>>,
+    Index = <<0:4/unit:8>>,
+    NumFree = <<0:4/unit:8>>,
+    OldIndex = OldUniq = <<?SMALL_INTEGER_EXT, 0>>,
+    TrailingNils = lists:duplicate(NRecurs*3+1, ?NIL),  % to satisfy decoded_size()
+    [bad_bin_to_term(list_to_binary([131,
+                                     lists:duplicate(NRecurs, NewFunIntro),
+                                     TrailingNils]))
+     || NewFunIntro <-
+            [[?NEW_FUN_EXT, Size, Arity, Uniq, Index, NumFree, Atom],
+             [?NEW_FUN_EXT, Size, Arity, Uniq, Index, NumFree, Atom, OldIndex],
+             [?NEW_FUN_EXT, Size, Arity, Uniq, Index, NumFree, Atom, OldIndex, OldUniq]]],
     ok.
 
 bad_bin_to_term(BadBin) ->
-    {'EXIT',{badarg,_}} = (catch binary_to_term_stress(BadBin)).
+    ?assertError(badarg, binary_to_term_stress(BadBin)).
 
 bad_bin_to_term(BadBin,Opts) ->
-    {'EXIT',{badarg,_}} = (catch binary_to_term_stress(BadBin,Opts)).
+    ?assertError(badarg, binary_to_term_stress(BadBin,Opts)).
 
 
 %% OTP-18343: Decode unsorted flatmap as key in hashmap
@@ -1231,10 +1340,10 @@ big_binary_roundtrip(Bin) ->
 
 bad_terms(Config) when is_list(Config) ->
     test_terms(fun corrupter/1),
-    {'EXIT',{badarg,_}} = (catch binary_to_term(<<131,$M,3:32,0,11,22,33>>)),
-    {'EXIT',{badarg,_}} = (catch binary_to_term(<<131,$M,3:32,9,11,22,33>>)),
-    {'EXIT',{badarg,_}} = (catch binary_to_term(<<131,$M,0:32,1,11,22,33>>)),
-    {'EXIT',{badarg,_}} = (catch binary_to_term(<<131,$M,-1:32,1,11,22,33>>)),
+    ?assertError(badarg, binary_to_term(<<131,$M,3:32,0,11,22,33>>)),
+    ?assertError(badarg, binary_to_term(<<131,$M,3:32,9,11,22,33>>)),
+    ?assertError(badarg, binary_to_term(<<131,$M,0:32,1,11,22,33>>)),
+    ?assertError(badarg, binary_to_term(<<131,$M,-1:32,1,11,22,33>>)),
     ok.
 
 corrupter(Term) ->
@@ -1253,15 +1362,21 @@ corrupter(Term) ->
 
 corrupter(Bin, Pos) when Pos >= 0 ->
     {ShorterBin, Rest} = split_binary(Bin, Pos),
-    catch binary_to_term_stress(ShorterBin), %% emulator shouldn't crash
+    try binary_to_term_stress(ShorterBin)
+    catch _:_ -> ok
+    end, %% emulator shouldn't crash
     MovedBin = list_to_binary([ShorterBin]),
-    catch binary_to_term_stress(MovedBin), %% emulator shouldn't crash
+    try binary_to_term_stress(MovedBin)
+    catch _:_ -> ok
+    end, %% emulator shouldn't crash
 
     %% Bit faults, shouldn't crash
     <<Byte,Tail/binary>> = Rest,
     Fun = fun(M) -> FaultyByte = Byte bxor M,                    
-		    catch binary_to_term_stress(<<ShorterBin/binary,
-					  FaultyByte, Tail/binary>>) end,
+                    try binary_to_term_stress(<<ShorterBin/binary,
+                                                FaultyByte, Tail/binary>>)
+                    catch _:_ -> ok
+                    end end,
     lists:foreach(Fun,[1,2,4,8,16,32,64,128,255]),    
     corrupter(Bin, Pos-1);
 corrupter(_Bin, _) ->
@@ -1272,16 +1387,15 @@ more_bad_terms(Config) when is_list(Config) ->
     BadFile = filename:join(Data, "bad_binary"),
     ok = io:format("File: ~s\n", [BadFile]),
     case file:read_file(BadFile) of
-	      {ok,Bin} ->
-		  {'EXIT',{badarg,_}} = (catch binary_to_term_stress(Bin)),
-		  ok;
-	      Other ->
-		  ct:fail(Other)
-	  end.
+        {ok,Bin} ->
+            ?assertError(badarg, binary_to_term_stress(Bin)),
+            ok;
+        Other ->
+            ct:fail(Other)
+    end.
 
 otp_5484(Config) when is_list(Config) ->
-    {'EXIT',_} =
-	(catch
+    ?assertError(_,
 	     binary_to_term_stress(
 	       <<131,
 		104,2,				%Tuple, 2 elements
@@ -1293,8 +1407,7 @@ otp_5484(Config) when is_list(Config) ->
 		255,
 		106>>)),
 
-    {'EXIT',_} =
-	(catch
+    ?assertError(_,
 	     binary_to_term_stress(
 	       <<131,
 		104,2,				%Tuple, 2 elements
@@ -1305,14 +1418,12 @@ otp_5484(Config) when is_list(Config) ->
 		2,
 		106>>)),
 
-    {'EXIT',_} =
-	(catch
+    ?assertError(_,
 	     binary_to_term_stress(
 	       %% A old-type fun in a list containing a bad creator pid.
 	       <<131,108,0,0,0,1,117,0,0,0,0,103,100,0,13,110,111,110,111,100,101,64,110,111,104,111,115,116,255,255,0,25,255,0,0,0,0,100,0,1,116,97,0,98,6,142,121,72,106>>)),
 
-    {'EXIT',_} =
-	(catch
+    ?assertError(_,
 	     binary_to_term_stress(
 	       %% A new-type fun in a list containing a bad creator pid.
 	       %% 
@@ -1323,8 +1434,7 @@ otp_5484(Config) when is_list(Config) ->
 		106,				%[] instead of an atom.
 		0,0,0,27,0,0,0,0,0,106>>)),
 
-    {'EXIT',_} =
-	(catch
+    ?assertError(_,
 	     binary_to_term_stress(
 	       %% A new-type fun in a list containing a bad module.
 	       <<131,
@@ -1334,8 +1444,7 @@ otp_5484(Config) when is_list(Config) ->
 		107,0,1,64,			%String instead of atom (same length).
 		97,0,98,6,64,82,230,103,100,0,13,110,111,110,111,100,101,64,110,111,104,111,115,116,0,0,0,48,0,0,0,0,0,97,42,97,7,106>>)),
 
-    {'EXIT',_} =
-	(catch
+    ?assertError(_,
 	     binary_to_term_stress(
 	       %% A new-type fun in a list containing a bad index.
 	       <<131,
@@ -1346,8 +1455,7 @@ otp_5484(Config) when is_list(Config) ->
 		104,0,				%Tuple {} instead of integer.
 		98,6,64,82,230,103,100,0,13,110,111,110,111,100,101,64,110,111,104,111,115,116,0,0,0,48,0,0,0,0,0,97,42,97,7,106>>)),
 
-    {'EXIT',_} =
-	(catch
+    ?assertError(_,
 	     binary_to_term_stress(
 	       %% A new-type fun in a list containing a bad unique value.
 	       <<131,
@@ -1360,47 +1468,40 @@ otp_5484(Config) when is_list(Config) ->
 		103,100,0,13,110,111,110,111,100,101,64,110,111,104,111,115,116,0,0,0,48,0,0,0,0,0,97,42,97,7,106>>)),
 
     %% An absurdly large atom.
-    {'EXIT',_} = 
-	(catch binary_to_term_stress(iolist_to_binary([<<131,100,65000:16>>|
+    ?assertError(_, binary_to_term_stress(iolist_to_binary([<<131,100,65000:16>>|
 						lists:duplicate(65000, 42)]))),
 
     %% Longer than 255 characters.
-    {'EXIT',_} = 
-	(catch binary_to_term_stress(iolist_to_binary([<<131,100,256:16>>|
+    ?assertError(_, binary_to_term_stress(iolist_to_binary([<<131,100,256:16>>|
 						lists:duplicate(256, 42)]))),
 
     %% OTP-7218. Thanks to Matthew Dempsky. Also make sure that we
     %% cover the other error cases for external funs (EXPORT_EXT).
-    {'EXIT',_} = 
-	(catch binary_to_term_stress(
+    ?assertError(_, binary_to_term_stress(
 		 <<131,
 		  113,				%EXPORT_EXP
 		  97,13,			%Integer: 13
 		  97,13,			%Integer: 13
 		  97,13>>)),			%Integer: 13
-    {'EXIT',_} = 
-	(catch binary_to_term_stress(
+    ?assertError(_, binary_to_term_stress(
 		 <<131,
 		  113,				%EXPORT_EXP
 		  100,0,1,64,			%Atom: '@'
 		  97,13,			%Integer: 13
 		  97,13>>)),			%Integer: 13
-    {'EXIT',_} = 
-	(catch binary_to_term_stress(
+    ?assertError(_, binary_to_term_stress(
 		 <<131,
 		  113,				%EXPORT_EXP
 		  100,0,1,64,			%Atom: '@'
 		  100,0,1,64,			%Atom: '@'
 		  106>>)),			%NIL
-    {'EXIT',_} = 
-	(catch binary_to_term_stress(
+    ?assertError(_, binary_to_term_stress(
 		 <<131,
 		  113,				%EXPORT_EXP
 		  100,0,1,64,			%Atom: '@'
 		  100,0,1,64,			%Atom: '@'
 		  98,255,255,255,255>>)),	%Integer: -1
-    {'EXIT',_} = 
-	(catch binary_to_term_stress(
+    ?assertError(_, binary_to_term_stress(
 		 <<131,
 		  113,				%EXPORT_EXP
 		  100,0,1,64,			%Atom: '@'
@@ -1408,7 +1509,7 @@ otp_5484(Config) when is_list(Config) ->
 		  113,97,13,97,13,97,13>>)),	%fun 13:13/13
 
     %% Bad funs.
-    {'EXIT',_} = (catch binary_to_term_stress(fake_fun(0, lists:seq(0, 256)))),
+    ?assertError(_, binary_to_term_stress(fake_fun(0, lists:seq(0, 256)))),
     ok.
 
 fake_fun(Arity, Env0) ->
@@ -1442,7 +1543,7 @@ try_bad_lengths(B) ->
 try_bad_lengths(B, L) when L > 16#FFFFFFF0 ->
     Bin = <<B/binary,L:32>>,
     io:format("~p\n", [Bin]),
-    {'EXIT',_} = (catch binary_to_term_stress(Bin)),
+    ?assertError(_, binary_to_term_stress(Bin)),
     try_bad_lengths(B, L-1);
 try_bad_lengths(_, _) -> ok.
 
@@ -1496,7 +1597,9 @@ otp_6817_try_bin(Bin) ->
     %% If the bug is present, the heap pointer will moved when the invalid term
     %% is found and we will have a linked list passing through the limbo area
     %% between the heap top and the stack pointer.
-    catch binary_to_term_stress(Bin),
+    try binary_to_term_stress(Bin)
+    catch _:_ -> ok
+    end,
 
     %% If the bug is present, we will overwrite the pointers in the limbo area.
     Filler = erlang:make_tuple(1024, 16#3FA),
@@ -1914,7 +2017,7 @@ run_otp_8180(Name) ->
     {ok,Bins} = file:consult(Name),
     [begin
 	 io:format("~p\n", [Bin]),
-	 {'EXIT',{badarg,_}} = (catch binary_to_term_stress(Bin))
+         ?assertError(badarg, binary_to_term_stress(Bin))
      end || Bin <- Bins],
     ok.
 
@@ -1967,6 +2070,23 @@ trapping_loop2(_,_,0) ->
 trapping_loop2(Bif,Args,N) ->
     apply(erlang,Bif,Args),
     trapping_loop2(Bif, Args, N-1).
+
+%% GH-11404: Bug caused SEGV or failed ASSERT.
+binary_to_term_trap_crash(Config) ->
+    Term = {0,"1234567890123456",0,0,0,0,0,0,
+            [1 bsl 47], [], {127,0,0,1},
+            0,[],[],[],[],[],[],[],[],[],[],0,[],"123456789",[],[],0,0,
+            0,[],0,[],[],[],[],[],1,[],[],[],[],[],[],0,0,"123",[],0,[],
+            1,[],[],[],0,0,{0,0},0,[],0,0,0,[],[],0,[],0,0,[]},
+    Bin = term_to_binary(Term),
+    CONTEXT_REDS = erlang:system_info(context_reductions),
+    [begin
+         erlang:yield(),
+         erlang:bump_reductions(I),
+         binary_to_term(Bin)
+     end
+     || I <- lists:seq(1,CONTEXT_REDS)],
+    ok.
 
 large(Config) when is_list(Config) ->
     List = lists:flatten(lists:map(fun (_) ->
@@ -2189,6 +2309,50 @@ concat_stuff(A, B) when is_integer(B); is_binary(B) ->
            _ -> integer_to_binary(B)
        end)/binary>>.
 
+%% Test the pid_to_binary/1 BIF
+pid_to_binary_test(Config) when is_list(Config) ->
+    LocalPid = self(),
+    LocalBin = pid_to_binary(LocalPid),
+    LocalBin = list_to_binary(pid_to_list(LocalPid)),
+
+    %% External pid.
+    {ok, ExtPid, _Node} = ?CT_PEER(),
+    ExtBin = pid_to_binary(ExtPid),
+    ExtBin = list_to_binary(pid_to_list(ExtPid)),
+
+    %% Non-pid arguments raise badarg.
+    ?assertError(badarg, pid_to_binary(an_atom)),
+    ?assertError(badarg, pid_to_binary(make_ref())),
+    ?assertError(badarg, pid_to_binary(42)),
+    ?assertError(badarg, pid_to_binary(<<"not a pid">>)),
+    ok.
+
+%% Test the port_to_binary/1 BIF
+port_to_binary_test(Config) when is_list(Config) ->
+    Port = hd(erlang:ports()),
+    Bin = port_to_binary(Port),
+    Bin = list_to_binary(port_to_list(Port)),
+
+    %% Non-port arguments raise badarg.
+    ?assertError(badarg, port_to_binary(an_atom)),
+    ?assertError(badarg, port_to_binary(self())),
+    ?assertError(badarg, port_to_binary(make_ref())),
+    ?assertError(badarg, port_to_binary(42)),
+    ok.
+
+%% Test the ref_to_binary/1 BIF
+ref_to_binary_test(Config) when is_list(Config) ->
+    Ref = make_ref(),
+    Bin = ref_to_binary(Ref),
+    Bin = list_to_binary(ref_to_list(Ref)),
+
+    %% Non-reference arguments raise badarg.
+    ?assertError(badarg, ref_to_binary(an_atom)),
+    ?assertError(badarg, ref_to_binary(self())),
+    ?assertError(badarg, ref_to_binary(42)),
+    ?assertError(badarg, ref_to_binary(<<"not a ref">>)),
+    ok.
+
 %% Utilities.
 
 huge_iolist(Lim) ->
@@ -2409,7 +2573,9 @@ local_ext(Config) when is_list(Config) ->
                                    "hej",
                                    [],
                                    {processes(), Bin3, erlang:ports(), Bin3},
-                                   #{pid => LocalPid, ref => LocalRef, port => LocalPort}
+                                   #{pid => LocalPid, ref => LocalRef, port => LocalPort},
+                                   fun lists:map/2,
+                                   fun(X) -> X+1 end
                                   ],
                           {ok, FD} = file:open(FileName, [write]),
                           ETs = lists:map(fun (Term) ->

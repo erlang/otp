@@ -3,7 +3,7 @@
 %%
 %% SPDX-License-Identifier: Apache-2.0
 %%
-%% Copyright Ericsson AB 1999-2025. All Rights Reserved.
+%% Copyright Ericsson AB 1999-2026. All Rights Reserved.
 %%
 %% Licensed under the Apache License, Version 2.0 (the "License");
 %% you may not use this file except in compliance with the License.
@@ -28,7 +28,7 @@
          manpage/1, otp_6708/1, otp_7084/0, otp_7084/1, otp_7421/1,
 	 io_lib_collect_line_3_wb/1, cr_whitespace_in_string/1,
 	 io_fread_newlines/1, otp_8989/1, io_lib_fread_literal/1,
-	 printable_range/1, bad_printable_range/1,
+         printable_range/1, bad_printable_range/1, io_lib_printable/1,
 	 io_lib_print_binary_depth_one/1, otp_10302/1, otp_10755/1,
          otp_10836/1, io_lib_width_too_small/1, calling_self/1,
          io_with_huge_message_queue/1, format_string/1, format_neg_zero/1,
@@ -37,7 +37,11 @@
          otp_15159/1, otp_15639/1, otp_15705/1, otp_15847/1, otp_15875/1,
          github_4801/1, chars_limit/1, error_info/1, otp_17525/1,
          unscan_format_without_maps_order/1, build_text_without_maps_order/1,
-         native_records/1, cover_fread/1]).
+         build_binary/1,
+         native_records/1, cover_fread/1,
+         format_w_empty_map/1, format_w_limited/1,
+         write_record_maps_order/1, write_record_latin1_encoding/1,
+         indentation_tab/1, badarg/1, print_options/1]).
 
 -export([pretty/2, trf/3, rfd/2]).
 
@@ -66,15 +70,19 @@ all() ->
      manpage, otp_6708, otp_7084, otp_7421,
      io_lib_collect_line_3_wb, cr_whitespace_in_string,
      io_fread_newlines, otp_8989, io_lib_fread_literal,
-     printable_range, bad_printable_range, format_neg_zero,
+     printable_range, bad_printable_range, io_lib_printable, format_neg_zero,
      io_lib_print_binary_depth_one, otp_10302, otp_10755, otp_10836,
      io_lib_width_too_small, io_with_huge_message_queue, calling_self,
      format_string, maps, coverage, otp_14178_unicode_atoms, otp_14175,
      otp_14285, limit_term, otp_14983, otp_15103, otp_15076, otp_15159,
      otp_15639, otp_15705, otp_15847, otp_15875, github_4801, chars_limit,
      error_info, otp_17525, unscan_format_without_maps_order,
-     build_text_without_maps_order,
+     build_text_without_maps_order, build_binary,
      native_records,
+     format_w_empty_map, format_w_limited,
+     write_record_maps_order, write_record_latin1_encoding,
+     indentation_tab, badarg,
+     print_options,
      cover_fread].
 
 %% Error cases for output.
@@ -273,6 +281,11 @@ otp_6230(Config) when is_list(Config) ->
 
     B = list_to_binary(lists:duplicate(30000, $a)),
     "<<\"aaaa"++_ = fmt("~P", [B, 20000]),
+
+    "<<\"\\\"\">>" = fmt("~p", [<<"\"">>]),
+    "<<\"a\\\"b\">>" = fmt("~p", [<<"a\"b">>]),
+    "<<\"ab\\\"cdefg\"...>>" = fmt("~P", [<<"ab\"cdefghij">>, 3]),
+    "#{k => <<\"x\\\"y\">>}" = fmt("~p", [#{k => <<"x\"y">>}]),
     ok.
 
 %% OTP-6282. ~p truncates strings (like binaries) depending on depth.
@@ -763,6 +776,17 @@ otp_7421(Config) when is_list(Config) ->
          "    eee,\n"
          "    fff}">>,
        rp({aa,bb,c,dd,eee,fff}, 1, 80, -1, 4, none)),
+    ok.
+
+format_w_limited(_Config) ->
+
+    "[97]" = fmt("~4w", ["a"]),
+    "****" = fmt("~4w", ["aa"]),
+    "<<97>>" = fmt("~6w", [<<"a">>]),
+    "******" = fmt("~6w", [<<"aa">>]),
+    "[1,2,3,<<97>>]" = fmt("~14w", [[1,2,3,<<"a">>]]),
+    "**************" = fmt("~14w", [[1,2,3,<<"aa">>]]),
+
     ok.
 
 bt(Bin, R) ->
@@ -2122,6 +2146,44 @@ printable_range(Suite) when is_list(Suite) ->
     peer:stop(DPeer),
     ok.
 
+io_lib_printable(_Config) ->
+
+    UnicodeRange = io:printable_range() =:= unicode,
+
+    true = io_lib:printable_character($\ ),
+    UnicodeRange = io_lib:printable_character(16#3BB),
+    false = io_lib:printable_character(16#3BB, latin1),
+    true = io_lib:printable_character(16#3BB, unicode),
+
+    true = io_lib:printable_list("abc"),
+    true = io_lib:printable_binary(<<"abc">>),
+    true = io_lib:printable_list([]),
+    true = io_lib:printable_binary(<<>>),
+    false = io_lib:printable_list(["abc"]),
+    false = io_lib:printable_list("abc\0"),
+    false = io_lib:printable_binary(<<"abc\0">>),
+    false = io_lib:printable_list(not_a_string),
+    false = io_lib:printable_binary(not_a_string),
+
+    UnicodeRange = io_lib:printable_list([16#3BB]),
+    UnicodeRange = io_lib:printable_binary(<<16#3BB/utf8>>),
+
+    true = io_lib:printable_binary(<<16#E5>>, latin1),
+    true = io_lib:printable_binary(<<16#E5/utf8>>, unicode),
+    UnicodeRange = io_lib:printable_binary(<<16#3BB/utf8>>, unicode),
+    false = io_lib:printable_binary(<<16#FF>>, unicode),
+
+    true = io_lib:printable_binary(<<16#E5>>, latin1, latin1),
+    true = io_lib:printable_binary(<<16#E5>>, latin1, unicode),
+    true = io_lib:printable_binary(<<16#E5/utf8>>, unicode, latin1),
+    true = io_lib:printable_binary(<<16#3BB/utf8>>, unicode, unicode),
+    false = io_lib:printable_binary(<<16#3BB/utf8>>, unicode, latin1),
+    false = io_lib:printable_binary(<<16#FF>>, unicode, unicode),
+    false = io_lib:printable_binary(<<0>>, latin1, unicode),
+    false = io_lib:printable_binary(["abc"], unicode, unicode),
+    false = io_lib:printable_binary(not_a_string, unicode, unicode),
+    ok.
+
 print_max(Node, Args) ->
     rpc_call_max(Node, io_lib_pretty, print, Args).
 
@@ -2242,6 +2304,18 @@ otp_10302(Suite) when is_list(Suite) ->
     L2 = [S || C <- Chars, S <- io_lib:write_string([C]),
                not is_latin1(S)],
     L2 = lists:seq(256, 512),
+
+    %% C1 controls (U+0080-U+009F) must be escaped in binary unicode path.
+    lists:foreach(
+      fun(C) ->
+              Bin = <<C/utf8>>,
+              Escaped = io_lib:bwrite_string(Bin, $", unicode),
+              %% Must not contain raw C1 bytes - should be octal-escaped.
+              nomatch = binary:match(Escaped, Bin),
+              %% Verify matches list path.
+              ListEsc = lists:flatten(io_lib:write_string([C])),
+              ListEsc = unicode:characters_to_list(Escaped)
+      end, lists:seq(16#80, 16#9F)),
 
     ok.
 
@@ -3143,12 +3217,53 @@ chars_limit(_Config) ->
     Test(Map, 1000, 1000),
     Test(Record, 1000, 1000),
 
+    %% Invalid UTF-8 bytes after a valid grapheme are handled as Latin-1.
+    Invalid = <<169/utf8, 180>>,
+    [169, 180] = lists:flatten(io_lib:format("~ts", [Invalid], [{chars_limit, 100}])),
+
+    %% ~ts on binaries; fmt/3 also checks io_lib:bformat/3.
+    TS = fun(Arg, L) -> fmt("~ts", [Arg], [{chars_limit, L}]) end,
+    "ab..." = TS(<<"abcdefghij">>, 5),
+    "abc..." = TS(<<"abcdefghij">>, 6),
+    "abcde..." = TS(<<"abcdefghij">>, 8),
+    "åäö..." = TS(<<"åäöabcdefg"/utf8>>, 6),
+    "abc..." = TS([<<"abc">>, <<"defghij">>], 6),
+    [169, 180] = TS(Invalid, 5),
+    [169, 180] = TS(Invalid, 100),
+    "ab..." = TS(<<"abcdefgh", 180>>, 5),
+    "abcdefgh´" = TS(<<"abcdefgh", 180>>, 100),
+    "ab..." = TS([<<"ab">>, <<180, "cdefgh">>], 5),
+
+    %% Invalid UTF-8 in a binary inside a list, same result as
+    %% without chars_limit.
+    _ = [begin
+             Exp = fmt("~ts", [Arg], []),
+             Exp = TS(Arg, 1),
+             Exp = TS(Arg, 100)
+         end || {Arg, Exp0} <- [{[<<128>>, $a], [128, $a]},
+                                {[<<128>> | <<128>>], [128, 128]},
+                                {[[<<128>>] | <<$a>>], [128, $a]},
+                                {[<<128>>, [<<129>>, <<130>>]], [128, 129, 130]}],
+                Exp <- [Exp0]],
+    "ab´c" = TS([<<"ab">>, <<180, $c>>], 100),
+
     %% Misc sizes and char limits:
     _ = [Test(What, N, CL) ||
             N <- lists:seq(1, 50),
             CL <- lists:seq(N, N*3),
             What <- [List, Tuple, Map, Record]
         ],
+
+    %% chars_limit caps field width for all controls, not just ~s.
+    10 = iolist_size(io_lib:format("~100n", [], [{chars_limit, 10}])),
+    10 = iolist_size(io_lib:format("~100c", [$x], [{chars_limit, 10}])),
+    10 = iolist_size(io_lib:format("~100c", [$x], [{chars_limit, 10}])),
+    10 = iolist_size(io_lib:format("~*c", [100, $x], [{chars_limit, 10}])),
+    10 = iolist_size(io_lib:format("~*c", [-100, $x], [{chars_limit, 10}])),
+    10 = iolist_size(io_lib:format("~100w", [foo], [{chars_limit, 10}])),
+    %% Without chars_limit, field width is not capped.
+    100 = iolist_size(io_lib:format("~100n", [])),
+    100 = iolist_size(io_lib:format("~100c", [$x])),
     ok.
 
 error_info(Config) ->
@@ -3355,6 +3470,23 @@ build_text_without_maps_order(_Config) ->
     },
     [["1"]] = io_lib:build_text([FormatSpec]).
 
+build_binary(_Config) ->
+    Format = "~ts ~tp ~.2f",
+    Args = [<<"abc">>, #{key => value}, 1.25],
+    FormatList = io_lib:scan_format(Format, Args),
+    Expected = io_lib:bformat(Format, Args),
+    Expected = io_lib:build_binary(FormatList),
+
+    LimitedFormatList = io_lib:scan_format("~p", [lists:seq(1, 100)]),
+    Options = [{chars_limit, 20}],
+    Limited = io_lib:bformat("~p", [lists:seq(1, 100)], Options),
+    Limited = io_lib:build_binary(LimitedFormatList, Options),
+
+    BadFormatList = io_lib:scan_format("~c", [not_a_character]),
+    ?assertError(badarg, io_lib:build_binary(BadFormatList)),
+    ?assertError(badarg, io_lib:build_binary(BadFormatList, [])),
+    ok.
+
 -record #empty{}.
 -record #vector{x, y}.
 -record #order{zzzz=0, true=1, aaaaaaaaaaaaaaaaaaaaa=2, wwww=3}.
@@ -3408,6 +3540,26 @@ native_records(_Config) ->
 """ = p(#order{true = #order{true = "break aligned to the correct column"},
                aaaaaaaaaaaaaaaaaaaaa = "A very long string can be here and how is that handled",
                wwww = #order{}}, 10, 80, -1),
+    ok.
+
+%% There used to be a bug where an empty map would be printed as #{...} when using io_lib:bwrite.
+format_w_empty_map(_Config) ->
+    "[1,#{},2]" = fmt("~w", [[1, #{}, 2]]),
+    "{a,#{},b}" = fmt("~w", [{a, #{}, b}]),
+    "#{a => #{},b => #{}}" = fmt("~kw", [#{a => #{}, b => #{}}]).
+
+%% There used to be a bug where the map order operator within a record would be broken causing the format to crash.
+write_record_maps_order(_Config) ->
+    R = #vector{x = #{a => 1, b => 2}, y = 1},
+    "#io_SUITE:vector{x = #{a => 1,b => 2},y = 1}" = fmt("~kw",[R]),
+    ok.
+
+%% There used to be a bug where the latin1 encoding would be ignored for record modules and names.
+write_record_latin1_encoding(_Config) ->
+    ModName = list_to_atom([16#4e2d]),
+    RecName = list_to_atom([16#6587]),
+    R = records:create(ModName, RecName, [], #{is_exported => false}),
+    "#'\\x{4E2D}':'\\x{6587}'{}" = fmt("~w", [R]),
     ok.
 
 cover_fread(_Config) ->
@@ -3475,6 +3627,55 @@ fread_good(Format, String) ->
     fread_float_not_accepted(Format, String, []),
     {Term,Remaining}.
 
+%% Test that tabs are handled correctly in indentation calculation
+%% for both the format string and binary/list arguments (GH-XXXX).
+indentation_tab(_Config) ->
+    %% Tab in format string before ~p — indentation tracked by
+    %% build_limited_bin, ~p sees correct column.
+    "\tfoo" = fmt("\t~p", [foo]),
+    "a\tfoo" = fmt("a\t~p", [foo]),
+    "a\nb\tfoo" = fmt("a\nb\t~p", [foo]),
+
+    %% Tab in binary argument via ~ts before ~p — exercises
+    %% indentation_bin/5 (the buggy path).
+    "a\tbfoo" = fmt("~ts~p", [<<"a\tb">>, foo]),
+    "\tfoo" = fmt("~ts~p", [<<"\t">>, foo]),
+    "a\nb\tcfoo" = fmt("~ts~p", [<<"a\nb\tc">>, foo]),
+
+    %% Tab in list argument via ~ts before ~p — also goes through
+    %% indentation_bin when on the binary output path (bformat).
+    "a\tbfoo" = fmt("~ts~p", ["a\tb", foo]),
+    "\tfoo" = fmt("~ts~p", ["\t", foo]),
+    "a\nb\tcfoo" = fmt("~ts~p", ["a\nb\tc", foo]),
+
+    %% Verify indentation/2 directly for binary vs list equivalence.
+    8 = io_lib_format:indentation(<<"\t">>, 0),
+    8 = io_lib_format:indentation("\t", 0),
+    9 = io_lib_format:indentation(<<"a\tb">>, 0),
+    9 = io_lib_format:indentation("a\tb", 0),
+    9 = io_lib_format:indentation(<<"a\nb\tc">>, 0),
+    9 = io_lib_format:indentation("a\nb\tc", 0),
+    10 = io_lib_format:indentation(<<"ab\ncd\tef">>, 0),
+    10 = io_lib_format:indentation("ab\ncd\tef", 0),
+    ok.
+
+%% Test that negative precision via * raises badarg.
+badarg(_Config) ->
+    bad_io_lib_format("~.*c", [-1, $a]),
+    bad_io_lib_format("~.*s", [-1, "hello"]),
+    bad_io_lib_format("~.*f", [-1, 1.5]),
+    bad_io_lib_format("~.*e", [-1, 1.5]),
+    bad_io_lib_format("~.*g", [-1, 1.5]),
+    bad_io_lib_format("~.*b", [-1, 42]),
+    bad_io_lib_format("~.*B", [-1, 42]),
+    bad_io_lib_format("~.*x", [-1, 42, "0x"]),
+    bad_io_lib_format("~.*X", [-1, 42, "0x"]),
+    bad_io_lib_format("~.*+", [-1, 42]),
+    bad_io_lib_format("~.*#", [-1, 42]),
+    bad_io_lib_format("~.*w", [-1, foo]),
+    bad_io_lib_format("~.*p", [-1, foo]),
+    ok.
+
 fread_bad(Format, String) ->
     {error,{fread,Hint}} = io_lib:fread(Format, String),
     Hint.
@@ -3501,3 +3702,89 @@ fread_float_not_accepted(Format, [C|Cs], Prefix) ->
 fread_float_not_accepted(_, [], _) ->
     ok.
 
+
+print_options(Config) when is_list(Config) ->
+    P = fun(Term, Opts) ->
+                Chars = lists:flatten(io_lib:print(Term, Opts)),
+                %% bprint/2 must return the UTF-8 binary of the same content.
+                Bin = io_lib:bprint(Term, Opts),
+                true = is_binary(Bin),
+                Bin = unicode:characters_to_binary(Chars),
+                Chars
+        end,
+
+    %% Default behaviour: empty map must equal the default print.
+    "{a,[1,2]}" = P({a,[1,2]}, #{}),
+    "{a,[1,2]}" = lists:flatten(io_lib:print({a,[1,2]}, 1, 80, -1)),
+
+    %% column: a large starting column forces earlier line breaks and
+    %% indents the continuation lines to that column.
+    "[aaaa,\n"
+    "                                        bbbb,\n"
+    "                                        cccc]" =
+        P([aaaa,bbbb,cccc], #{column => 40, line_length => 20}),
+
+    %% line_length: the default of 80 breaks a term wider than 80 chars...
+    "[1,2,3,4,5,6,7,8,9,10,11,12,13,14,15,16,17,18,19,20,21,22,23,24,25,26,27,28,\n"
+    " 29,30,31,32,33,34,35,36,37,38,39,40]" =
+        P(lists:seq(1,40), #{}),
+    %% ...while 0 means infinite -- never insert a line break.
+    "[1,2,3,4,5,6,7,8,9,10,11,12,13,14,15,16,17,18,19,20,21,22,23,24,25,26,27,"
+    "28,29,30,31,32,33,34,35,36,37,38,39,40]" =
+        P(lists:seq(1,40), #{line_length => 0}),
+
+    %% depth: limit the print depth.
+    "[1,2|...]" = P([1,2,3,4,5], #{depth => 3}),
+    "[1,2,3,4,5]" = P([1,2,3,4,5], #{depth => -1}),
+
+    %% strings: printable lists as strings (default) or as lists of ints.
+    "\"abc\"" = P("abc", #{}),
+    "\"abc\"" = P("abc", #{strings => true}),
+    "[97,98,99]" = P("abc", #{strings => false}),
+
+    %% maps_order: control the order maps are printed in.
+    "#{a => 1,b => 2,c => 3}" = P(#{c => 3,a => 1,b => 2}, #{maps_order => ordered}),
+    "#{c => 3,b => 2,a => 1}" = P(#{a => 1,b => 2,c => 3}, #{maps_order => reversed}),
+    CmpFun = fun(A, B) -> A >= B end,
+    "#{c => 3,b => 2,a => 1}" = P(#{a => 1,b => 2,c => 3}, #{maps_order => CmpFun}),
+
+    %% record_print_fun: render tagged tuples as records.
+    "#b{f = 5}" = P({b,5}, #{record_print_fun => fun rfd/2}),
+    %% A fun that does not recognise the tag leaves the tuple untouched.
+    "{z,5}" = P({z,5}, #{record_print_fun => fun rfd/2}),
+
+    %% All options combined.
+    "#b{f = \"ab\"}" =
+        P({b,"ab"}, #{column => 1, line_length => 80, depth => -1,
+                      strings => true, maps_order => ordered,
+                      record_print_fun => fun rfd/2}),
+
+    %% --- Error / edge cases -------------------------------------------
+
+    %% Options must be a map; anything else is rejected uniformly,
+    %% including for atomic terms. Same for the binary variant bprint/2.
+    ?assertError(function_clause, io_lib:print(42, foo)),
+    ?assertError(function_clause, io_lib:print(hello, 123)),
+    ?assertError(function_clause, io_lib:print({a,[1,2]}, [{strings, false}])),
+    ?assertError(function_clause, io_lib:bprint(42, foo)),
+    ?assertError(function_clause, io_lib:bprint({a,[1,2]}, [{strings, false}])),
+
+    %% Invalid maps_order value is rejected when a map is printed.
+    ?assertError(badarg, P(#{a => 1,b => 2}, #{maps_order => bananas})),
+
+    %% A record_print_fun with the wrong arity fails when a record-like
+    %% tuple is encountered.
+    ?assertError({badarity,_},
+                 P({b,5}, #{record_print_fun => fun(_Tag) -> no end})),
+
+    %% A non-integer depth leads to an arithmetic error for compound terms.
+    ?assertError(badarith, P([1,2,3], #{depth => foo})),
+
+    %% bprint/1 is the arity-1 binary counterpart; an empty options map
+    %% behaves as bprint/1.
+    B0 = io_lib:bprint({a,[1,2,3]}),
+    true = is_binary(B0),
+    B0 = io_lib:bprint({a,[1,2,3]}, #{}),
+    B0 = unicode:characters_to_binary(lists:flatten(io_lib:print({a,[1,2,3]}))),
+
+    ok.

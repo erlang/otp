@@ -3,7 +3,7 @@
 %%
 %% SPDX-License-Identifier: Apache-2.0
 %%
-%% Copyright Ericsson AB 2019-2025. All Rights Reserved.
+%% Copyright Ericsson AB 2019-2026. All Rights Reserved.
 %%
 %% Licensed under the Apache License, Version 2.0 (the "License");
 %% you may not use this file except in compliance with the License.
@@ -125,12 +125,14 @@
 
 -include("beam_ssa.hrl").
 
--record(st, {defs=#{},
-             ldefs=#{},
-             count :: beam_ssa:label(),
-             dom,
-             uses,
-             in_or=false :: boolean()}).
+-record #st{defs=#{},
+            ldefs=#{},
+            count :: beam_ssa:label(),
+            dom,
+            uses,
+            preds=#{} :: #{beam_ssa:label() => [beam_ssa:label()]} |
+                          {'ssa',beam_ssa:block_map()},
+            in_or=false :: boolean()}.
 
 -spec module(beam_ssa:b_module(), [compile:option()]) ->
                     {'ok',beam_ssa:b_module()}.
@@ -663,7 +665,8 @@ bool_opt_rewrite(Bool, From, Br, Blocks0, St0) ->
 
     %% Optimize the digraph.
     LDefs = digraph_bool_def(G0),
-    St = St1#st{ldefs=LDefs},
+    Preds = {ssa,Blocks1},
+    St = St1#st{ldefs=LDefs,preds=Preds},
     G1 = opt_digraph_top(Bool, G0, St),
     G = shortcut_branches(Root, G1, St),
 
@@ -927,12 +930,12 @@ build_digraph_is_1(I, Is, Last, Vtx, Map, G0, St0) ->
 %%% instructions.
 %%%
 
-opt_digraph_top(Arg, G0, St) ->
-    I = get_def(Arg, G0, St),
+opt_digraph_top(Arg, G0, St0) ->
+    I = get_def(Arg, G0, St0),
     #b_set{op={bif,'=:='},dst=Dst,
            args=[#b_var{}=Bool,#b_literal{val=true}]} = I,
-    {br,Succ,Fail} = get_targets(Dst, G0, St),
-    G1 = ensure_single_use(Dst, G0, St),
+    {br,Succ,Fail} = get_targets(Dst, G0, St0),
+    {G1,St} = ensure_single_use(Dst, G0, St0),
     G = convert_to_br_node(I, Succ, G1, St),
     redirect_test(Bool, {fail,Fail}, G, St).
 
@@ -947,11 +950,11 @@ do_opt_digraph([A|As], G0, St) ->
     end;
 do_opt_digraph([], G, _St) -> G.
 
-opt_digraph_instr(#b_set{dst=Dst}=I, G0, St) ->
+opt_digraph_instr(#b_set{dst=Dst}=I, G0, St0) ->
     %% We KNOW that this node has two outgoing edges (one labeled
     %% `succ` and one `fail`).
-    {br,Succ,Fail} = get_targets(Dst, G0, St),
-    G1 = ensure_single_use(Dst, G0, St),
+    {br,Succ,Fail} = get_targets(Dst, G0, St0),
+    {G1,St} = ensure_single_use(Dst, G0, St0),
     case I of
         #b_set{op={bif,'and'},args=Args} ->
             G2 = convert_to_br_node(I, Succ, G1, St),
@@ -1005,14 +1008,14 @@ opt_digraph_instr(#b_set{dst=Dst}=I, G0, St) ->
 ensure_single_use(Bool, G, #st{uses=U}=St) ->
     case map_get(Bool, U) of
         [_] ->
-            G;
+            {G,St};
         Uses ->
             Vtx = get_vertex(Bool, St),
-            ensure_single_use_1(Bool, Vtx, Uses, G)
+            ensure_single_use_1(Bool, Vtx, Uses, G, St)
     end.
 
-ensure_single_use_1(Bool, Vtx, Uses, G) ->
-    Fail = case get_targets(Vtx, G) of
+ensure_single_use_1(Bool, Vtx, Uses, G0, St0) ->
+    Fail = case get_targets(Vtx, G0) of
                {br,_,Fail0} -> Fail0;
                _ -> not_possible()
            end,
@@ -1020,22 +1023,32 @@ ensure_single_use_1(Bool, Vtx, Uses, G) ->
                       (_) -> false
                    end, Uses) of
         {[_],[_]} ->
-            case {graph:vertex(G, Fail),
-                  graph:in_edges(G, Fail)} of
-                {{external,Bs0}, [_]} ->
+            {Preds,St} = predecessors(St0),
+            case {graph:vertex(G0, Fail),
+                  graph:in_edges(G0, Fail),
+                  Preds} of
+                {{external,Bs0}, [_], #{Fail := [_]}} ->
                     %% The only other use of the variable Bool
                     %% is in the failure block and it can only
-                    %% be reached through this test, so we can
-                    %% replace it with the literal `false`
-                    %% in that block.
+                    %% be reached through this test (Fail has
+                    %% a single predecessor in the digraph and
+                    %% in the function CFG), so we can replace
+                    %% it with the literal `false` in that block.
                     Bs = Bs0#{Bool => #b_literal{val=false}},
-                    graph:add_vertex(G, Fail, {external,Bs});
+                    G = graph:add_vertex(G0, Fail, {external,Bs}),
+                    {G,St};
                 _ ->
                     not_possible()
             end;
         {_,_} ->
             not_possible()
     end.
+
+predecessors(#st{preds=Preds}=St) when is_map(Preds) ->
+    {Preds,St};
+predecessors(#st{preds={ssa,Blocks}}=St) ->
+    Preds = beam_ssa:predecessors(Blocks),
+    {Preds,St#st{preds=Preds}}.
 
 convert_to_br_node(I, Target, G0, St) ->
     Vtx = get_vertex(I, St),
@@ -1123,16 +1136,16 @@ order_args(_Args, _G, _St) ->
     %% passes have been turned off.
     not_possible().
 
-redirect_test(Bool, SuccFail, G0, St) ->
-    V = get_vertex(Bool, St),
-    I = get_def(Bool, G0, St),
+redirect_test(Bool, SuccFail, G0, St0) ->
+    V = get_vertex(Bool, St0),
+    I = get_def(Bool, G0, St0),
     case I of
         #b_set{op=phi,args=Args} ->
-            G = ensure_single_use(Bool, G0, St),
+            {G,St} = ensure_single_use(Bool, G0, St0),
             redirect_phi(Bool, Args, SuccFail, G, St);
         #b_set{} ->
             G1 = redirect_test_1(V, SuccFail, G0),
-            G = ensure_single_use(Bool, G1, St),
+            {G,St} = ensure_single_use(Bool, G1, St0),
             do_opt_digraph([Bool], G, St)
     end.
 

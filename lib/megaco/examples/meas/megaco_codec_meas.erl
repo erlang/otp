@@ -2,9 +2,9 @@
 %% %CopyrightBegin%
 %%
 %% SPDX-License-Identifier: Apache-2.0
-%% 
-%% Copyright Ericsson AB 2002-2025. All Rights Reserved.
-%% 
+%%
+%% Copyright Ericsson AB 2002-2026. All Rights Reserved.
+%%
 %% Licensed under the Apache License, Version 2.0 (the "License");
 %% you may not use this file except in compliance with the License.
 %% You may obtain a copy of the License at
@@ -16,7 +16,7 @@
 %% WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
 %% See the License for the specific language governing permissions and
 %% limitations under the License.
-%% 
+%%
 %% %CopyrightEnd%
 %%
 
@@ -458,7 +458,7 @@ measure_codec(Factor, Codec, Func, Conf, Version, Bin, MCount)
 		case (catch process_info(Pid)) of
 		    I when is_list(I) ->
                         erlang:demonitor(MRef),
-			exit(Pid, kill),
+                        erlang:exit_signal(Pid, kill),
 			I;
 		    _ ->
 			undefined
@@ -690,7 +690,7 @@ start_flex_scanner() ->
         {flex_scanner_error, Reason} ->
             throw({error, {failed_loading_flex_scanner_driver, Reason}})
     after 10000 ->
-            exit(Pid, kill),
+            erlang:exit_signal(Pid, kill),
             throw({error, {failed_starting_flex_scanner, timeout}})
     end.
 

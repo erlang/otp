@@ -3,7 +3,7 @@
 
 SPDX-License-Identifier: Apache-2.0
 
-Copyright Ericsson AB 2023-2025. All Rights Reserved.
+Copyright Ericsson AB 2023-2026. All Rights Reserved.
 
 Licensed under the Apache License, Version 2.0 (the "License");
 you may not use this file except in compliance with the License.
@@ -22,6 +22,138 @@ limitations under the License.
 # Dialyzer Release Notes
 
 This document describes the changes made to the Dialyzer application.
+
+## Dialyzer 6.1
+
+### Improvements and New Features
+
+- dialyzer: catch parse errors raised from the try/of body in start/1
+  
+  dialyzer_cl_parse:start/0 wrapped argparse:parse/3 in a `try ... of ... catch ...`. A try/of only runs its catch clauses over the guarded expression, not over the `of` body. postprocess_side_effects/1 and dialyzer_options:build/1 ran in the `of` body, so throws raised there escaped the catch:
+  
+  - the `-pa` clause calls `cl_error/1`, which throws `{dialyzer_cl_parse_error, _};` and
+  - `dialyzer_options:check_output_plt/1` throws `{dialyzer_error, _}`.
+  
+  Both escaped as `{nocatch, ...}` past the plain case in `dialyzer:plain_cl/0`, crashing the CLI with an Erlang stack trace and a non-standard exit status instead of the documented graceful "dialyzer: <msg>" + exit code. A common typo error (e.g. `-pa` on a non-existent directory) hit this path.
+  
+  Move the `case` expression inside the `try` body so the of-body is covered by the `catch`, and add a `throw:{dialyzer_error, Msg}` clause for the `check_output_plt` path. Split `start/0` into a thin wrapper over `start/1` (which takes the argument list) so the parsing path is testable without spawning a node; `start/1` is exported but marked `-doc false` as it is not part of the public API.
+  
+  Add `dialyzer_cl_SUITE:bad_pa_dir_returns_error/1`, which drives `start/1` with a non-existent `-pa` directory and asserts a clean `{error, _}` return.
+
+  Own Id: OTP-20407 Aux Id: [PR-11679]
+
+[PR-11679]: https://github.com/erlang/otp/pull/11679
+
+## Dialyzer 6.0.4
+
+### Fixed Bugs and Malfunctions
+
+- Dialyzer will now avoid an infinite loop when multiple nominal types with the same structure are analyzed together.
+
+  Own Id: OTP-20444 Aux Id: [GH-11762], [PR-11763]
+
+[GH-11762]: https://github.com/erlang/otp/issues/11762
+[PR-11763]: https://github.com/erlang/otp/pull/11763
+
+## Dialyzer 6.0.3
+
+### Fixed Bugs and Malfunctions
+
+- Fixed Dialyzer crash when overriding built-in types.
+
+  Own Id: OTP-19631 Aux Id: [GH-11093], [PR-11096]
+
+- Typer crashed when multiple functions were written in the same line.
+  For example:
+  
+  ```
+  -module(m).
+  f() -> ok. g() -> ok.
+  ```
+
+  Own Id: OTP-20297 Aux Id: [PR-11466]
+
+[GH-11093]: https://github.com/erlang/otp/issues/11093
+[PR-11096]: https://github.com/erlang/otp/pull/11096
+[PR-11466]: https://github.com/erlang/otp/pull/11466
+
+## Dialyzer 6.0.2
+
+### Fixed Bugs and Malfunctions
+
+- Fix a bug with native record sets in `erl_types.erl`
+
+  Own Id: OTP-20201
+
+## Dialyzer 6.0.1
+
+### Fixed Bugs and Malfunctions
+
+- Fix native record bugs in Dialyzer
+
+  Own Id: OTP-20178 Aux Id: [PR-11199]
+
+[PR-11199]: https://github.com/erlang/otp/pull/11199
+
+## Dialyzer 6.0
+
+### Improvements and New Features
+
+- Native records as described in [EEP-79](https://www.erlang.org/eeps/eep-0079) has been implemented.
+  
+  A native record is a data structure similar to the traditional tuple-based records, except that is a true data type.
+  
+  Native records are considered experimental in Erlang/OTP 29 and possibly also in Erlang/OTP 30, meaning that their behavior may change, potentially requiring updates to applications that use them.
+
+  Own Id: OTP-19785 Aux Id: [PR-10617]
+
+- The guard BIF `is_integer/3` has been added. It follows the design of the original EEP-16, only changing the name from `is_between` to `is_integer`. This BIF takes in 3 parameters, `Term`, `LowerBound`, and `UpperBound`.
+  
+  It returns `true` if `Term`, `LowerBound`, and `UpperBound` are all integers, and `LowerBound =< Term =< UpperBound`; otherwise, it returns false.
+  
+  Example:
+  
+  ```erlang
+  1> I = 42.
+  2> is_integer(I, 0, 100).
+  true
+  ```
+
+  Own Id: OTP-19809 Aux Id: [PR-10276]
+
+- Added support for `-unsafe` attributes, which is used to mark functions as unsafe to use. 
+  
+  This is similar to but separate from deprecation, and the compiler will by default now generate warnings for calls to functions in Erlang/OTP that are known to be always unsafe.
+  
+  Furthermore, `m:xref` can now be used to find calls to functions in another application that lack a `-doc` attribute (`undocumented_function_calls`), calls to functions in another application marked `-doc false.` (`private_function_calls`), as well as calls to unsafe functions (`unsafe_function_calls`).
+
+  Own Id: OTP-20066 Aux Id: [PR-10839]
+
+[PR-10617]: https://github.com/erlang/otp/pull/10617
+[PR-10276]: https://github.com/erlang/otp/pull/10276
+[PR-10839]: https://github.com/erlang/otp/pull/10839
+
+## Dialyzer 5.4.0.2
+
+### Fixed Bugs and Malfunctions
+
+- Dialyzer will now avoid an infinite loop when multiple nominal types with the same structure are analyzed together.
+
+  Own Id: OTP-20444 Aux Id: [GH-11762], [PR-11763]
+
+[GH-11762]: https://github.com/erlang/otp/issues/11762
+[PR-11763]: https://github.com/erlang/otp/pull/11763
+
+## Dialyzer 5.4.0.1
+
+### Fixed Bugs and Malfunctions
+
+- Fix Dialyzer crash with overriding built-in types
+
+  Own Id: OTP-19631 Aux Id: [GH-11093], [PR-11096]
+
+[GH-11093]: https://github.com/erlang/otp/issues/11093
+[PR-11096]: https://github.com/erlang/otp/pull/11096
 
 ## Dialyzer 5.4
 
@@ -71,6 +203,17 @@ This document describes the changes made to the Dialyzer application.
 [PR-9402]: https://github.com/erlang/otp/pull/9402
 [PR-9819]: https://github.com/erlang/otp/pull/9819
 [PR-9670]: https://github.com/erlang/otp/pull/9670
+
+## Dialyzer 5.3.1.1
+
+### Fixed Bugs and Malfunctions
+
+- Fix Dialyzer crash with overriding built-in types
+
+  Own Id: OTP-19631 Aux Id: [GH-11093], [PR-11096]
+
+[GH-11093]: https://github.com/erlang/otp/issues/11093
+[PR-11096]: https://github.com/erlang/otp/pull/11096
 
 ## Dialyzer 5.3.1
 

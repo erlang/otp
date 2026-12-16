@@ -169,7 +169,7 @@
          {shell_history_drop,[]}
         ]},
   {mod, {kernel, []}},
-  {runtime_dependencies, ["erts-@OTP-19834@", "stdlib-@OTP-20028@",
+  {runtime_dependencies, ["erts-@OTP-20406@", "stdlib-@OTP-20412@",
                           "sasl-3.0", "crypto-5.8"]}
   ]
 }.

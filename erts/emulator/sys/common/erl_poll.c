@@ -3,7 +3,7 @@
  *
  * SPDX-License-Identifier: Apache-2.0
  *
- * Copyright Ericsson AB 2006-2025. All Rights Reserved.
+ * Copyright Ericsson AB 2006-2026. All Rights Reserved.
  *
  * Licensed under the Apache License, Version 2.0 (the "License");
  * you may not use this file except in compliance with the License.
@@ -431,9 +431,9 @@ wake_poller(ErtsPollSet *ps, int interrupted)
     int wake;
     erts_aint32_t wakeup_state;
     if (!interrupted)
-        wakeup_state = erts_atomic32_cmpxchg_relb(&ps->wakeup_state,
-                                                  ERTS_POLL_WOKEN,
-                                                  ERTS_POLL_NOT_WOKEN);
+        wakeup_state = erts_atomic32_cmpxchg_mb(&ps->wakeup_state,
+                                                ERTS_POLL_WOKEN,
+                                                ERTS_POLL_NOT_WOKEN);
     else
         wakeup_state = erts_atomic32_xchg_relb(&ps->wakeup_state,
                                                ERTS_POLL_WOKEN_INTR);

@@ -3,7 +3,7 @@
  *
  * SPDX-License-Identifier: Apache-2.0
  *
- * Copyright Ericsson AB 2011-2025. All Rights Reserved.
+ * Copyright Ericsson AB 2011-2026. All Rights Reserved.
  *
  * Licensed under the Apache License, Version 2.0 (the "License");
  * you may not use this file except in compliance with the License.
@@ -988,7 +988,7 @@ unmanaged_continue(ErtsThrPrgrDelayHandle handle)
     erts_aint_t refc;
 
     ASSERT(umrefc_ix == 0 || umrefc_ix == 1);
-    refc = erts_atomic_dec_read_relb(&intrnl->umrefc[umrefc_ix].refc);
+    refc = erts_atomic_dec_read_mb(&intrnl->umrefc[umrefc_ix].refc);
     ASSERT(refc >= 0);
     if (refc == 0) {
 	erts_aint_t lflgs;
@@ -1029,7 +1029,7 @@ erts_thr_progress_unmanaged_delay__(void)
     umrefc_ix = (int) erts_atomic32_read_acqb(&intrnl->misc.data.umrefc_ix.current);
     while (1) {
 	int tmp_ix;
-	erts_atomic_inc_acqb(&intrnl->umrefc[umrefc_ix].refc);
+        erts_atomic_inc_mb(&intrnl->umrefc[umrefc_ix].refc);
 	tmp_ix = (int) erts_atomic32_read_acqb(&intrnl->misc.data.umrefc_ix.current);
 	if (tmp_ix == umrefc_ix)
 	    break;

@@ -4,8 +4,8 @@
 %%
 %% SPDX-License-Identifier: Apache-2.0
 %%
+%% Copyright Ericsson AB 2023-2026. All Rights Reserved.
 %% Copyright 2004-2010 held by the authors. All Rights Reserved.
-%% Copyright Ericsson AB 2023-2025. All Rights Reserved.
 %%
 %% Licensed under the Apache License, Version 2.0 (the "License");
 %% you may not use this file except in compliance with the License.
@@ -293,7 +293,7 @@ to_file_custom_vsn(
       {error, Msg}
   end.
 
--spec merge_warnings(none | [raw_warning], [{module(), raw_warning()}], none | warning_map()) -> none | warning_map().
+-spec merge_warnings(none | [raw_warning()], [{module(), raw_warning()}], none | warning_map()) -> none | warning_map().
 merge_warnings(none, _, OldWarningMap) -> OldWarningMap;
 merge_warnings(NewWarnings, UnknownWarnings, none) ->
   convert_to_warning_map(NewWarnings, UnknownWarnings);

@@ -3,7 +3,7 @@
 
 SPDX-License-Identifier: Apache-2.0
 
-Copyright Ericsson AB 2023-2025. All Rights Reserved.
+Copyright Ericsson AB 2023-2026. All Rights Reserved.
 
 Licensed under the Apache License, Version 2.0 (the "License");
 you may not use this file except in compliance with the License.
@@ -49,16 +49,17 @@ Conceptually, the SSH protocol can be partitioned into four layers:
 
 ```mermaid
 ---
-title: SSH Protocol Architecture
+title: SSH Protocol Architecture (RFC 4251)
 ---
 
 block-beta
-    columns 2
+    columns 4
 
-    l1["SSH Client/Server Applications"]:2
-    l2a["Connection Protocol"] l2b["Authentication Protocol"]
-    l3["Transport Protocol"]:2
-    l4["TCP/IP Stack"]:2
+    Shell Exec SFTP Custom
+    l1["Connection / Channels\n(RFC 4254)"]:4
+    l2["Authentication\n(RFC 4252)"]:4
+    l3["Transport\n(RFC 4253)"]:4
+    l4["TCP/IP"]:4
 ```
 
 ### Transport Protocol

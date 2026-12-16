@@ -300,23 +300,24 @@ void BeamModuleAssembler::emit_continue_exit() {
     a.jmp(resolve_fragment(ga->get_do_schedule()));
 }
 
-void BeamModuleAssembler::emit_get_list(const x86::Gp src,
-                                        const ArgRegister &Hd,
-                                        const ArgRegister &Tl) {
-    x86::Gp boxed_ptr = emit_ptr_val(src, src);
+void BeamModuleAssembler::emit_get_pair(const x86::Gp src,
+                                        const Uint offset,
+                                        const ArgRegister &First,
+                                        const ArgRegister &Second) {
+    x86::Gp clean_ptr = emit_ptr_val(src, src);
+    x86::Mem src_ptr = x86::Mem(clean_ptr, offset);
+    x86::Mem xmm_src_ptr = x86::Mem(clean_ptr, offset, 16);
 
-    switch (ArgVal::memory_relation(Hd, Tl)) {
+    switch (ArgVal::memory_relation(First, Second)) {
     case ArgVal::Relation::consecutive: {
-        comment("(moving head and tail together)");
-        x86::Mem dst_ptr = getArgRef(Hd, 16);
-        x86::Mem src_ptr = getCARRef(boxed_ptr, 16);
+        x86::Mem dst_ptr = getArgRef(First, 16);
         preserve_cache(
                 [&]() {
-                    vmovups(x86::xmm0, src_ptr);
+                    vmovups(x86::xmm0, xmm_src_ptr);
                     vmovups(dst_ptr, x86::xmm0);
                 },
-                getArgRef(Hd),
-                getArgRef(Tl));
+                getArgRef(First),
+                getArgRef(Second));
         break;
     }
     case ArgVal::Relation::reverse_consecutive: {
@@ -324,31 +325,35 @@ void BeamModuleAssembler::emit_get_list(const x86::Gp src,
             goto fallback;
         }
 
-        comment("(moving and swapping head and tail together)");
-        x86::Mem dst_ptr = getArgRef(Tl, 16);
-        x86::Mem src_ptr = getCARRef(boxed_ptr, 16);
+        x86::Mem dst_ptr = getArgRef(Second, 16);
         preserve_cache(
                 [&]() {
-                    a.vpermilpd(x86::xmm0, src_ptr, 1); /* Load and swap */
+                    a.vpermilpd(x86::xmm0, xmm_src_ptr, 1); /* Load and swap */
                     a.vmovups(dst_ptr, x86::xmm0);
                 },
-                getArgRef(Hd),
-                getArgRef(Tl));
+                getArgRef(First),
+                getArgRef(Second));
         break;
     }
     case ArgVal::Relation::none:
     fallback:
         preserve_cache(
                 [&]() {
-                    a.mov(ARG2, getCARRef(boxed_ptr));
-                    a.mov(ARG3, getCDRRef(boxed_ptr));
+                    a.mov(ARG2, src_ptr);
+                    a.mov(ARG3, src_ptr.clone_adjusted(sizeof(Eterm)));
                 },
                 ARG2,
                 ARG3);
-        mov_arg(Hd, ARG2);
-        mov_arg(Tl, ARG3);
+        mov_arg(First, ARG2);
+        mov_arg(Second, ARG3);
         break;
     }
+}
+
+void BeamModuleAssembler::emit_get_list(const x86::Gp src,
+                                        const ArgRegister &Hd,
+                                        const ArgRegister &Tl) {
+    emit_get_pair(src, -TAG_PRIMARY_LIST, Hd, Tl);
 }
 
 void BeamModuleAssembler::emit_get_list(const ArgRegister &Src,
@@ -930,7 +935,19 @@ void BeamModuleAssembler::emit_update_record(
         const ArgRegister &Dst,
         const ArgWord &UpdateCount,
         const Span<const ArgVal> &updates) {
-    size_t copy_index = 0, size_on_heap = TupleSize.get() + 1;
+    size_t size_on_heap = TupleSize.get() + 1;
+    emit_update_any_record(Hint, size_on_heap, Src, Dst, UpdateCount, updates);
+}
+
+/* Update a tuple, a tuple record, or a native record. */
+void BeamModuleAssembler::emit_update_any_record(
+        const ArgAtom &Hint,
+        const size_t size_on_heap,
+        const ArgSource &Src,
+        const ArgRegister &Dst,
+        const ArgWord &UpdateCount,
+        const Span<const ArgVal> &updates) {
+    size_t copy_index = 0;
     Label next = a.new_label();
 
     x86::Gp ptr_val;
@@ -1587,7 +1604,7 @@ void BeamModuleAssembler::emit_i_is_tagged_tuple(const ArgLabel &Fail,
     emit_is_boxed(resolve_beam_label(Fail), Src, ARG2);
 
     x86::Gp boxed_ptr = emit_ptr_val(ARG2, ARG2);
-    ERTS_CT_ASSERT(Support::is_int_n<32>(make_arityval(MAX_ARITYVAL)));
+    ERTS_CT_ASSERT(Bitwise::fits_signed<32>(make_arityval(MAX_ARITYVAL)));
     preserve_cache([&]() {
         a.cmp(emit_boxed_val(boxed_ptr, 0, sizeof(Uint32)), imm(Arity.get()));
         a.jne(resolve_beam_label(Fail));
@@ -1614,7 +1631,7 @@ void BeamModuleAssembler::emit_i_is_tagged_tuple_ff(const ArgLabel &NotTuple,
     a.test(ARG1.r8(), imm(_TAG_HEADER_MASK));
     a.jne(resolve_beam_label(NotTuple));
 
-    ERTS_CT_ASSERT(Support::is_int_n<32>(make_arityval(MAX_ARITYVAL)));
+    ERTS_CT_ASSERT(Bitwise::fits_signed<32>(make_arityval(MAX_ARITYVAL)));
     a.cmp(ARG1d, imm(Arity.get()));
     a.jne(resolve_beam_label(NotRecord));
 
@@ -1661,7 +1678,7 @@ void BeamModuleAssembler::emit_i_is_tuple_of_arity(const ArgLabel &Fail,
     emit_is_boxed(resolve_beam_label(Fail), Src, ARG2);
 
     (void)emit_ptr_val(ARG2, ARG2);
-    ERTS_CT_ASSERT(Support::is_int_n<32>(make_arityval(MAX_ARITYVAL)));
+    ERTS_CT_ASSERT(Bitwise::fits_signed<32>(make_arityval(MAX_ARITYVAL)));
 
     preserve_cache([&]() {
         a.cmp(emit_boxed_val(ARG2, 0, sizeof(Uint32)), imm(Arity.get()));
@@ -1685,14 +1702,15 @@ void BeamModuleAssembler::emit_i_is_tuple_of_arity_ff(const ArgLabel &NotTuple,
         (void)emit_ptr_val(ARG2, ARG2);
         emit_is_boxed(resolve_beam_label(NotTuple), ARG2);
         preserve_cache([&]() {
-            ERTS_CT_ASSERT(Support::is_int_n<32>(make_arityval(MAX_ARITYVAL)));
+            ERTS_CT_ASSERT(
+                    Bitwise::fits_signed<32>(make_arityval(MAX_ARITYVAL)));
             a.cmp(emit_boxed_val(ARG2, 0, sizeof(Uint32)), imm(Arity.get()));
             a.jne(resolve_beam_label(BadArity));
         });
     } else {
         emit_is_boxed(resolve_beam_label(NotTuple), Src, ARG2);
         (void)emit_ptr_val(ARG2, ARG2);
-        ERTS_CT_ASSERT(Support::is_int_n<32>(make_arityval(MAX_ARITYVAL)));
+        ERTS_CT_ASSERT(Bitwise::fits_signed<32>(make_arityval(MAX_ARITYVAL)));
         preserve_cache(
                 [&]() {
                     a.mov(RETd, emit_boxed_val(ARG2, 0, sizeof(Uint32)));
@@ -1712,7 +1730,7 @@ void BeamModuleAssembler::emit_i_test_arity(const ArgLabel &Fail,
     mov_arg(ARG2, Src);
 
     (void)emit_ptr_val(ARG2, ARG2);
-    ERTS_CT_ASSERT(Support::is_int_n<32>(make_arityval(MAX_ARITYVAL)));
+    ERTS_CT_ASSERT(Bitwise::fits_signed<32>(make_arityval(MAX_ARITYVAL)));
     preserve_cache([&]() {
         a.cmp(emit_boxed_val(ARG2, 0, sizeof(Uint32)), imm(Arity.get()));
         a.jne(resolve_beam_label(Fail));
@@ -1833,7 +1851,7 @@ void BeamModuleAssembler::emit_is_eq_exact(const ArgLabel &Fail,
                 emit_is_cons(resolve_beam_label(Fail), RET);
             }
             (void)emit_ptr_val(RET, RET);
-            if (Support::is_int_n<32>(head)) {
+            if (Bitwise::fits_signed<32>(head)) {
                 a.cmp(getCARRef(RET), imm(head));
             } else {
                 mov_imm(ARG1, head);
@@ -1891,7 +1909,7 @@ void BeamModuleAssembler::emit_is_eq_exact(const ArgLabel &Fail,
             } else {
                 a.and_(RETd, imm(_BITSTRING_TAG_MASK));
                 a.sub(RETd, imm(_TAG_HEADER_HEAP_BITS));
-                a.or_(RETd, ARG1d);
+                a.or_(RET, ARG1);
             }
             a.jne(resolve_beam_label(Fail));
 
@@ -1988,7 +2006,7 @@ void BeamModuleAssembler::emit_is_ne_exact(const ArgLabel &Fail,
                 emit_is_cons(next, RET, dShort);
             }
             (void)emit_ptr_val(RET, RET);
-            if (Support::is_int_n<32>(head)) {
+            if (Bitwise::fits_signed<32>(head)) {
                 a.cmp(getCARRef(RET), imm(head));
             } else {
                 mov_imm(ARG1, head);
@@ -2050,7 +2068,7 @@ void BeamModuleAssembler::emit_is_ne_exact(const ArgLabel &Fail,
             } else {
                 a.and_(RETd, imm(_BITSTRING_TAG_MASK));
                 a.sub(RETd, imm(_TAG_HEADER_HEAP_BITS));
-                a.or_(RETd, ARG1d);
+                a.or_(RET, ARG1);
             }
             a.je(resolve_beam_label(Fail));
 
@@ -2421,7 +2439,7 @@ void BeamModuleAssembler::emit_is_ge(const ArgLabel &Fail,
     bool both_small = always_small(LHS) && always_small(RHS);
 
     if (both_small && LHS.isRegister() && RHS.isImmed() &&
-        Support::is_int_n<32>(RHS.as<ArgImmed>().get())) {
+        Bitwise::fits_signed<32>(RHS.as<ArgImmed>().get())) {
         comment("simplified compare because one operand is an immediate small");
         preserve_cache([&]() {
             a.cmp(getArgRef(LHS.as<ArgRegister>()),
@@ -2430,7 +2448,7 @@ void BeamModuleAssembler::emit_is_ge(const ArgLabel &Fail,
         });
         return;
     } else if (both_small && RHS.isRegister() && LHS.isImmed() &&
-               Support::is_int_n<32>(LHS.as<ArgImmed>().get())) {
+               Bitwise::fits_signed<32>(LHS.as<ArgImmed>().get())) {
         comment("simplified compare because one operand is an immediate small");
         preserve_cache([&]() {
             a.cmp(getArgRef(RHS.as<ArgRegister>()),
@@ -2730,14 +2748,17 @@ void BeamModuleAssembler::emit_is_in_range(ArgLabel const &Small,
                         RET);
                     a.ja(resolve_beam_label(Small));
                 },
-                ARG1);
+                ARG1,
+                RET);
     } else {
-        preserve_cache([&]() {
-            cmp(ARG1, Min.as<ArgImmed>().get(), RET);
-            a.jl(resolve_beam_label(Small));
-            cmp(ARG1, Max.as<ArgImmed>().get(), RET);
-            a.jg(resolve_beam_label(Large));
-        });
+        preserve_cache(
+                [&]() {
+                    cmp(ARG1, Min.as<ArgImmed>().get(), RET);
+                    a.jl(resolve_beam_label(Small));
+                    cmp(ARG1, Max.as<ArgImmed>().get(), RET);
+                    a.jg(resolve_beam_label(Large));
+                },
+                RET);
     }
 
 test_done:

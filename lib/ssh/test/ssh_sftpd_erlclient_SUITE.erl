@@ -3,7 +3,7 @@
 %%
 %% SPDX-License-Identifier: Apache-2.0
 %%
-%% Copyright Ericsson AB 2007-2025. All Rights Reserved.
+%% Copyright Ericsson AB 2007-2026. All Rights Reserved.
 %%
 %% Licensed under the Apache License, Version 2.0 (the "License");
 %% you may not use this file except in compliance with the License.
@@ -39,6 +39,7 @@
          close_file/1,
          file_cb/1,
          list_dir_limited/1,
+         no_read_link/1,
          quit/1,
          root_dir/1,
          ver6_basic/1
@@ -66,6 +67,7 @@ all() ->
      file_cb,
      root_dir, 
      list_dir_limited,
+     no_read_link,
      ver6_basic].
 
 groups() -> 
@@ -76,10 +78,11 @@ groups() ->
 init_per_suite(Config) ->
     ?CHECK_CRYPTO(
        begin
-	   catch ssh:stop(),
+           ?OLD_CATCH(ssh:stop()),
 	   DataDir = proplists:get_value(data_dir, Config),
 	   FileAlt = filename:join(DataDir, "ssh_sftpd_file_alt.erl"),
 	   c:c(FileAlt),
+           {ok, _} = c:c(filename:join(DataDir, "ssh_sftpd_file_no_read_link.erl")),
 	   FileName = filename:join(DataDir, "test.txt"),
 	   {ok, FileInfo} = file:read_file_info(FileName),
 	   ok = file:write_file_info(FileName,
@@ -89,7 +92,8 @@ init_per_suite(Config) ->
 	   Config
        end).
 
-end_per_suite(_Config) -> 
+end_per_suite(Config) ->
+    ssh_test_lib:clean_all_user_host_keys(Config),
     ok.
 
 %%--------------------------------------------------------------------
@@ -145,10 +149,10 @@ init_per_testcase(TestCase, Config) ->
     [{port, Port}, {sftp, {ChannelPid, Connection}}, {sftpd, Sftpd} | NewConfig].
 
 end_per_testcase(_TestCase, Config) ->
-    catch ssh:stop_daemon(proplists:get_value(sftpd, Config)),
+    ?OLD_CATCH(ssh:stop_daemon(proplists:get_value(sftpd, Config))),
     {Sftp, Connection} = proplists:get_value(sftp, Config),
-    catch ssh_sftp:stop_channel(Sftp),
-    catch ssh:close(Connection),
+    ?OLD_CATCH(ssh_sftp:stop_channel(Sftp)),
+    ?OLD_CATCH(ssh:close(Connection)),
     ssh:stop().
 
 %%--------------------------------------------------------------------
@@ -233,10 +237,10 @@ file_cb(Config) when is_list(Config) ->
     NewDir = filename:join(PrivDir, "testdir"),
     ok =  ssh_sftp:make_dir(Sftp, NewDir),
     alt_file_handler_check(alt_make_dir),
-	
-    ok = ssh_sftp:del_dir(Sftp, NewDir),
     alt_file_handler_check(alt_read_link_info),
     alt_file_handler_check(alt_write_file_info),
+
+    ok = ssh_sftp:del_dir(Sftp, NewDir),
     alt_file_handler_check(alt_del_dir).
 %%--------------------------------------------------------------------
 
@@ -256,6 +260,67 @@ list_dir_limited(Config) when is_list(Config) ->
     {ok, Listing} =
 	ssh_sftp:list_dir(Sftp, "."),
     ct:log("Listing: ~p~n", [Listing]).
+
+%%--------------------------------------------------------------------
+%% A file handler may return another error than einval from read_link/2
+%% for a path that is not a symlink (e.g. enotsup when it has no symlink
+%% support). Without root that must work as before, read_link/2 is not
+%% used. With root such a handler breaks the documented contract and
+%% requests must fail, not bypass the symlink checks.
+no_read_link(Config) when is_list(Config) ->
+    [no_read_link(Reason, Root, Config)
+     || Reason <- [enotsup, enoent], Root <- [false, true]],
+    ok.
+
+no_read_link(Reason, UseRoot, Config) ->
+    PrivDir = proplists:get_value(priv_dir, Config),
+    Base = filename:join(PrivDir, "no_read_link_" ++ atom_to_list(Reason)),
+    ok = filelib:ensure_path(Base),
+    {RootOpt, Dir} = case UseRoot of
+                         true -> {[{root, Base}], "/"};
+                         false -> {[], Base}
+                     end,
+    ct:log("Reason: ~p, Root: ~p", [Reason, UseRoot]),
+    Spec = ssh_sftpd:subsystem_spec(
+             [{file_handler, {ssh_sftpd_file_no_read_link, Reason}} | RootOpt]),
+    {Sftpd, Host, Port} =
+        ssh_test_lib:daemon([{system_dir, filename:join(PrivDir, "system")},
+                             {user_dir, PrivDir},
+                             {user_passwords, [{?USER, ?PASSWD}]},
+                             {subsystems, [Spec]}]),
+    {ok, Sftp, Connection} =
+        ssh_sftp:start_channel(Host, Port, [{silently_accept_hosts, true},
+                                            {user_dir, PrivDir},
+                                            {timeout, 30000}]),
+    try
+        Sub = filename:join(Dir, "dir"),
+        File = filename:join(Sub, "file"),
+        Bin = <<"no_read_link">>,
+        case UseRoot of
+            false ->
+                ok = ssh_sftp:make_dir(Sftp, Sub),
+                ok = ssh_sftp:write_file(Sftp, File, Bin),
+                {ok, Bin} = ssh_sftp:read_file(Sftp, File),
+                {ok, #file_info{type = regular}} = ssh_sftp:read_file_info(Sftp, File),
+                {ok, ["file"]} = ssh_sftp:list_dir(Sftp, Sub),
+                ok = ssh_sftp:rename(Sftp, File, File ++ "2"),
+                ok = ssh_sftp:delete(Sftp, File ++ "2"),
+                ok = ssh_sftp:del_dir(Sftp, Sub);
+            true ->
+                ok = file:make_dir(filename:join(Base, "dir")),
+                ok = file:write_file(filename:join([Base, "dir", "file"]), Bin),
+                {error, _} = ssh_sftp:read_file(Sftp, File),
+                {error, _} = ssh_sftp:read_file_info(Sftp, File),
+                {error, _} = ssh_sftp:list_dir(Sftp, Sub),
+                {error, _} = ssh_sftp:delete(Sftp, File),
+                {ok, Bin} = file:read_file(filename:join([Base, "dir", "file"]))
+        end
+    after
+        ssh_sftp:stop_channel(Sftp),
+        ssh:close(Connection),
+        ssh:stop_daemon(Sftpd),
+        file:del_dir_r(Base)
+    end.
 
 %%--------------------------------------------------------------------
 ver6_basic(Config) when is_list(Config) ->

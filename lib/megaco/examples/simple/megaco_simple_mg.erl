@@ -3,7 +3,7 @@
 %%
 %% SPDX-License-Identifier: Apache-2.0
 %%
-%% Copyright Ericsson AB 2001-2025. All Rights Reserved.
+%% Copyright Ericsson AB 2001-2026. All Rights Reserved.
 %%
 %% Licensed under the Apache License, Version 2.0 (the "License");
 %% you may not use this file except in compliance with the License.
@@ -295,7 +295,7 @@ stop(Mid) ->
 		    Pid = megaco:conn_info(CH, control_pid),
 		    megaco:disconnect(CH, Reason),
 		    megaco:cancel(CH, Reason),
-		    exit(Pid, Reason)
+                    erlang:exit_signal(Pid, Reason)
 	    end,
     lists:map(Disco, megaco:user_info(Mid, connections)),
     megaco:stop_user(Mid).

@@ -4,7 +4,7 @@
 %%
 %% SPDX-License-Identifier: Apache-2.0
 %%
-%% Copyright Ericsson AB 2013-2025. All Rights Reserved.
+%% Copyright Ericsson AB 2013-2026. All Rights Reserved.
 %%
 %% Licensed under the Apache License, Version 2.0 (the "License");
 %% you may not use this file except in compliance with the License.
@@ -368,7 +368,12 @@ Some of the available `configure` options are:
     try to avoid false sharing. A too large value wastes memory. A to
     small value will increase the amount of false sharing.
 *   `--{with,without}-termcap` - termcap (without implies that only the old
-    Erlang shell can be used)
+    Erlang shell can be used). By default `configure` searches for a shared
+    `tinfo`, `ncurses`, `curses`, `termcap`, or `termlib` library. Set the
+    `TERMCAP_LIB` variable to override the linker flags used, e.g.
+    `TERMCAP_LIB=/usr/lib/x86_64-linux-gnu/libtinfo.a` in order to link the
+    library statically. Note that static linking does not embed the terminfo
+    database; it is still read from the file system at runtime.
 *   `--with-javac=JAVAC` - Specify Java compiler to use
 *   `--{with,without}-javac` - Java compiler (without implies that the
     `jinterface` application won't be built)
@@ -461,15 +466,17 @@ Some of the available `configure` options are:
     to embedded 3pps. Implies all `--enable-builtin-*` options. Can be overridden
     by individual `--disable-builtin-*` options.
 *   `--enable-builtin-ryu` - Use our own built-in ryu for float to short string.
-*   `--disable-builtin-ryu` - Use C++17 as an alternative for built-in ryu. May
-    cause slightly different results when converting floating point values to
-    strings using `float_to_list(F,[short])`, `float_to_binary(F,[short])` or
-    `io:format` with control sequences `~p` or `~w`.
+*   `--disable-builtin-ryu` - Use C++17 as an alternative for built-in ryu.
 *   `--enable-builtin-zstd` - Force use of our own built-in zstd.
 *   `--disable-builtin-zstd` - Find a static libzstd on the system to use.
 *   `--enable-builtin-zlib` - Force use of our own built-in zlib.
 *   `--disable-builtin-zlib` - Find a zlib on the system to use.
-
+*   `--enable-encrypted-crash-dumps` - Enables encrypted crash dumps. See the
+    documentation for the
+    [`ERL_CRASH_DUMP_PUBLIC_KEY`](`e:erts:erl_cmd.md#ERL_CRASH_DUMP_PUBLIC_KEY`)
+    environment variable for more details. Note that, when this configure
+    option is enabled, OTP will refuse to build unless the aforementioned
+    variable has been properly configured.
 
 If you or your system has special requirements please read the `Makefile` for
 additional configuration information.

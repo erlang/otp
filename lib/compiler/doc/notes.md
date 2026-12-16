@@ -23,6 +23,586 @@ limitations under the License.
 
 This document describes the changes made to the Compiler application.
 
+## Compiler 10.0.9
+
+### Fixed Bugs and Malfunctions
+
+- Disambiguates documentation generation for the callback and function.
+  
+  Given this module:
+  
+  ```erlang
+  -module(foo).
+  -export([foo/1]).
+  
+  -doc "Foos the module foo".
+  -callback foo(CallbackParam :: term()) -> term().
+  
+  -doc "Foos a generic foo".
+  -spec foo(FuncParam :: term()) -> term().
+  foo(FuncParam) -> ok.
+  ```
+  
+  The compiler should generate the following documentation (EEP-48):
+  
+  ```erlang
+  3> code:get_doc(foo).
+  {ok,{docs_v1,1,erlang,<<"text/markdown">>,none,
+               #{otp_doc_vsn => {1,0,0},
+                 behaviours => [],
+                 source_anno => {1,2},
+                 source_path =>
+                     "/home/siiky/projects/petrinets/pnee/erl/src/foo.erl"},
+               [{{callback,foo,1},
+                 {4,2},
+                 [<<"foo(CallbackParam)">>],
+                 #{<<"en">> => <<"Foos the module foo">>},
+                 #{source_anno => {5,2}}},
+                {{function,foo,1},
+                 {7,2},
+                 [<<"foo(FuncParam)">>],
+                 #{<<"en">> => <<"Foos a generic foo">>},
+                 #{source_anno => {9,1}}}]}}
+  ```
+  
+  The module `beam_doc.erl` was not making any distinction in how it handles signatures, and was conflating the function and callback based on `{Name, Arity}`. This simple structure cannot represent the distinction between function and callback.
+
+  Own Id: OTP-20375 Aux Id: [GH-11584], [PR-11594]
+
+- Subtraction of native records now has the correct result when only one native record remains.
+
+  Own Id: OTP-20450 Aux Id: [PR-11792]
+
+- In the runtime system with the JIT, multiplying a number with `-0.0` would result in `+0.0` instead of `-0.0`.
+
+  Own Id: OTP-20454 Aux Id: [PR-11728]
+
+- The compiler could crash when attempting to compile binary patterns mixing `native` endian with other endians. For example:
+  
+  ```
+  [ok || <<0:0/signed-little-integer-unit:9,
+               0:1/unsigned-native-integer-unit:3>> <= Bin].
+  ```
+
+  Own Id: OTP-20455 Aux Id: [PR-11731]
+
+- An unsafe optimization for map comprehension has been fixed.
+
+  Own Id: OTP-20533 Aux Id: [GH-11816], [GH-12168], [PR-12037], [PR-12179]
+
+- A variable bound before a `case`, `if`, `receive`, or `try` expression was not reported as unused when one of its clauses contained a maybe expression:
+  
+  ```
+  t(Unused, X) ->
+      case X of
+          a -> maybe ok end;
+          _ -> b
+      end.
+  ```
+
+  Own Id: OTP-20549 Aux Id: [PR-11944]
+
+- The compilation speed of functions having `try`...`catch`...`end` has been improved.
+
+  Own Id: OTP-20552 Aux Id: [PR-12133]
+
+- A rarely occurring compiler crash was eliminated.
+
+  Own Id: OTP-20558 Aux Id: [GH-11833], [PR-12177]
+
+- The destructive update pass in the compiler has been disabled by default due to security risks.
+
+  Own Id: OTP-20589 Aux Id: [CVE-2026-133560], GHSA-75q3-ppwc-2ghp, [PR-20589]
+
+[GH-11584]: https://github.com/erlang/otp/issues/11584
+[PR-11594]: https://github.com/erlang/otp/pull/11594
+[PR-11792]: https://github.com/erlang/otp/pull/11792
+[PR-11728]: https://github.com/erlang/otp/pull/11728
+[PR-11731]: https://github.com/erlang/otp/pull/11731
+[GH-11816]: https://github.com/erlang/otp/issues/11816
+[GH-12168]: https://github.com/erlang/otp/issues/12168
+[PR-12037]: https://github.com/erlang/otp/pull/12037
+[PR-12179]: https://github.com/erlang/otp/pull/12179
+[PR-11944]: https://github.com/erlang/otp/pull/11944
+[PR-12133]: https://github.com/erlang/otp/pull/12133
+[GH-11833]: https://github.com/erlang/otp/issues/11833
+[PR-12177]: https://github.com/erlang/otp/pull/12177
+[CVE-2026-133560]: https://nvd.nist.gov/vuln/detail/2026-133560
+[PR-20589]: https://github.com/erlang/otp/pull/20589
+
+## Compiler 10.0.8
+
+### Fixed Bugs and Malfunctions
+
+- An unsafe optimization for native record access has been removed.
+
+  Own Id: OTP-20424 Aux Id: [GH-11726], [PR-11837]
+
+- A variable substitution bug has been fixed for native record operations.
+
+  Own Id: OTP-20449 Aux Id: [GH-11725], [PR-11843]
+
+[GH-11726]: https://github.com/erlang/otp/issues/11726
+[PR-11837]: https://github.com/erlang/otp/pull/11837
+[GH-11725]: https://github.com/erlang/otp/issues/11725
+[PR-11843]: https://github.com/erlang/otp/pull/11843
+
+## Compiler 10.0.7
+
+### Fixed Bugs and Malfunctions
+
+- Fix native record bugs when used together with `try...catch`
+
+  Own Id: OTP-20415 Aux Id: [GH-11691], [PR-11719]
+
+- Compilation of a function with thousands of clauses would be very slow.
+
+  Own Id: OTP-20437 Aux Id: [GH-11735], [PR-11767]
+
+- Sometimes compiling with `deterministic` would not guarantee generation of identical BEAM files for every build.
+
+  Own Id: OTP-20438 Aux Id: [GH-11748], [PR-11753]
+
+- A crash in `sys_core_fold` on native record patterns has been eliminated.
+
+  Own Id: OTP-20440 Aux Id: [GH-11724], [PR-11768]
+
+[GH-11691]: https://github.com/erlang/otp/issues/11691
+[PR-11719]: https://github.com/erlang/otp/pull/11719
+[GH-11735]: https://github.com/erlang/otp/issues/11735
+[PR-11767]: https://github.com/erlang/otp/pull/11767
+[GH-11748]: https://github.com/erlang/otp/issues/11748
+[PR-11753]: https://github.com/erlang/otp/pull/11753
+[GH-11724]: https://github.com/erlang/otp/issues/11724
+[PR-11768]: https://github.com/erlang/otp/pull/11768
+
+## Compiler 10.0.6
+
+### Fixed Bugs and Malfunctions
+
+- Certain uses of funs could crash the compiler. For example:
+  
+  ```
+  f() ->
+      F = fun Fn(0) -> 0; Fn(N) -> Fn(N - 1) end,
+      [F(X) || X <- [1, 2]].
+  ```
+  This has been corrected.
+
+  Own Id: OTP-20386 Aux Id: [GH-11619], [PR-11638]
+
+[GH-11619]: https://github.com/erlang/otp/issues/11619
+[PR-11638]: https://github.com/erlang/otp/pull/11638
+
+## Compiler 10.0.5
+
+### Fixed Bugs and Malfunctions
+
+- Fixed a native record crash in the `sys_core_fold` compiler pass.
+
+  Own Id: OTP-20254 Aux Id: [GH-11351], [PR-11359]
+
+- The compiler could crash when compiling a map comprehension.
+
+  Own Id: OTP-20255 Aux Id: [GH-11352], [PR-11363]
+
+- Fixed a crash when the key pattern in a map comprehension was a bitstring.
+
+  Own Id: OTP-20262 Aux Id: [GH-11367], [PR-11379]
+
+- Fixed an issue that could crash the compiler when compiling comprehensions with the `compr_assign` feature enabled.
+
+  Own Id: OTP-20267 Aux Id: [GH-11366], [PR-11390]
+
+- Code that called `erlang:0()` inside a fun could crash the compiler.
+
+  Own Id: OTP-20280 Aux Id: [GH-11414], [PR-11424]
+
+- Fixed an internal error when `lists:keyfind/3` is called with an argument that exceeds system limits.
+
+  Own Id: OTP-20291 Aux Id: [GH-11413], [PR-11444]
+
+- An incorrect `useless_building` warning has been eliminated.
+
+  Own Id: OTP-20304 Aux Id: [GH-11472], [PR-11477]
+
+- In rare circumstances, the type analysis pass of the compiler could run for many minutes.
+
+  Own Id: OTP-20365 Aux Id: [GH-11534], [PR-11566]
+
+[GH-11351]: https://github.com/erlang/otp/issues/11351
+[PR-11359]: https://github.com/erlang/otp/pull/11359
+[GH-11352]: https://github.com/erlang/otp/issues/11352
+[PR-11363]: https://github.com/erlang/otp/pull/11363
+[GH-11367]: https://github.com/erlang/otp/issues/11367
+[PR-11379]: https://github.com/erlang/otp/pull/11379
+[GH-11366]: https://github.com/erlang/otp/issues/11366
+[PR-11390]: https://github.com/erlang/otp/pull/11390
+[GH-11414]: https://github.com/erlang/otp/issues/11414
+[PR-11424]: https://github.com/erlang/otp/pull/11424
+[GH-11413]: https://github.com/erlang/otp/issues/11413
+[PR-11444]: https://github.com/erlang/otp/pull/11444
+[GH-11472]: https://github.com/erlang/otp/issues/11472
+[PR-11477]: https://github.com/erlang/otp/pull/11477
+[GH-11534]: https://github.com/erlang/otp/issues/11534
+[PR-11566]: https://github.com/erlang/otp/pull/11566
+
+## Compiler 10.0.4
+
+### Fixed Bugs and Malfunctions
+
+- compiler: Fix bug in `beam_types:subtract/2` for bitstrings
+
+  Own Id: OTP-20312 Aux Id: [GH-11494], [PR-11503]
+
+[GH-11494]: https://github.com/erlang/otp/issues/11494
+[PR-11503]: https://github.com/erlang/otp/pull/11503
+
+## Compiler 10.0.3
+
+### Fixed Bugs and Malfunctions
+
+- compiler: Fix an internal consistency check failure with `setelement`
+
+  Own Id: OTP-20261 Aux Id: [GH-11368], [PR-11374]
+
+[GH-11368]: https://github.com/erlang/otp/issues/11368
+[PR-11374]: https://github.com/erlang/otp/pull/11374
+
+## Compiler 10.0.2
+
+### Fixed Bugs and Malfunctions
+
+- Several compiler bugs that could crash the compiler or generate incorrect code in rare circumstances have been fixed.
+
+  Own Id: OTP-20222 Aux Id: [PR-11219]
+
+[PR-11219]: https://github.com/erlang/otp/pull/11219
+
+## Compiler 10.0.1
+
+### Fixed Bugs and Malfunctions
+
+- In rare circumstances, optimization of boolean expressions could invert the boolean value.
+
+  Own Id: OTP-20140 Aux Id: [GH-11088], [PR-11089]
+
+- The compiler could crash when compiling code using native records in certain ways.
+
+  Own Id: OTP-20146 Aux Id: [PR-11135]
+
+[GH-11088]: https://github.com/erlang/otp/issues/11088
+[PR-11089]: https://github.com/erlang/otp/pull/11089
+[PR-11135]: https://github.com/erlang/otp/pull/11135
+
+## Compiler 10.0
+
+### Fixed Bugs and Malfunctions
+
+- For a function such as the following:
+  
+  ```
+  bar(S0) ->
+      S1 = setelement(8, S0, a),
+      S2 = setelement(7, S1, b),
+      setelement(5, S2, c).
+  ```
+  
+  the compiler would keep all of the calls to `setelement/3` and emit extra unnecessary `set_tuple_element` instructions.
+  
+  This has been corrected so that the compiler will never emit code that uses the `set_tuple_element` instruction. In a future release, support for the `set_tuple_element` will be removed from the runtime system.
+
+  Own Id: OTP-19751 Aux Id: [GH-10125], [PR-10144]
+
+- `beam_lib:strip/1` will now retain the Beam debug information chunk produced by the `beam_debug_info` option. The chunk will also be retained when combing the `beam_debug_info` option with the undocumented `slim` option.
+  
+  The runtime system will no longer crash when attempting to load modules that have been compiled with `beam_debug_info` but lack the actual Beam debug info chunk.
+
+  Own Id: OTP-19991 Aux Id: [GH-10557], [PR-10735]
+
+[GH-10125]: https://github.com/erlang/otp/issues/10125
+[PR-10144]: https://github.com/erlang/otp/pull/10144
+[GH-10557]: https://github.com/erlang/otp/issues/10557
+[PR-10735]: https://github.com/erlang/otp/pull/10735
+
+### Improvements and New Features
+
+- In comprehensions, a generator that builds a list with a single element will now be optimized to avoid building and matching the list. Example:
+  
+  ```
+  [H || E <- List, H <- [erlang:phash2(E)], H rem 10 =:= 0]
+  ```
+
+  Own Id: OTP-19672 Aux Id: [PR-9934]
+
+- In the documentation for the `m:compile` module, a section has been added with recommendations for implementors of languages running on the BEAM. Documentation has also been added for the `to_abstr`, `to_exp`, and `from_abstr` options.
+  
+  The documentation for [erlc](`e:erts:erlc_cmd.md`) now lists `.abstr` as one of the supported options.
+  
+  When compiling with the `to_abstr` option, the resulting `.abstr` file now retains any `-doc` attributes present in the source code.
+
+  Own Id: OTP-19784 Aux Id: [PR-10230], [PR-10234]
+
+- Native records as described in [EEP-79](https://www.erlang.org/eeps/eep-0079) has been implemented.
+  
+  A native record is a data structure similar to the traditional tuple-based records, except that is a true data type.
+  
+  Native records are considered experimental in Erlang/OTP 29 and possibly also in Erlang/OTP 30, meaning that their behavior may change, potentially requiring updates to applications that use them.
+
+  Own Id: OTP-19785 Aux Id: [PR-10617]
+
+- The guard BIF `is_integer/3` has been added. It follows the design of the original EEP-16, only changing the name from `is_between` to `is_integer`. This BIF takes in 3 parameters, `Term`, `LowerBound`, and `UpperBound`.
+  
+  It returns `true` if `Term`, `LowerBound`, and `UpperBound` are all integers, and `LowerBound =< Term =< UpperBound`; otherwise, it returns false.
+  
+  Example:
+  
+  ```erlang
+  1> I = 42.
+  2> is_integer(I, 0, 100).
+  true
+  ```
+
+  Own Id: OTP-19809 Aux Id: [PR-10276]
+
+- Function application is now left associative. That means one can now write:
+  
+  ```
+  f(X)(Y)
+  ```
+  
+  instead of:
+  
+  ```
+  (f(X))(Y)
+  ```
+
+  Own Id: OTP-19866 Aux Id: [PR-9223]
+
+- There will now be a warning when exporting variables out of a subexpression. For example:
+  
+  ```
+  case file:open(File, AllOpts = [write,{encoding,utf8}]) of
+      {ok,Fd} ->
+          {Fd,AllOpts}
+  end
+  ```
+  
+  To avoid the warning, this can be rewritten to:
+  
+  ```
+  AllOpts = [write,{encoding,utf8}],
+  case file:open(File, AllOpts) of
+      {ok,Fd} ->
+          {Fd,AllOpts}
+  end
+  ```
+  
+  The warning can be suppressed by giving option `nowarn_export_var_subexpr` to the compiler.
+
+  Own Id: OTP-19898 Aux Id: [PR-9134]
+
+- There is a new option `warn_obsolete_bool_op` that instruct the compiler to emit warnings for the `and` and `or` operators. It is recommended to instead use the modern `andalso` and `orelse` operators, or `,` and `;` in guards.
+
+  Own Id: OTP-19918 Aux Id: [PR-9115]
+
+- Before Erlang/OTP 29, attempting to bind variables in a comprehension would compile successfully but fail at runtime. Example:
+  
+  ```
+  1> fh(List) -> [H || E <- List, H = erlang:phash2(E), H rem 10 =:= 0].
+  ok
+  2> fh(lists:seq(1, 10)).
+  * exception error: bad filter 2614250
+  ```
+  
+  In Erlang/OTP 29, attempting to bind a variable in a comprehension will fail by default:
+  
+  ```
+  1> fh(List) -> [H || E <- List, H = erlang:phash2(E), H rem 10 =:= 0].
+  * 5:14: matches using '=' are not allowed in comprehension qualifiers
+  unless the experimental 'compr_assign' language feature is enabled.
+  With 'compr_assign' enabled, a match 'P = E' will behave as a
+  strict generator 'P <-:- [E]'."
+  ```
+  
+  However, this example will work as expected if the `compr_assign` feature is enabled when starting the runtime system:
+  
+  ```
+  $ erl -enable-feature compr_assign
+  . . .
+  1> fh(List) -> [H || E <- List, H = erlang:phash2(E), H rem 10 =:= 0].
+  ok
+  2> fh(lists:seq(1, 10)).
+  [2614250]
+  ```
+  Here is another example how `compr_assign` can be used:
+  
+  ```
+  -module(example).
+  -feature(compr_assign, enable).
+  -export([cat/1]).
+  
+  cat(Files) ->
+      [Char || F <- Files,
+               {ok, Bin} = file:read_file(F),
+               Char <- unicode:characters_to_list(Bin)].
+  ```
+
+  *** POTENTIAL INCOMPATIBILITY ***
+
+  Own Id: OTP-19927 Aux Id: [PR-9153]
+
+- There will now be a warning when using the `catch` operator, which has been deprecated for a long time.
+  
+  It is recommended to instead use `try`...`catch`...`end` but is also possible to disable the warning by using the `nowarn_deprecated_catch` option.
+
+  Own Id: OTP-19938 Aux Id: [PR-10421]
+
+- Multi-valued comprehensions according to [EEP 78](https://www.erlang.org/eeps/eep-0078) has been implemented.
+  
+  Example:
+  
+  ```erlang
+  > [I, -I || I <- lists:seq(1, 5)].
+  [1,-1,2,-2,3,-3,4,-4,5,-5]
+  ```
+
+  Own Id: OTP-19942 Aux Id: [PR-9374]
+
+- There will now be a warning for matches that unify constructors, such as the following:
+  
+  ```
+  m({a,B} = {Y,Z}) -> . . .
+  ```
+  
+  Such a match can be rewritten to:
+  
+  ```
+  m({a=Y,B=Y}) -> . . .
+  ```
+  
+  The compiler option `nowarn_match_alias_pats` can be used to disable the warning.
+
+  Own Id: OTP-19943 Aux Id: [PR-10433]
+
+- The compiler now generates more efficient code for map comprehensions with constant values that don't depend on the generator, such as the following:
+  
+  ```
+  #{K => 42} || K <- List}.
+  #{K => X || K <- List}.
+  #{K => {X, Y} || K <- List}.
+  ```
+
+  Own Id: OTP-19968 Aux Id: [PR-10646]
+
+- Compilation times of modules with a huge number of calls to `element/2` has been improved.
+
+  Own Id: OTP-20020 Aux Id: [GH-10807], [PR-10819]
+
+- The format of the debug information stored by the `beam_debug_info` option (used by the [edb debugger](https://github.com/WhatsApp/edb)) has been updated to more easily extendible and to contain more information about call targets. (See the linked PR for more details.)
+
+  Own Id: OTP-20048 Aux Id: [PR-9814]
+
+- Added support for `-unsafe` attributes, which is used to mark functions as unsafe to use. 
+  
+  This is similar to but separate from deprecation, and the compiler will by default now generate warnings for calls to functions in Erlang/OTP that are known to be always unsafe.
+  
+  Furthermore, `m:xref` can now be used to find calls to functions in another application that lack a `-doc` attribute (`undocumented_function_calls`), calls to functions in another application marked `-doc false.` (`private_function_calls`), as well as calls to unsafe functions (`unsafe_function_calls`).
+
+  Own Id: OTP-20066 Aux Id: [PR-10839]
+
+[PR-9934]: https://github.com/erlang/otp/pull/9934
+[PR-10230]: https://github.com/erlang/otp/pull/10230
+[PR-10234]: https://github.com/erlang/otp/pull/10234
+[PR-10617]: https://github.com/erlang/otp/pull/10617
+[PR-10276]: https://github.com/erlang/otp/pull/10276
+[PR-9223]: https://github.com/erlang/otp/pull/9223
+[PR-9134]: https://github.com/erlang/otp/pull/9134
+[PR-9115]: https://github.com/erlang/otp/pull/9115
+[PR-9153]: https://github.com/erlang/otp/pull/9153
+[PR-10421]: https://github.com/erlang/otp/pull/10421
+[PR-9374]: https://github.com/erlang/otp/pull/9374
+[PR-10433]: https://github.com/erlang/otp/pull/10433
+[PR-10646]: https://github.com/erlang/otp/pull/10646
+[GH-10807]: https://github.com/erlang/otp/issues/10807
+[PR-10819]: https://github.com/erlang/otp/pull/10819
+[PR-9814]: https://github.com/erlang/otp/pull/9814
+[PR-10839]: https://github.com/erlang/otp/pull/10839
+
+## Compiler 9.0.6.5
+
+### Fixed Bugs and Malfunctions
+
+- The destructive update pass in the compiler has been disabled by default due to security risks.
+
+  Own Id: OTP-20589 Aux Id: [CVE-2026-133560], GHSA-75q3-ppwc-2ghp, [PR-20589]
+
+[CVE-2026-133560]: https://nvd.nist.gov/vuln/detail/2026-133560
+[PR-20589]: https://github.com/erlang/otp/pull/20589
+
+## Compiler 9.0.6.4
+
+### Fixed Bugs and Malfunctions
+
+- Compilation of a function with thousands of clauses would be very slow.
+
+  Own Id: OTP-20437 Aux Id: [GH-11735], [PR-11767]
+
+- Sometimes compiling with `deterministic` would not guarantee generation of identical BEAM files for every build.
+
+  Own Id: OTP-20438 Aux Id: [GH-11748], [PR-11753]
+
+[GH-11735]: https://github.com/erlang/otp/issues/11735
+[PR-11767]: https://github.com/erlang/otp/pull/11767
+[GH-11748]: https://github.com/erlang/otp/issues/11748
+[PR-11753]: https://github.com/erlang/otp/pull/11753
+
+## Compiler 9.0.6.3
+
+### Fixed Bugs and Malfunctions
+
+- In rare circumstances, the type analysis pass of the compiler could run for many minutes.
+
+  Own Id: OTP-20365 Aux Id: [GH-11534], [PR-11566]
+
+- Certain uses of funs could crash the compiler. For example:
+  
+  ```
+  f() ->
+      F = fun Fn(0) -> 0; Fn(N) -> Fn(N - 1) end,
+      [F(X) || X <- [1, 2]].
+  ```
+  This has been corrected.
+
+  Own Id: OTP-20386 Aux Id: [GH-11619], [PR-11638]
+
+[GH-11534]: https://github.com/erlang/otp/issues/11534
+[PR-11566]: https://github.com/erlang/otp/pull/11566
+[GH-11619]: https://github.com/erlang/otp/issues/11619
+[PR-11638]: https://github.com/erlang/otp/pull/11638
+
+## Compiler 9.0.6.2
+
+### Fixed Bugs and Malfunctions
+
+- compiler: Fix bug in `beam_types:subtract/2` for bitstrings
+
+  Own Id: OTP-20312 Aux Id: [GH-11494], [PR-11503]
+
+[GH-11494]: https://github.com/erlang/otp/issues/11494
+[PR-11503]: https://github.com/erlang/otp/pull/11503
+
+## Compiler 9.0.6.1
+
+### Fixed Bugs and Malfunctions
+
+- In rare circumstances, optimization of boolean expressions could invert the boolean value.
+
+  Own Id: OTP-20140 Aux Id: [GH-11088], [PR-11089]
+
+[GH-11088]: https://github.com/erlang/otp/issues/11088
+[PR-11089]: https://github.com/erlang/otp/pull/11089
+
 ## Compiler 9.0.6
 
 ### Fixed Bugs and Malfunctions
@@ -462,6 +1042,80 @@ This document describes the changes made to the Compiler application.
 [PR-8670]: https://github.com/erlang/otp/pull/8670
 [PR-9334]: https://github.com/erlang/otp/pull/9334
 [PR-9604]: https://github.com/erlang/otp/pull/9604
+
+## Compiler 8.6.1.9
+
+### Fixed Bugs and Malfunctions
+
+- The destructive update pass in the compiler has been disabled by default due to security risks.
+
+  Own Id: OTP-20589 Aux Id: [CVE-2026-133560], GHSA-75q3-ppwc-2ghp, [PR-20589]
+
+[CVE-2026-133560]: https://nvd.nist.gov/vuln/detail/2026-133560
+[PR-20589]: https://github.com/erlang/otp/pull/20589
+
+## Compiler 8.6.1.8
+
+### Fixed Bugs and Malfunctions
+
+- Compilation of a function with thousands of clauses would be very slow.
+
+  Own Id: OTP-20437 Aux Id: [GH-11735], [PR-11767]
+
+- Sometimes compiling with `deterministic` would not guarantee generation of identical BEAM files for every build.
+
+  Own Id: OTP-20438 Aux Id: [GH-11748], [PR-11753]
+
+[GH-11735]: https://github.com/erlang/otp/issues/11735
+[PR-11767]: https://github.com/erlang/otp/pull/11767
+[GH-11748]: https://github.com/erlang/otp/issues/11748
+[PR-11753]: https://github.com/erlang/otp/pull/11753
+
+## Compiler 8.6.1.7
+
+### Fixed Bugs and Malfunctions
+
+- In rare circumstances, the type analysis pass of the compiler could run for many minutes.
+
+  Own Id: OTP-20365 Aux Id: [GH-11534], [PR-11566]
+
+- Certain uses of funs could crash the compiler. For example:
+  
+  ```
+  f() ->
+      F = fun Fn(0) -> 0; Fn(N) -> Fn(N - 1) end,
+      [F(X) || X <- [1, 2]].
+  ```
+  This has been corrected.
+
+  Own Id: OTP-20386 Aux Id: [GH-11619], [PR-11638]
+
+[GH-11534]: https://github.com/erlang/otp/issues/11534
+[PR-11566]: https://github.com/erlang/otp/pull/11566
+[GH-11619]: https://github.com/erlang/otp/issues/11619
+[PR-11638]: https://github.com/erlang/otp/pull/11638
+
+## Compiler 8.6.1.6
+
+### Fixed Bugs and Malfunctions
+
+- compiler: Fix bug in `beam_types:subtract/2` for bitstrings
+
+  Own Id: OTP-20312 Aux Id: [GH-11494], [PR-11503]
+
+[GH-11494]: https://github.com/erlang/otp/issues/11494
+[PR-11503]: https://github.com/erlang/otp/pull/11503
+
+## Compiler 8.6.1.5
+
+### Fixed Bugs and Malfunctions
+
+- In rare circumstances, optimization of boolean expressions could invert the boolean value.
+
+  Own Id: OTP-20140 Aux Id: [GH-11088], [PR-11089]
+
+[GH-11088]: https://github.com/erlang/otp/issues/11088
+[PR-11089]: https://github.com/erlang/otp/pull/11089
 
 ## Compiler 8.6.1.4
 

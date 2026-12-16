@@ -3,7 +3,7 @@
 
 SPDX-License-Identifier: Apache-2.0
 
-Copyright Ericsson AB 2023-2025. All Rights Reserved.
+Copyright Ericsson AB 2023-2026. All Rights Reserved.
 
 Licensed under the Apache License, Version 2.0 (the "License");
 you may not use this file except in compliance with the License.
@@ -65,7 +65,9 @@ but user-defined module attributes must have arity one.
 
 ### Pre-Defined Module Attributes
 
-Pre-defined module attributes are to be placed before any function declaration.
+Module attributes can be placed before, between, or after function declarations.
+The `-module` attribute must still be specified first. Attributes such as `-export`
+and `-import` apply to the whole module, regardless of their position.
 
 - **`-module(Module).`** - Module declaration, defining the name of the module.
   The name `Module`, an atom, is to be the same as the file name minus the extension
@@ -170,7 +172,8 @@ Read more about behaviours and callback modules in
 
 ### Record Definitions
 
-The same syntax as for module attributes is used for record definitions:
+A syntax similar to that for module attributes is used for defining
+records:
 
 ```erlang
 -record(Record, Fields).
@@ -178,6 +181,18 @@ The same syntax as for module attributes is used for record definitions:
 
 Record definitions are allowed anywhere in a module, also among the function
 declarations. Read more in [Records](ref_man_records.md).
+
+### Native Record Definitions
+
+A syntax similar to that for module attributes is used for defining
+native records:
+
+```erlang
+-record #Record{Field1, Field2, ..., FieldN}.
+```
+
+Record definitions are allowed anywhere in a module, also among the function
+declarations. Read more in [Native Records](ref_man_native_records.md).
 
 ### Preprocessor
 

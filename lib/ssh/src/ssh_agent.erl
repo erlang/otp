@@ -3,7 +3,7 @@
 %%
 %% SPDX-License-Identifier: Apache-2.0
 %%
-%% Copyright Ericsson AB 2019-2025. All Rights Reserved.
+%% Copyright Ericsson AB 2019-2026. All Rights Reserved.
 %%
 %% Licensed under the Apache License, Version 2.0 (the "License");
 %% you may not use this file except in compliance with the License.
@@ -55,7 +55,7 @@ option can be set.
 
 > #### Note {: .info }
 >
-> The functions are _Callbacks_ for the SSH app. They are not intended to be
+> The functions are _Callbacks_ for the SSH application. They are not intended to be
 > called from the user's code\!
 """.
 -moduledoc(#{since => "OTP 23.0"}).
@@ -204,9 +204,17 @@ user_key(Algorithm, Opts) ->
 
 sign(PubKeyBlob, SigData, Opts) ->
     KeyCbOpts = proplists:get_value(key_cb_private, Opts, []),
-    % OpenSSH does not seem to care when these flags are set for
-    % signature algorithms other than RSA, so we always send them.
-    SignFlags = ?SSH_AGENT_RSA_SHA2_256 bor ?SSH_AGENT_RSA_SHA2_512,
+    <<?DEC_BIN(KeyType, _KeyTypeLen), _/binary>> = PubKeyBlob,
+    SignFlags = case KeyType of
+                    <<"ssh-mldsa-44">> -> 0;
+                    <<"ssh-mldsa-65">> -> 0;
+                    <<"ssh-mldsa-87">> -> 0;
+                    _ ->
+                        %% Preserve the flags historically sent for the
+                        %% other key types. OpenSSH ignores them unless the
+                        %% key is RSA.
+                        ?SSH_AGENT_RSA_SHA2_256 bor ?SSH_AGENT_RSA_SHA2_512
+                end,
     SignRequest = #ssh_agent_sign_request{key_blob = PubKeyBlob, data = SigData, flags = SignFlags},
     SignResponse = ssh_agent:send(SignRequest, KeyCbOpts),
     #ssh_agent_sign_response{signature = #ssh_agent_signature{blob = Blob}} = SignResponse,

@@ -127,6 +127,8 @@ while test -n "$1" ; do
 	    OPTIMIZED_BUILD=true;;
         -O0|-Og)
             ;;
+        -fno-common|-fno-omit-frame-pointer|-std=gnu99)
+            ;;
 	-O*)
 	    # Optimization hardcoded
 	    OPTIMIZE_FLAGS="-Ox -Z7";
@@ -204,7 +206,7 @@ while test -n "$1" ; do
 	    y=`echo $x | sed 's,^-l\(.*\),\1,g'`;
 	    LINKCMD="$LINKCMD $x";;
         -std=c++*)
-            CMD="$CMD /std:c++17 /Zc:__cplusplus";;
+            CMD="$CMD /std:c++20 /Zc:__cplusplus";;
 	/*.c)
 	    SOURCES="$SOURCES $x";;
 	*.c)

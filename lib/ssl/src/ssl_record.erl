@@ -49,7 +49,8 @@
          record_protocol_role/1,
          step_encryption_state/1,
          step_encryption_state_read/1,
-         step_encryption_state_write/1]).
+         step_encryption_state_write/1,
+         drop_aead_handles/1]).
 
 %% Payload encryption/decryption
 -export([cipher/4, cipher/5, decipher/4,
@@ -147,6 +148,22 @@ step_encryption_state_write(#state{connection_states =
     NewWrite = PendingWrite#{sequence_number => 0},
     State#state{connection_states =
                     ConnStates#{current_write => maps:remove(aead_handle, NewWrite)}}.
+
+%%--------------------------------------------------------------------
+-spec drop_aead_handles(connection_states()) -> connection_states().
+%%
+%% Description: Drops the cached AEAD cipher handles of the current read
+%% and write states. A handle is a NIF resource of about one kilobyte
+%% that is only a cache: the next record recreates it from the key. Call
+%% this before an idle process hibernates so that an idle connection does
+%% not hold them.
+%%--------------------------------------------------------------------
+drop_aead_handles(ConnectionStates) ->
+    maps:map(fun(Key, State) when Key =:= current_read; Key =:= current_write ->
+                     maps:remove(aead_handle, State);
+                (_Key, State) ->
+                     State
+             end, ConnectionStates).
 
 %%--------------------------------------------------------------------
 -spec set_security_params(#security_parameters{}, #security_parameters{},
@@ -412,7 +429,7 @@ nonce_seed(_,_, CipherState) ->
 %%--------------------------------------------------------------------
 
 empty_connection_state(ConnectionEnd) ->
-    MaxEarlyDataSize = ssl_config:get_max_early_data_size(),
+    MaxEarlyDataSize = 0, %% TLS-1.3 only, this is not called by TLS-1.3
     empty_connection_state(ConnectionEnd, _Version = undefined, MaxEarlyDataSize).
 %%
 empty_connection_state(ConnectionEnd, Version, MaxEarlyDataSize) ->
@@ -444,11 +461,13 @@ make_random(_Version) ->
     Random_28_bytes = ssl_cipher:random_bytes(28),
     <<?UINT32(Secs_since_1970), Random_28_bytes/binary>>.
 
--compile({inline, [is_correct_mac/2]}).
-is_correct_mac(Mac, Mac) ->
-    true;
-is_correct_mac(_M,_H) ->
-    false.
+is_correct_mac(Mac1, Mac2) ->
+    try
+        crypto:hash_equals(Mac1, Mac2)
+    catch
+        error:badarg ->
+            false
+    end.
 
 -compile({inline, [record_protocol_role/1]}).
 record_protocol_role(client) ->

@@ -3,7 +3,7 @@
 %%
 %% SPDX-License-Identifier: Apache-2.0
 %%
-%% Copyright Ericsson AB 2018-2025. All Rights Reserved.
+%% Copyright Ericsson AB 2018-2026. All Rights Reserved.
 %%
 %% Licensed under the Apache License, Version 2.0 (the "License");
 %% you may not use this file except in compliance with the License.
@@ -61,6 +61,54 @@
 
 -include("beam_ssa.hrl").
 
+-export_record([b_module, b_function, b_blk, b_set,
+                b_ret, b_br, b_switch,
+                b_var, b_literal, b_remote, b_local]).
+
+-record #b_module {anno=#{} :: beam_ssa:anno(),
+                   name :: module(),
+                   exports :: [{atom(),arity()}],
+                   attributes :: list(),
+                   body :: [beam_ssa:b_function()]}.
+-record #b_function {anno=#{} :: beam_ssa:anno(),
+                     args :: [beam_ssa:b_var()],
+                     bs :: #{beam_ssa:label()=>beam_ssa:b_blk()},
+                     cnt :: beam_ssa:label()}.
+
+-record #b_blk {anno=#{} :: beam_ssa:anno(),
+                is :: [beam_ssa:b_set()],
+                last :: beam_ssa:terminator()}.
+-record #b_set {anno=#{} :: beam_ssa:anno(),
+                dst=none :: 'none'|beam_ssa:b_var(),
+                op :: beam_ssa:op(),
+                args=[] :: [beam_ssa:argument()]}.
+
+%% Terminators.
+-record #b_ret {anno=#{} :: beam_ssa:anno(),
+                arg :: beam_ssa:value()}.
+
+-record #b_br {anno=#{},
+               bool :: beam_ssa:value(),
+               succ :: beam_ssa:label(),
+               fail :: beam_ssa:label()}.
+
+-record #b_switch {anno=#{} :: beam_ssa:anno(),
+                   arg :: beam_ssa:value(),
+                   fail :: beam_ssa:label(),
+                   list :: [{beam_ssa:b_literal(),beam_ssa:label()}]}.
+
+%% Values.
+-record #b_var {name :: beam_ssa:var_name()}.
+
+-record #b_literal {val :: beam_ssa:literal_value()}.
+
+-record #b_remote {mod   :: beam_ssa:value(),
+                   name  :: beam_ssa:value(),
+                   arity :: non_neg_integer()}.
+
+-record #b_local {name  :: beam_ssa:b_literal(),
+                  arity :: non_neg_integer()}.
+
 -type b_module()   :: #b_module{}.
 -type b_function() :: #b_function{}.
 -type b_blk()      :: #b_blk{}.
@@ -87,7 +135,7 @@
 -type var_name()   :: atom() | non_neg_integer().
 
 -type literal_value() :: atom() | integer() | float() | list() |
-                         nil() | tuple() | map() | binary() | fun().
+                         nil() | tuple() | map() | binary() | fun() | record().
 
 -type op()   :: {'bif',atom()} |
                 {'float',float_op()} |
@@ -229,6 +277,7 @@ no_side_effect(#b_set{op=Op}) ->
         get_tuple_element -> true;
         has_map_field -> true;
         is_nonempty_list -> true;
+        is_record_accessible -> true;
         is_tagged_tuple -> true;
         make_fun -> true;
         match_fail -> true;
@@ -1207,7 +1256,6 @@ merge_blocks_1([L|Ls], Preds0, Blocks0) ->
                 true ->
                     #b_blk{is=Is0} = Blk0,
                     #b_blk{is=Is1} = Blk1,
-                    verify_merge_is(Is1),
                     Is = merge_fix_succeeded(Is0 ++ Is1, Blk1),
                     Blk = Blk1#b_blk{is=Is},
                     Blocks1 = maps:remove(L, Blocks0),
@@ -1263,18 +1311,20 @@ merge_fix_succeeded([_|_]=Is0, #b_blk{}) ->
     end;
 merge_fix_succeeded(Is, _Blk) -> Is.
 
-verify_merge_is([#b_set{op=Op}|_]) ->
-    %% The merged block has only one predecessor, so it should not have any phi
-    %% nodes.
-    true = Op =/= phi;                          %Assertion.
-verify_merge_is(_) ->
-    ok.
-
 is_merge_allowed(?EXCEPTION_BLOCK, #b_blk{}, #b_blk{}) ->
     false;
 is_merge_allowed(_L, #b_blk{is=[#b_set{op=landingpad} | _]}, #b_blk{}) ->
     false;
 is_merge_allowed(_L, #b_blk{}, #b_blk{is=[#b_set{op=landingpad} | _]}) ->
+    false;
+is_merge_allowed(_, #b_blk{}, #b_blk{is=[#b_set{op=phi}|_]}) ->
+    %% This is rare. The caller has verified that the block with the
+    %% phi node has a single predecessor. Phi nodes with a single
+    %% predecessor should not usually exist, so this means that some
+    %% optimization has been disabled, or that the phi node refers to
+    %% blocks that have been discarded. In either case, we can't merge
+    %% the blocks now. The phi node will be cleaned up and eliminated
+    %% later.
     false;
 is_merge_allowed(L, #b_blk{}=Blk1, #b_blk{is=[#b_set{}=I|_]}=Blk2) ->
     not is_loop_header(I) andalso
@@ -1282,24 +1332,12 @@ is_merge_allowed(L, #b_blk{}=Blk1, #b_blk{is=[#b_set{}=I|_]}=Blk2) ->
 is_merge_allowed(L, Blk1, Blk2) ->
     is_merge_allowed_1(L, Blk1, Blk2).
 
-is_merge_allowed_1(L, #b_blk{last=#b_br{}}=Blk, #b_blk{is=Is}) ->
+is_merge_allowed_1(L, #b_blk{last=#b_br{}}=Blk, #b_blk{}) ->
     %% The predecessor block must have exactly one successor (L) for
     %% the merge to be safe.
     case successors(Blk) of
-        [L] ->
-            case Is of
-                [#b_set{op=phi,args=[_]}|_] ->
-                    %% The type optimizer pass must have been
-                    %% turned off, since it would have removed this
-                    %% redundant phi node. Refuse to merge the blocks
-                    %% to ensure that this phi node remains at the
-                    %% beginning of a block.
-                    false;
-                _ ->
-                    true
-            end;
-        [_|_] ->
-            false
+        [L] -> true;
+        [_|_] -> false
     end;
 is_merge_allowed_1(_, #b_blk{last=#b_switch{}}, #b_blk{}) ->
     false.

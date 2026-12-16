@@ -3,7 +3,7 @@
 %%
 %% SPDX-License-Identifier: Apache-2.0
 %%
-%% Copyright Ericsson AB 2003-2025. All Rights Reserved.
+%% Copyright Ericsson AB 2003-2026. All Rights Reserved.
 %%
 %% Licensed under the Apache License, Version 2.0 (the "License");
 %% you may not use this file except in compliance with the License.
@@ -126,6 +126,17 @@ Extracts the nodes from the parsed XML tree according the XPath `String`.
 
 `Scalar` is an `#xmlObj{}` record record with the fields `type` and `value`,
 where `#xmlObj.type` is `boolean | number | string`.
+
+## Examples
+
+```erlang
+1> Xml = "<root><item id=\"a\">one</item><item id=\"b\">two</item></root>".
+"<root><item id=\"a\">one</item><item id=\"b\">two</item></root>"
+2> {Doc, []} = xmerl_scan:string(Xml).
+...
+3> xmerl_xs:value_of(xmerl_xpath:string("/root/item[2]", Doc)).
+["two"]
+```
 """.
 -spec string(String, Node, Parents, Doc, Options) ->
           [nodeEntity()] | Scalar when

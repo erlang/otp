@@ -3,7 +3,7 @@
 %%
 %% SPDX-License-Identifier: Apache-2.0
 %%
-%% Copyright Ericsson AB 1996-2025. All Rights Reserved.
+%% Copyright Ericsson AB 1996-2026. All Rights Reserved.
 %%
 %% Licensed under the Apache License, Version 2.0 (the "License");
 %% you may not use this file except in compliance with the License.
@@ -107,112 +107,16 @@ cached by default. Many of the functions that manipulate the code path
 accept the `cache` atom as an optional argument to enable caching
 selectively.
 
-## Loading of Code From Archive Files
+## Loading of Code From Escript Archives
 
-> #### Change {: .info }
->
-> The existing experimental support for archive files will be changed
-> in a future release. As of Erlang/OTP 27, the function `code:lib_dir/2`,
-> the `-code_path_choice` flag, and using `m:erl_prim_loader` for
-> reading files from an archive are deprecated.
->
-> `escript` scripts that use archive files should use
-> `escript:extract/2` to read data files from its archive instead of using
-> `code:lib_dir/2` and `m:erl_prim_loader`.
+An `escript` can contain a ZIP archive holding BEAM files and applications.
+At startup, the top directory and the application `ebin` directories in the
+embedded archive are added to the code path. Modules and application resource
+files are loaded from the embedded archive as needed. See `m:escript`.
 
-The Erlang archives are `ZIP` files with extension `.ez`. Erlang archives can
-also be [enclosed in `escript`](`m:escript`) files whose file extension is arbitrary.
+To read data files from the embedded archive, use `escript:extract/2`.
+The primitive loader retains support for the primary archive used by escripts.
 
-Erlang archive files can contain entire Erlang applications or parts of
-applications. The structure in an archive file is the same as the directory
-structure for an application. If you, for example, create an archive of
-`mnesia-4.4.7`, the archive file must be named `mnesia-4.4.7.ez` and it must
-contain a top directory named `mnesia-4.4.7`. If the version part of the name is
-omitted, it must also be omitted in the archive. That is, a `mnesia.ez` archive
-must contain a `mnesia` top directory.
-
-An archive file for an application can, for example, be created like this:
-
-```erlang
-zip:create("mnesia-4.4.7.ez",
-	["mnesia-4.4.7"],
-	[{cwd, code:lib_dir()},
-	 {compress, all},
-	 {uncompress,[".beam",".app"]}]).
-```
-
-Any file in the archive can be compressed, but to speed up the access of
-frequently read files, it can be a good idea to store `beam` and `app` files
-uncompressed in the archive.
-
-Normally the top directory of an application is located in library directory
-`$OTPROOT/lib` or in a directory referred to by environment variable `ERL_LIBS`.
-At startup, when the initial code path is computed, the code server also looks
-for archive files in these directories and possibly adds `ebin` directories in
-archives to the code path. The code path then contains paths to directories that
-look like `$OTPROOT/lib/mnesia.ez/mnesia/ebin` or
-`$OTPROOT/lib/mnesia-4.4.7.ez/mnesia-4.4.7/ebin`.
-
-The code server uses module `erl_prim_loader` in ERTS (possibly through
-`erl_boot_server`) to read code files from archives. However, the functions in
-`erl_prim_loader` can also be used by other applications to read files from
-archives. For example, the call
-`erl_prim_loader:list_dir( "/otp/root/lib/mnesia-4.4.7.ez/mnesia-4.4.7/examples/bench)"`
-would list the contents of a directory inside an archive. See
-`m:erl_prim_loader`.
-
-An application archive file and a regular application directory can coexist.
-This can be useful when it is needed to have parts of the application as regular
-files. A typical case is the `priv` directory, which must reside as a regular
-directory to link in drivers dynamically and start port programs. For other
-applications that do not need this, directory `priv` can reside in the archive
-and the files under the directory `priv` can be read through `erl_prim_loader`.
-
-When a directory is added to the code path and when the entire code path is
-(re)set, the code server decides which subdirectories in an application that are
-to be read from the archive and which that are to be read as regular files. If
-directories are added or removed afterwards, the file access can fail if the
-code path is not updated (possibly to the same path as before, to trigger the
-directory resolution update).
-
-For each directory on the second level in the application archive (`ebin`,
-`priv`, `src`, and so on), the code server first chooses the regular directory
-if it exists and second from the archive. Function `code:lib_dir/2` returns the
-path to the subdirectory. For example, `code:lib_dir(megaco, ebin)` can return
-`/otp/root/lib/megaco-3.9.1.1.ez/megaco-3.9.1.1/ebin` while
-`code:lib_dir(megaco, priv)` can return `/otp/root/lib/megaco-3.9.1.1/priv`.
-
-When an `escript` file contains an archive, there are no restrictions on the
-name of the `escript` and no restrictions on how many applications that can be
-stored in the embedded archive. Single Beam files can also reside on the top
-level in the archive. At startup, the top directory in the embedded archive and
-all (second level) `ebin` directories in the embedded archive are added to the
-code path. See [`escript`](`e:erts:escript_cmd.md`).
-
-A future-proof way for `escript` scripts to read data files from the archive is
-to use the `escript:extract/2` function.
-
-When the choice of directories in the code path is `strict` (which is
-the default as of Erlang/OTP 27), the directory that ends up in the
-code path is exactly the stated one. This means that if, for example,
-the directory `$OTPROOT/lib/mnesia-4.4.7/ebin` is explicitly added to
-the code path, the code server does not load files from
-`$OTPROOT/lib/mnesia-4.4.7.ez/mnesia-4.4.7/ebin`.
-
-This behavior can be controlled through command-line flag
-`-code_path_choice Choice`. If the flag is set to `relaxed`, the code server
-instead chooses a suitable directory depending on the actual file structure. If
-a regular application `ebin` directory exists, it is chosen. Otherwise, the
-directory `ebin` in the archive is chosen if it exists. If neither of them
-exists, the original directory is chosen.
-
-Command-line flag `-code_path_choice Choice` also affects how module `init`
-interprets the `boot script`. The interpretation of the explicit code paths in
-the `boot script` can be `strict` or `relaxed`. It is particularly useful to set
-the flag to `relaxed` when elaborating with code loading from archives without
-editing the `boot script`. The default has changed to `strict` in OTP 27 and the
-option is scheduled for removal in OTP 28. See module `m:init` in the
-Erts application.
 
 ## Current and Old Code
 
@@ -366,6 +270,7 @@ common reasons.
 	 load_abs/2,
 	 load_binary/3,
 	 atomic_load/1,
+         batch_load/1,
 	 prepare_loading/1,
 	 finish_loading/1,
 	 delete/1,
@@ -437,7 +342,7 @@ common reasons.
 -nominal debug_value() :: {debug_name(), debug_source()}.
 -nominal debug_atom_or_var() :: atom() | debug_var().
 -nominal debug_call() :: MFA :: {debug_atom_or_var(), debug_atom_or_var(), arity()}
-                       | FA :: {debug_atom_or_var(), arity()}
+                       | FA :: {atom(), arity()}
                        | debug_var().
 -nominal debug_info() :: [{debug_line(), #{frame_size => debug_frame(),
                                            vars => [debug_value()],
@@ -894,18 +799,6 @@ If a regular directory called `Name` or `Name-Vsn` exists in the code path with
 an `ebin` subdirectory, the path to this directory is returned (not the `ebin`
 directory).
 
-If the directory refers to a directory in an archive, the archive name is
-stripped away before the path is returned. For example, if directory
-`/usr/local/otp/lib/mnesia-4.2.2.ez/mnesia-4.2.2/ebin` is in the path,
-`/usr/local/otp/lib/mnesia-4.2.2/ebin` is returned. This means that the library
-directory for an application is the same, regardless if the application resides
-in an archive or not.
-
-> #### Warning {: .info }
->
-> Archives are experimental. In a future release, they can be removed or
-> their behavior can change.
-
 _Example:_
 
 ```erlang
@@ -930,16 +823,7 @@ lib_dir(App) when is_atom(App) ; is_list(App) -> call({dir,{lib_dir,App}}).
 Returns the path to a subdirectory directly under the top directory of an
 application.
 
-> #### Change {: .info }
->
-> This function is part of the archive support, which is an experimental
-> feature that will be changed or removed in a future release.
-
-Normally the subdirectories reside under the top directory for the
-application, but when applications at least partly reside in an archive, the
-situation is different. Some of the subdirectories can reside as regular
-directories while others reside in an archive file. It is not checked whether
-this directory exists.
+It is not checked whether this directory exists.
 
 Instead of using this function, use [`code:lib_dir/1`](`code:lib_dir/1`)
 and `filename:join/2`.
@@ -1417,6 +1301,110 @@ atomic_load(Modules) ->
     end.
 
 -doc """
+Tries to load all of the modules in the list `Modules`.
+
+Unlike `atomic_load/1`, a module-loading error does not prevent the other
+modules from being loaded, and modules with `on_load` functions are supported.
+Returns `{ok, Loaded, NotLoaded}`, where `Loaded` is a list of modules loaded
+successfully and `NotLoaded` is a map from failed modules to their error reasons.
+This result is returned even if all modules fail to load. For an empty list,
+the result is `{ok, [], #{}}`.
+
+Loading is not atomic, and successful loads are not rolled back.
+
+Modules without `on_load` functions are attempted first, using batch loading
+where possible. The remaining modules are loaded independently. This function
+waits for their `on_load` functions to finish, so a function that never finishes
+can prevent it from returning. No ordering between `on_load` functions is provided.
+
+Loading a module can fail for one of the following reasons:
+
+- **`badfile`** - The object code has an incorrect format or the module name in
+  the object code is not the expected module name.
+
+- **`nofile`** - No file with object code exists.
+
+- **`on_load_failure`** - An
+  [\-on_load function](`e:system:code_loading.md#on_load`) did not return `ok`.
+
+- **`duplicated`** - A module is included more than once in `Modules`.
+  None of the entries for that module is loaded.
+
+- **`not_purged`** - The object code cannot be loaded because an old version of
+  the code already exists.
+
+- **`sticky_directory`** - The module resides in a sticky directory.
+
+- **`pending_on_load`** - An earlier load of the module has an `on_load`
+  function that has not finished. This function does not wait for that load.
+
+- **`system_limit`** - A runtime resource limit prevents loading the module.
+
+The result describes the requested loads, not whether modules are already
+available. Old code is not automatically purged to allow reloading. If an
+`on_load` function fails, any previously current code remains available.
+""".
+-doc(#{since => <<"OTP 30.0">>}).
+-spec batch_load(Modules) -> {'ok',Loaded,NotLoaded} when
+      Modules :: [Module | {Module, Filename, Binary}],
+      Loaded :: [Module],
+      NotLoaded :: #{Module => What},
+      Module :: module(),
+      Filename :: file:filename(),
+      Binary :: binary(),
+      What :: load_error_rsn() | 'duplicated' | 'pending_on_load' | 'system_limit'.
+
+batch_load(Modules) ->
+    case partition_load(Modules, [], []) of
+        {ModBins,Ms} ->
+            batch_load_1(ModBins, Ms);
+        error ->
+            error(function_clause, [Modules])
+    end.
+
+batch_load_1(ModBins0, Ms0) ->
+    Errors0 = case prepare_check_uniq(ModBins0, Ms0) of
+                  ok -> #{};
+                  {error,Duplicated} -> maps:from_list(Duplicated)
+              end,
+    ModBins = [B || {M,_,_}=B <- ModBins0, not is_map_key(M, Errors0)],
+    Ms = [M || M <- Ms0, not is_map_key(M, Errors0)],
+    {Prep0,Errors1} = load_bins(ModBins),
+    {Prep1,Errors2} = load_mods(Ms),
+    {OnLoad,Normal} = partition_on_load(Prep0 ++ Prep1),
+    Errors3 = call({batch_finish_loading,Normal}),
+    Errors4 = batch_load_on_load(OnLoad),
+    NotLoaded = batch_load_errors(Errors1 ++ Errors2 ++ Errors4,
+                                 maps:merge(Errors0, Errors3)),
+    Modules = lists:usort([M || {M,_,_} <- ModBins0] ++ Ms0),
+    Loaded = [M || M <- Modules, not is_map_key(M, NotLoaded)],
+    {ok,Loaded,NotLoaded}.
+
+batch_load_on_load([]) ->
+    [];
+batch_load_on_load(OnLoad) ->
+    F = fun({M,{PC,File}}) ->
+        case call({batch_load_module,PC,M,File}) of
+            {module,M} -> {ok,ok};
+            {error,_}=Error -> Error
+        end
+    end,
+    {_,Errors} = do_par(F, OnLoad),
+    Errors.
+
+batch_load_errors([{M,Reason}|Errors], Acc)
+  when Reason =:= badfile; Reason =:= nofile; Reason =:= not_purged;
+       Reason =:= on_load_failure; Reason =:= sticky_directory;
+       Reason =:= pending_on_load; Reason =:= system_limit ->
+    batch_load_errors(Errors, Acc#{M => Reason});
+batch_load_errors([{_,{'DOWN',code_server,_}=Reason}|_], _Acc) ->
+    exit(Reason);
+batch_load_errors([{_,Reason}|_], _Acc) ->
+    error(Reason);
+batch_load_errors([], Acc) ->
+    Acc.
+
+-doc """
 Prepares to load the modules in the list `Modules`.
 
 Finish the loading by calling
@@ -1497,7 +1485,9 @@ partition_load([Item|T], Bs, Ms) ->
 	    error
     end;
 partition_load([], Bs, Ms) ->
-    {Bs,Ms}.
+    {Bs,Ms};
+partition_load(_, _, _) ->
+    error.
 
 do_prepare_loading(Modules) ->
     case partition_load(Modules, [], []) of
@@ -1617,8 +1607,10 @@ do_par(Fun, L) ->
 	    Res
     end.
 
--type par_fun_type() :: fun((module() | {module(), file:filename(), binary()}) ->
-                            {ok,_} | {error,_}).
+-type par_fun_type() :: fun((module() |
+                           {module(), file:filename(), binary()} |
+                           {module(), {reference(), file:filename()}}) ->
+                          {ok,_} | {error,_}).
 
 -spec do_par_fun(par_fun_type(), list()) -> fun(() -> no_return()).
 
@@ -1633,6 +1625,8 @@ do_par_fun(Fun, L) ->
 
 do_par_fun_each(Fun, Mod) when is_atom(Mod) ->
     do_par_fun_each(Fun, Mod, Mod);
+do_par_fun_each(Fun, {Mod, _} = Item) ->
+    do_par_fun_each(Fun, Mod, Item);
 do_par_fun_each(Fun, {Mod, _, _} = Item) ->
     do_par_fun_each(Fun, Mod, Item).
 
@@ -1681,7 +1675,8 @@ start_link() ->
 
 do_start() ->
     maybe_warn_for_cache(),
-    load_code_server_prerequisites(),
+    check_code_server_prerequisites(),
+    _ = erl_features:enabled(),
 
     {ok,[[Root0]]} = init:get_argument(root),
     Mode = start_get_mode(),
@@ -1695,20 +1690,19 @@ do_start() ->
 %% Make sure that all modules that the code_server process calls
 %% (directly or indirectly) are loaded. Otherwise the code_server
 %% process will deadlock.
+%% The modules are loaded by kernel:preload(minimal), but we have a
+%% check here to make extra sure that the modules are loaded.
 
-load_code_server_prerequisites() ->
+check_code_server_prerequisites() ->
     %% Please keep the alphabetical order.
     Needed = [beam_lib,
               binary,
 	      ets,
 	      filename,
-	      gb_sets,
-	      gb_trees,
 	      lists,
 	      os,
 	      unicode],
-    _ = [M = M:module_info(module) || M <- Needed],
-    _ = erl_features:enabled(),
+    _ = [true = erlang:module_loaded(M) || M <- Needed],
     ok.
 
 maybe_stick_dirs(interactive) ->

@@ -12,7 +12,7 @@
  *
  * SPDX-License-Identifier: Apache-2.0
  *
- * Copyright Ericsson AB 2011-2025. All Rights Reserved.
+ * Copyright Ericsson AB 2011-2026. All Rights Reserved.
  *
  * Licensed under the Apache License, Version 2.0 (the "License");
  * you may not use this file except in compliance with the License.
@@ -75,11 +75,25 @@
  * - relb - Release barrier. Orders both loads, and
  *          stores appearing *before* the atomic
  *          operation. These are not allowed to be
- *          reordered over the atomic operation.
+ *          reordered over the atomic operation. For a
+ *          read-modify-write operation this only applies
+ *          to the store part of the operation (as
+ *          memory_order_release in C11). That is, the
+ *          load part of the operation may be reordered
+ *          with loads and stores appearing before the
+ *          operation. A cmpxchg operation that fails
+ *          only performs a load. In that case loads and
+ *          stores appearing before the operation are
+ *          ordered before the load.
  * - acqb - Acquire barrier. Orders both loads, and stores
  *          appearing *after* the atomic operation. These
  *          are not allowed to be reordered over the
- *          atomic operation.
+ *          atomic operation. For a read-modify-write
+ *          operation this only applies to the load part
+ *          of the operation (as memory_order_acquire in
+ *          C11). That is, the store part of the operation
+ *          may be reordered with loads and stores
+ *          appearing after the operation.
  * - wb   - Write barrier. Orders *only* stores. These are
  *          not allowed to be reordered over the barrier.
  *          Store in atomic operation is ordered *after*
@@ -92,6 +106,15 @@
  *          loads according to data dependency across the
  *          barrier. Load in atomic operation is ordered
  *          before the barrier.
+ *
+ * Use the mb barrier version of a read-modify-write
+ * operation if both the load and the store part of the
+ * operation need to be ordered against surrounding loads
+ * and stores. This is, for example, needed when a store
+ * made by the operation is followed by a load of another
+ * memory location that another thread stores to before
+ * loading the memory location modified by the operation
+ * (a store buffering pattern).
  *
  * We implement all of these operation/barrier
  * combinations, regardless of whether they are useful
@@ -133,6 +156,13 @@
  *   and ends with either a load, or a store.
  * - All other operations begins with a load, and ends with
  *   either a load, or a store.
+ *
+ * When ordering preceding loads and stores before an operation
+ * beginning with a load (other than read), we only issue a
+ * LoadLoad|StoreLoad barrier before the operation on platforms
+ * where it is known that the store of the operation is ordered
+ * after its load (ETHR_RMW_STORE_ORDERED_AFTER_LOAD__). On other
+ * platforms a full memory barrier is issued.
  *
  * This is the minimum functionality that a native
  * implementation needs to provide:
@@ -694,10 +724,10 @@ int ETHR_DW_ATOMIC_FUNC__(cmpxchg_relb)(ethr_dw_atomic_t *var, ethr_dw_sint_t *v
 #if defined(ETHR_HAVE_DOUBLE_WORD_SZ_NATIVE_ATOMIC_OPS) && !defined(ETHR_RTCHK_USE_NATIVE_DW_ATOMIC_IMPL__)
     res =  ethr_dw_atomic_cmpxchg_relb__(var, val, old_val);
 #elif defined(ETHR_AMC_FALLBACK__)
-    ETHR_MEMBAR(ETHR_LoadLoad|ETHR_StoreLoad);
+    ETHR_MEMBAR_RMW_PRE_FULL_BARRIER__;
     res = amc_cmpxchg(&(&var->fallback)->amc, 1, (&var->fallback)->sint, val->sint, old_val->sint);
 #else
-    ETHR_MEMBAR(ETHR_LoadLoad|ETHR_StoreLoad);
+    ETHR_MEMBAR_RMW_PRE_FULL_BARRIER__;
     ETHR_ATOMIC_OP_FALLBACK_IMPL__((&var->fallback), 
 	{
 	    res = ((&var->fallback)->sint[0] == old_val->sint[0] && (&var->fallback)->sint[1] == old_val->sint[1]);
@@ -731,11 +761,11 @@ int ETHR_DW_ATOMIC_FUNC__(cmpxchg_mb)(ethr_dw_atomic_t *var, ethr_dw_sint_t *val
 #if defined(ETHR_HAVE_DOUBLE_WORD_SZ_NATIVE_ATOMIC_OPS) && !defined(ETHR_RTCHK_USE_NATIVE_DW_ATOMIC_IMPL__)
     res =  ethr_dw_atomic_cmpxchg_mb__(var, val, old_val);
 #elif defined(ETHR_AMC_FALLBACK__)
-    ETHR_MEMBAR(ETHR_LoadLoad|ETHR_StoreLoad);
+    ETHR_MEMBAR_RMW_PRE_FULL_BARRIER__;
     res = amc_cmpxchg(&(&var->fallback)->amc, 1, (&var->fallback)->sint, val->sint, old_val->sint);
     ETHR_MEMBAR(ETHR_LoadLoad|ETHR_LoadStore|ETHR_StoreLoad|ETHR_StoreStore);
 #else
-    ETHR_MEMBAR(ETHR_LoadLoad|ETHR_StoreLoad);
+    ETHR_MEMBAR_RMW_PRE_FULL_BARRIER__;
     ETHR_ATOMIC_OP_FALLBACK_IMPL__((&var->fallback), 
 	{
 	    res = ((&var->fallback)->sint[0] == old_val->sint[0] && (&var->fallback)->sint[1] == old_val->sint[1]);
@@ -1360,11 +1390,11 @@ ethr_sint_t ethr_atomic_cmpxchg_relb(ethr_atomic_t *var, ethr_sint_t val, ethr_s
 #if defined(ETHR_HAVE_WORD_SZ_NATIVE_ATOMIC_OPS)
     res =  ethr_atomic_cmpxchg_relb__(var, val, old_val);
 #elif defined(ETHR_AMC_FALLBACK__)
-    ETHR_MEMBAR(ETHR_LoadLoad|ETHR_StoreLoad);
+    ETHR_MEMBAR_RMW_PRE_FULL_BARRIER__;
     res = old_val;
     (void) amc_cmpxchg(&var->amc, 0, &var->sint, &val, &res);
 #else
-    ETHR_MEMBAR(ETHR_LoadLoad|ETHR_StoreLoad);
+    ETHR_MEMBAR_RMW_PRE_FULL_BARRIER__;
     ETHR_ATOMIC_OP_FALLBACK_IMPL__(var, res = (*var == old_val ? (*var = val, old_val) : *var));
 #endif
     return res;
@@ -1378,12 +1408,12 @@ ethr_sint_t ethr_atomic_cmpxchg_mb(ethr_atomic_t *var, ethr_sint_t val, ethr_sin
 #if defined(ETHR_HAVE_WORD_SZ_NATIVE_ATOMIC_OPS)
     res =  ethr_atomic_cmpxchg_mb__(var, val, old_val);
 #elif defined(ETHR_AMC_FALLBACK__)
-    ETHR_MEMBAR(ETHR_LoadLoad|ETHR_StoreLoad);
+    ETHR_MEMBAR_RMW_PRE_FULL_BARRIER__;
     res = old_val;
     (void) amc_cmpxchg(&var->amc, 0, &var->sint, &val, &res);
     ETHR_MEMBAR(ETHR_LoadLoad|ETHR_LoadStore|ETHR_StoreLoad|ETHR_StoreStore);
 #else
-    ETHR_MEMBAR(ETHR_LoadLoad|ETHR_StoreLoad);
+    ETHR_MEMBAR_RMW_PRE_FULL_BARRIER__;
     ETHR_ATOMIC_OP_FALLBACK_IMPL__(var, res = (*var == old_val ? (*var = val, old_val) : *var));
     ETHR_MEMBAR(ETHR_LoadLoad|ETHR_LoadStore|ETHR_StoreLoad|ETHR_StoreStore);
 #endif
@@ -1479,10 +1509,10 @@ ethr_sint_t ethr_atomic_xchg_relb(ethr_atomic_t *var, ethr_sint_t val)
 #if defined(ETHR_HAVE_WORD_SZ_NATIVE_ATOMIC_OPS)
     res =  ethr_atomic_xchg_relb__(var, val);
 #elif defined(ETHR_AMC_FALLBACK__)
-    ETHR_MEMBAR(ETHR_LoadLoad|ETHR_StoreLoad);
+    ETHR_MEMBAR_RMW_PRE_FULL_BARRIER__;
     ETHR_AMC_MODIFICATION_OPS__(&var->amc, res = var->sint; var->sint = val);
 #else
-    ETHR_MEMBAR(ETHR_LoadLoad|ETHR_StoreLoad);
+    ETHR_MEMBAR_RMW_PRE_FULL_BARRIER__;
     ETHR_ATOMIC_OP_FALLBACK_IMPL__(var, res = *var; *var = val);
 #endif
     return res;
@@ -1496,11 +1526,11 @@ ethr_sint_t ethr_atomic_xchg_mb(ethr_atomic_t *var, ethr_sint_t val)
 #if defined(ETHR_HAVE_WORD_SZ_NATIVE_ATOMIC_OPS)
     res =  ethr_atomic_xchg_mb__(var, val);
 #elif defined(ETHR_AMC_FALLBACK__)
-    ETHR_MEMBAR(ETHR_LoadLoad|ETHR_StoreLoad);
+    ETHR_MEMBAR_RMW_PRE_FULL_BARRIER__;
     ETHR_AMC_MODIFICATION_OPS__(&var->amc, res = var->sint; var->sint = val);
     ETHR_MEMBAR(ETHR_LoadLoad|ETHR_LoadStore|ETHR_StoreLoad|ETHR_StoreStore);
 #else
-    ETHR_MEMBAR(ETHR_LoadLoad|ETHR_StoreLoad);
+    ETHR_MEMBAR_RMW_PRE_FULL_BARRIER__;
     ETHR_ATOMIC_OP_FALLBACK_IMPL__(var, res = *var; *var = val);
     ETHR_MEMBAR(ETHR_LoadLoad|ETHR_LoadStore|ETHR_StoreLoad|ETHR_StoreStore);
 #endif
@@ -1812,10 +1842,10 @@ ethr_sint_t ethr_atomic_add_read_relb(ethr_atomic_t *var, ethr_sint_t val)
 #if defined(ETHR_HAVE_WORD_SZ_NATIVE_ATOMIC_OPS)
     res =  ethr_atomic_add_read_relb__(var, val);
 #elif defined(ETHR_AMC_FALLBACK__)
-    ETHR_MEMBAR(ETHR_LoadLoad|ETHR_StoreLoad);
+    ETHR_MEMBAR_RMW_PRE_FULL_BARRIER__;
     ETHR_AMC_MODIFICATION_OPS__(&var->amc, var->sint += val; res = var->sint);
 #else
-    ETHR_MEMBAR(ETHR_LoadLoad|ETHR_StoreLoad);
+    ETHR_MEMBAR_RMW_PRE_FULL_BARRIER__;
     ETHR_ATOMIC_OP_FALLBACK_IMPL__(var, *var += val; res = *var);
 #endif
     return res;
@@ -1829,11 +1859,11 @@ ethr_sint_t ethr_atomic_add_read_mb(ethr_atomic_t *var, ethr_sint_t val)
 #if defined(ETHR_HAVE_WORD_SZ_NATIVE_ATOMIC_OPS)
     res =  ethr_atomic_add_read_mb__(var, val);
 #elif defined(ETHR_AMC_FALLBACK__)
-    ETHR_MEMBAR(ETHR_LoadLoad|ETHR_StoreLoad);
+    ETHR_MEMBAR_RMW_PRE_FULL_BARRIER__;
     ETHR_AMC_MODIFICATION_OPS__(&var->amc, var->sint += val; res = var->sint);
     ETHR_MEMBAR(ETHR_LoadLoad|ETHR_LoadStore|ETHR_StoreLoad|ETHR_StoreStore);
 #else
-    ETHR_MEMBAR(ETHR_LoadLoad|ETHR_StoreLoad);
+    ETHR_MEMBAR_RMW_PRE_FULL_BARRIER__;
     ETHR_ATOMIC_OP_FALLBACK_IMPL__(var, *var += val; res = *var);
     ETHR_MEMBAR(ETHR_LoadLoad|ETHR_LoadStore|ETHR_StoreLoad|ETHR_StoreStore);
 #endif
@@ -2045,10 +2075,10 @@ ethr_sint_t ethr_atomic_inc_read_relb(ethr_atomic_t *var)
 #if defined(ETHR_HAVE_WORD_SZ_NATIVE_ATOMIC_OPS)
     res =  ethr_atomic_inc_read_relb__(var);
 #elif defined(ETHR_AMC_FALLBACK__)
-    ETHR_MEMBAR(ETHR_LoadLoad|ETHR_StoreLoad);
+    ETHR_MEMBAR_RMW_PRE_FULL_BARRIER__;
     ETHR_AMC_MODIFICATION_OPS__(&var->amc, res = ++(var->sint));
 #else
-    ETHR_MEMBAR(ETHR_LoadLoad|ETHR_StoreLoad);
+    ETHR_MEMBAR_RMW_PRE_FULL_BARRIER__;
     ETHR_ATOMIC_OP_FALLBACK_IMPL__(var, res = ++(*var));
 #endif
     return res;
@@ -2062,11 +2092,11 @@ ethr_sint_t ethr_atomic_inc_read_mb(ethr_atomic_t *var)
 #if defined(ETHR_HAVE_WORD_SZ_NATIVE_ATOMIC_OPS)
     res =  ethr_atomic_inc_read_mb__(var);
 #elif defined(ETHR_AMC_FALLBACK__)
-    ETHR_MEMBAR(ETHR_LoadLoad|ETHR_StoreLoad);
+    ETHR_MEMBAR_RMW_PRE_FULL_BARRIER__;
     ETHR_AMC_MODIFICATION_OPS__(&var->amc, res = ++(var->sint));
     ETHR_MEMBAR(ETHR_LoadLoad|ETHR_LoadStore|ETHR_StoreLoad|ETHR_StoreStore);
 #else
-    ETHR_MEMBAR(ETHR_LoadLoad|ETHR_StoreLoad);
+    ETHR_MEMBAR_RMW_PRE_FULL_BARRIER__;
     ETHR_ATOMIC_OP_FALLBACK_IMPL__(var, res = ++(*var));
     ETHR_MEMBAR(ETHR_LoadLoad|ETHR_LoadStore|ETHR_StoreLoad|ETHR_StoreStore);
 #endif
@@ -2162,10 +2192,10 @@ ethr_sint_t ethr_atomic_dec_read_relb(ethr_atomic_t *var)
 #if defined(ETHR_HAVE_WORD_SZ_NATIVE_ATOMIC_OPS)
     res =  ethr_atomic_dec_read_relb__(var);
 #elif defined(ETHR_AMC_FALLBACK__)
-    ETHR_MEMBAR(ETHR_LoadLoad|ETHR_StoreLoad);
+    ETHR_MEMBAR_RMW_PRE_FULL_BARRIER__;
     ETHR_AMC_MODIFICATION_OPS__(&var->amc, res = --(var->sint));
 #else
-    ETHR_MEMBAR(ETHR_LoadLoad|ETHR_StoreLoad);
+    ETHR_MEMBAR_RMW_PRE_FULL_BARRIER__;
     ETHR_ATOMIC_OP_FALLBACK_IMPL__(var, res = --(*var));
 #endif
     return res;
@@ -2179,11 +2209,11 @@ ethr_sint_t ethr_atomic_dec_read_mb(ethr_atomic_t *var)
 #if defined(ETHR_HAVE_WORD_SZ_NATIVE_ATOMIC_OPS)
     res =  ethr_atomic_dec_read_mb__(var);
 #elif defined(ETHR_AMC_FALLBACK__)
-    ETHR_MEMBAR(ETHR_LoadLoad|ETHR_StoreLoad);
+    ETHR_MEMBAR_RMW_PRE_FULL_BARRIER__;
     ETHR_AMC_MODIFICATION_OPS__(&var->amc, res = --(var->sint));
     ETHR_MEMBAR(ETHR_LoadLoad|ETHR_LoadStore|ETHR_StoreLoad|ETHR_StoreStore);
 #else
-    ETHR_MEMBAR(ETHR_LoadLoad|ETHR_StoreLoad);
+    ETHR_MEMBAR_RMW_PRE_FULL_BARRIER__;
     ETHR_ATOMIC_OP_FALLBACK_IMPL__(var, res = --(*var));
     ETHR_MEMBAR(ETHR_LoadLoad|ETHR_LoadStore|ETHR_StoreLoad|ETHR_StoreStore);
 #endif
@@ -2274,10 +2304,10 @@ void ethr_atomic_add_relb(ethr_atomic_t *var, ethr_sint_t val)
 #if defined(ETHR_HAVE_WORD_SZ_NATIVE_ATOMIC_OPS)
     ethr_atomic_add_relb__(var, val);
 #elif defined(ETHR_AMC_FALLBACK__)
-    ETHR_MEMBAR(ETHR_LoadLoad|ETHR_StoreLoad);
+    ETHR_MEMBAR_RMW_PRE_FULL_BARRIER__;
     ETHR_AMC_MODIFICATION_OPS__(&var->amc, var->sint += val);
 #else
-    ETHR_MEMBAR(ETHR_LoadLoad|ETHR_StoreLoad);
+    ETHR_MEMBAR_RMW_PRE_FULL_BARRIER__;
     ETHR_ATOMIC_OP_FALLBACK_IMPL__(var, *var += val);
 #endif
 
@@ -2290,11 +2320,11 @@ void ethr_atomic_add_mb(ethr_atomic_t *var, ethr_sint_t val)
 #if defined(ETHR_HAVE_WORD_SZ_NATIVE_ATOMIC_OPS)
     ethr_atomic_add_mb__(var, val);
 #elif defined(ETHR_AMC_FALLBACK__)
-    ETHR_MEMBAR(ETHR_LoadLoad|ETHR_StoreLoad);
+    ETHR_MEMBAR_RMW_PRE_FULL_BARRIER__;
     ETHR_AMC_MODIFICATION_OPS__(&var->amc, var->sint += val);
     ETHR_MEMBAR(ETHR_LoadLoad|ETHR_LoadStore|ETHR_StoreLoad|ETHR_StoreStore);
 #else
-    ETHR_MEMBAR(ETHR_LoadLoad|ETHR_StoreLoad);
+    ETHR_MEMBAR_RMW_PRE_FULL_BARRIER__;
     ETHR_ATOMIC_OP_FALLBACK_IMPL__(var, *var += val);
     ETHR_MEMBAR(ETHR_LoadLoad|ETHR_LoadStore|ETHR_StoreLoad|ETHR_StoreStore);
 #endif
@@ -2385,10 +2415,10 @@ void ethr_atomic_inc_relb(ethr_atomic_t *var)
 #if defined(ETHR_HAVE_WORD_SZ_NATIVE_ATOMIC_OPS)
     ethr_atomic_inc_relb__(var);
 #elif defined(ETHR_AMC_FALLBACK__)
-    ETHR_MEMBAR(ETHR_LoadLoad|ETHR_StoreLoad);
+    ETHR_MEMBAR_RMW_PRE_FULL_BARRIER__;
     ETHR_AMC_MODIFICATION_OPS__(&var->amc, ++(var->sint));
 #else
-    ETHR_MEMBAR(ETHR_LoadLoad|ETHR_StoreLoad);
+    ETHR_MEMBAR_RMW_PRE_FULL_BARRIER__;
     ETHR_ATOMIC_OP_FALLBACK_IMPL__(var, ++(*var));
 #endif
 
@@ -2401,11 +2431,11 @@ void ethr_atomic_inc_mb(ethr_atomic_t *var)
 #if defined(ETHR_HAVE_WORD_SZ_NATIVE_ATOMIC_OPS)
     ethr_atomic_inc_mb__(var);
 #elif defined(ETHR_AMC_FALLBACK__)
-    ETHR_MEMBAR(ETHR_LoadLoad|ETHR_StoreLoad);
+    ETHR_MEMBAR_RMW_PRE_FULL_BARRIER__;
     ETHR_AMC_MODIFICATION_OPS__(&var->amc, ++(var->sint));
     ETHR_MEMBAR(ETHR_LoadLoad|ETHR_LoadStore|ETHR_StoreLoad|ETHR_StoreStore);
 #else
-    ETHR_MEMBAR(ETHR_LoadLoad|ETHR_StoreLoad);
+    ETHR_MEMBAR_RMW_PRE_FULL_BARRIER__;
     ETHR_ATOMIC_OP_FALLBACK_IMPL__(var, ++(*var));
     ETHR_MEMBAR(ETHR_LoadLoad|ETHR_LoadStore|ETHR_StoreLoad|ETHR_StoreStore);
 #endif
@@ -2496,10 +2526,10 @@ void ethr_atomic_dec_relb(ethr_atomic_t *var)
 #if defined(ETHR_HAVE_WORD_SZ_NATIVE_ATOMIC_OPS)
     ethr_atomic_dec_relb__(var);
 #elif defined(ETHR_AMC_FALLBACK__)
-    ETHR_MEMBAR(ETHR_LoadLoad|ETHR_StoreLoad);
+    ETHR_MEMBAR_RMW_PRE_FULL_BARRIER__;
     ETHR_AMC_MODIFICATION_OPS__(&var->amc, --(var->sint));
 #else
-    ETHR_MEMBAR(ETHR_LoadLoad|ETHR_StoreLoad);
+    ETHR_MEMBAR_RMW_PRE_FULL_BARRIER__;
     ETHR_ATOMIC_OP_FALLBACK_IMPL__(var, --(*var));
 #endif
 
@@ -2512,11 +2542,11 @@ void ethr_atomic_dec_mb(ethr_atomic_t *var)
 #if defined(ETHR_HAVE_WORD_SZ_NATIVE_ATOMIC_OPS)
     ethr_atomic_dec_mb__(var);
 #elif defined(ETHR_AMC_FALLBACK__)
-    ETHR_MEMBAR(ETHR_LoadLoad|ETHR_StoreLoad);
+    ETHR_MEMBAR_RMW_PRE_FULL_BARRIER__;
     ETHR_AMC_MODIFICATION_OPS__(&var->amc, --(var->sint));
     ETHR_MEMBAR(ETHR_LoadLoad|ETHR_LoadStore|ETHR_StoreLoad|ETHR_StoreStore);
 #else
-    ETHR_MEMBAR(ETHR_LoadLoad|ETHR_StoreLoad);
+    ETHR_MEMBAR_RMW_PRE_FULL_BARRIER__;
     ETHR_ATOMIC_OP_FALLBACK_IMPL__(var, --(*var));
     ETHR_MEMBAR(ETHR_LoadLoad|ETHR_LoadStore|ETHR_StoreLoad|ETHR_StoreStore);
 #endif
@@ -2612,10 +2642,10 @@ ethr_sint_t ethr_atomic_read_band_relb(ethr_atomic_t *var, ethr_sint_t val)
 #if defined(ETHR_HAVE_WORD_SZ_NATIVE_ATOMIC_OPS)
     res =  ethr_atomic_read_band_relb__(var, val);
 #elif defined(ETHR_AMC_FALLBACK__)
-    ETHR_MEMBAR(ETHR_LoadLoad|ETHR_StoreLoad);
+    ETHR_MEMBAR_RMW_PRE_FULL_BARRIER__;
     ETHR_AMC_MODIFICATION_OPS__(&var->amc, res = var->sint; var->sint &= val);
 #else
-    ETHR_MEMBAR(ETHR_LoadLoad|ETHR_StoreLoad);
+    ETHR_MEMBAR_RMW_PRE_FULL_BARRIER__;
     ETHR_ATOMIC_OP_FALLBACK_IMPL__(var, res = *var; *var &= val);
 #endif
     return res;
@@ -2629,11 +2659,11 @@ ethr_sint_t ethr_atomic_read_band_mb(ethr_atomic_t *var, ethr_sint_t val)
 #if defined(ETHR_HAVE_WORD_SZ_NATIVE_ATOMIC_OPS)
     res =  ethr_atomic_read_band_mb__(var, val);
 #elif defined(ETHR_AMC_FALLBACK__)
-    ETHR_MEMBAR(ETHR_LoadLoad|ETHR_StoreLoad);
+    ETHR_MEMBAR_RMW_PRE_FULL_BARRIER__;
     ETHR_AMC_MODIFICATION_OPS__(&var->amc, res = var->sint; var->sint &= val);
     ETHR_MEMBAR(ETHR_LoadLoad|ETHR_LoadStore|ETHR_StoreLoad|ETHR_StoreStore);
 #else
-    ETHR_MEMBAR(ETHR_LoadLoad|ETHR_StoreLoad);
+    ETHR_MEMBAR_RMW_PRE_FULL_BARRIER__;
     ETHR_ATOMIC_OP_FALLBACK_IMPL__(var, res = *var; *var &= val);
     ETHR_MEMBAR(ETHR_LoadLoad|ETHR_LoadStore|ETHR_StoreLoad|ETHR_StoreStore);
 #endif
@@ -2729,10 +2759,10 @@ ethr_sint_t ethr_atomic_read_bor_relb(ethr_atomic_t *var, ethr_sint_t val)
 #if defined(ETHR_HAVE_WORD_SZ_NATIVE_ATOMIC_OPS)
     res =  ethr_atomic_read_bor_relb__(var, val);
 #elif defined(ETHR_AMC_FALLBACK__)
-    ETHR_MEMBAR(ETHR_LoadLoad|ETHR_StoreLoad);
+    ETHR_MEMBAR_RMW_PRE_FULL_BARRIER__;
     ETHR_AMC_MODIFICATION_OPS__(&var->amc, res = var->sint; var->sint |= val);
 #else
-    ETHR_MEMBAR(ETHR_LoadLoad|ETHR_StoreLoad);
+    ETHR_MEMBAR_RMW_PRE_FULL_BARRIER__;
     ETHR_ATOMIC_OP_FALLBACK_IMPL__(var, res = *var; *var |= val);
 #endif
     return res;
@@ -2746,11 +2776,11 @@ ethr_sint_t ethr_atomic_read_bor_mb(ethr_atomic_t *var, ethr_sint_t val)
 #if defined(ETHR_HAVE_WORD_SZ_NATIVE_ATOMIC_OPS)
     res =  ethr_atomic_read_bor_mb__(var, val);
 #elif defined(ETHR_AMC_FALLBACK__)
-    ETHR_MEMBAR(ETHR_LoadLoad|ETHR_StoreLoad);
+    ETHR_MEMBAR_RMW_PRE_FULL_BARRIER__;
     ETHR_AMC_MODIFICATION_OPS__(&var->amc, res = var->sint; var->sint |= val);
     ETHR_MEMBAR(ETHR_LoadLoad|ETHR_LoadStore|ETHR_StoreLoad|ETHR_StoreStore);
 #else
-    ETHR_MEMBAR(ETHR_LoadLoad|ETHR_StoreLoad);
+    ETHR_MEMBAR_RMW_PRE_FULL_BARRIER__;
     ETHR_ATOMIC_OP_FALLBACK_IMPL__(var, res = *var; *var |= val);
     ETHR_MEMBAR(ETHR_LoadLoad|ETHR_LoadStore|ETHR_StoreLoad|ETHR_StoreStore);
 #endif
@@ -2857,7 +2887,7 @@ ethr_sint32_t ethr_atomic32_cmpxchg_relb(ethr_atomic32_t *var, ethr_sint32_t val
 #if defined(ETHR_HAVE_32BIT_NATIVE_ATOMIC_OPS)
     res =  ethr_atomic32_cmpxchg_relb__(var, val, old_val);
 #else
-    ETHR_MEMBAR(ETHR_LoadLoad|ETHR_StoreLoad);
+    ETHR_MEMBAR_RMW_PRE_FULL_BARRIER__;
     ETHR_ATOMIC_OP_FALLBACK_IMPL__(var, res = (*var == old_val ? (*var = val, old_val) : *var));
 #endif
     return res;
@@ -2871,7 +2901,7 @@ ethr_sint32_t ethr_atomic32_cmpxchg_mb(ethr_atomic32_t *var, ethr_sint32_t val, 
 #if defined(ETHR_HAVE_32BIT_NATIVE_ATOMIC_OPS)
     res =  ethr_atomic32_cmpxchg_mb__(var, val, old_val);
 #else
-    ETHR_MEMBAR(ETHR_LoadLoad|ETHR_StoreLoad);
+    ETHR_MEMBAR_RMW_PRE_FULL_BARRIER__;
     ETHR_ATOMIC_OP_FALLBACK_IMPL__(var, res = (*var == old_val ? (*var = val, old_val) : *var));
     ETHR_MEMBAR(ETHR_LoadLoad|ETHR_LoadStore|ETHR_StoreLoad|ETHR_StoreStore);
 #endif
@@ -2956,7 +2986,7 @@ ethr_sint32_t ethr_atomic32_xchg_relb(ethr_atomic32_t *var, ethr_sint32_t val)
 #if defined(ETHR_HAVE_32BIT_NATIVE_ATOMIC_OPS)
     res =  ethr_atomic32_xchg_relb__(var, val);
 #else
-    ETHR_MEMBAR(ETHR_LoadLoad|ETHR_StoreLoad);
+    ETHR_MEMBAR_RMW_PRE_FULL_BARRIER__;
     ETHR_ATOMIC_OP_FALLBACK_IMPL__(var, res = *var; *var = val);
 #endif
     return res;
@@ -2970,7 +3000,7 @@ ethr_sint32_t ethr_atomic32_xchg_mb(ethr_atomic32_t *var, ethr_sint32_t val)
 #if defined(ETHR_HAVE_32BIT_NATIVE_ATOMIC_OPS)
     res =  ethr_atomic32_xchg_mb__(var, val);
 #else
-    ETHR_MEMBAR(ETHR_LoadLoad|ETHR_StoreLoad);
+    ETHR_MEMBAR_RMW_PRE_FULL_BARRIER__;
     ETHR_ATOMIC_OP_FALLBACK_IMPL__(var, res = *var; *var = val);
     ETHR_MEMBAR(ETHR_LoadLoad|ETHR_LoadStore|ETHR_StoreLoad|ETHR_StoreStore);
 #endif
@@ -3235,7 +3265,7 @@ ethr_sint32_t ethr_atomic32_add_read_relb(ethr_atomic32_t *var, ethr_sint32_t va
 #if defined(ETHR_HAVE_32BIT_NATIVE_ATOMIC_OPS)
     res =  ethr_atomic32_add_read_relb__(var, val);
 #else
-    ETHR_MEMBAR(ETHR_LoadLoad|ETHR_StoreLoad);
+    ETHR_MEMBAR_RMW_PRE_FULL_BARRIER__;
     ETHR_ATOMIC_OP_FALLBACK_IMPL__(var, *var += val; res = *var);
 #endif
     return res;
@@ -3249,7 +3279,7 @@ ethr_sint32_t ethr_atomic32_add_read_mb(ethr_atomic32_t *var, ethr_sint32_t val)
 #if defined(ETHR_HAVE_32BIT_NATIVE_ATOMIC_OPS)
     res =  ethr_atomic32_add_read_mb__(var, val);
 #else
-    ETHR_MEMBAR(ETHR_LoadLoad|ETHR_StoreLoad);
+    ETHR_MEMBAR_RMW_PRE_FULL_BARRIER__;
     ETHR_ATOMIC_OP_FALLBACK_IMPL__(var, *var += val; res = *var);
     ETHR_MEMBAR(ETHR_LoadLoad|ETHR_LoadStore|ETHR_StoreLoad|ETHR_StoreStore);
 #endif
@@ -3433,7 +3463,7 @@ ethr_sint32_t ethr_atomic32_inc_read_relb(ethr_atomic32_t *var)
 #if defined(ETHR_HAVE_32BIT_NATIVE_ATOMIC_OPS)
     res =  ethr_atomic32_inc_read_relb__(var);
 #else
-    ETHR_MEMBAR(ETHR_LoadLoad|ETHR_StoreLoad);
+    ETHR_MEMBAR_RMW_PRE_FULL_BARRIER__;
     ETHR_ATOMIC_OP_FALLBACK_IMPL__(var, res = ++(*var));
 #endif
     return res;
@@ -3447,7 +3477,7 @@ ethr_sint32_t ethr_atomic32_inc_read_mb(ethr_atomic32_t *var)
 #if defined(ETHR_HAVE_32BIT_NATIVE_ATOMIC_OPS)
     res =  ethr_atomic32_inc_read_mb__(var);
 #else
-    ETHR_MEMBAR(ETHR_LoadLoad|ETHR_StoreLoad);
+    ETHR_MEMBAR_RMW_PRE_FULL_BARRIER__;
     ETHR_ATOMIC_OP_FALLBACK_IMPL__(var, res = ++(*var));
     ETHR_MEMBAR(ETHR_LoadLoad|ETHR_LoadStore|ETHR_StoreLoad|ETHR_StoreStore);
 #endif
@@ -3532,7 +3562,7 @@ ethr_sint32_t ethr_atomic32_dec_read_relb(ethr_atomic32_t *var)
 #if defined(ETHR_HAVE_32BIT_NATIVE_ATOMIC_OPS)
     res =  ethr_atomic32_dec_read_relb__(var);
 #else
-    ETHR_MEMBAR(ETHR_LoadLoad|ETHR_StoreLoad);
+    ETHR_MEMBAR_RMW_PRE_FULL_BARRIER__;
     ETHR_ATOMIC_OP_FALLBACK_IMPL__(var, res = --(*var));
 #endif
     return res;
@@ -3546,7 +3576,7 @@ ethr_sint32_t ethr_atomic32_dec_read_mb(ethr_atomic32_t *var)
 #if defined(ETHR_HAVE_32BIT_NATIVE_ATOMIC_OPS)
     res =  ethr_atomic32_dec_read_mb__(var);
 #else
-    ETHR_MEMBAR(ETHR_LoadLoad|ETHR_StoreLoad);
+    ETHR_MEMBAR_RMW_PRE_FULL_BARRIER__;
     ETHR_ATOMIC_OP_FALLBACK_IMPL__(var, res = --(*var));
     ETHR_MEMBAR(ETHR_LoadLoad|ETHR_LoadStore|ETHR_StoreLoad|ETHR_StoreStore);
 #endif
@@ -3626,7 +3656,7 @@ void ethr_atomic32_add_relb(ethr_atomic32_t *var, ethr_sint32_t val)
 #if defined(ETHR_HAVE_32BIT_NATIVE_ATOMIC_OPS)
     ethr_atomic32_add_relb__(var, val);
 #else
-    ETHR_MEMBAR(ETHR_LoadLoad|ETHR_StoreLoad);
+    ETHR_MEMBAR_RMW_PRE_FULL_BARRIER__;
     ETHR_ATOMIC_OP_FALLBACK_IMPL__(var, *var += val);
 #endif
 
@@ -3639,7 +3669,7 @@ void ethr_atomic32_add_mb(ethr_atomic32_t *var, ethr_sint32_t val)
 #if defined(ETHR_HAVE_32BIT_NATIVE_ATOMIC_OPS)
     ethr_atomic32_add_mb__(var, val);
 #else
-    ETHR_MEMBAR(ETHR_LoadLoad|ETHR_StoreLoad);
+    ETHR_MEMBAR_RMW_PRE_FULL_BARRIER__;
     ETHR_ATOMIC_OP_FALLBACK_IMPL__(var, *var += val);
     ETHR_MEMBAR(ETHR_LoadLoad|ETHR_LoadStore|ETHR_StoreLoad|ETHR_StoreStore);
 #endif
@@ -3719,7 +3749,7 @@ void ethr_atomic32_inc_relb(ethr_atomic32_t *var)
 #if defined(ETHR_HAVE_32BIT_NATIVE_ATOMIC_OPS)
     ethr_atomic32_inc_relb__(var);
 #else
-    ETHR_MEMBAR(ETHR_LoadLoad|ETHR_StoreLoad);
+    ETHR_MEMBAR_RMW_PRE_FULL_BARRIER__;
     ETHR_ATOMIC_OP_FALLBACK_IMPL__(var, ++(*var));
 #endif
 
@@ -3732,7 +3762,7 @@ void ethr_atomic32_inc_mb(ethr_atomic32_t *var)
 #if defined(ETHR_HAVE_32BIT_NATIVE_ATOMIC_OPS)
     ethr_atomic32_inc_mb__(var);
 #else
-    ETHR_MEMBAR(ETHR_LoadLoad|ETHR_StoreLoad);
+    ETHR_MEMBAR_RMW_PRE_FULL_BARRIER__;
     ETHR_ATOMIC_OP_FALLBACK_IMPL__(var, ++(*var));
     ETHR_MEMBAR(ETHR_LoadLoad|ETHR_LoadStore|ETHR_StoreLoad|ETHR_StoreStore);
 #endif
@@ -3812,7 +3842,7 @@ void ethr_atomic32_dec_relb(ethr_atomic32_t *var)
 #if defined(ETHR_HAVE_32BIT_NATIVE_ATOMIC_OPS)
     ethr_atomic32_dec_relb__(var);
 #else
-    ETHR_MEMBAR(ETHR_LoadLoad|ETHR_StoreLoad);
+    ETHR_MEMBAR_RMW_PRE_FULL_BARRIER__;
     ETHR_ATOMIC_OP_FALLBACK_IMPL__(var, --(*var));
 #endif
 
@@ -3825,7 +3855,7 @@ void ethr_atomic32_dec_mb(ethr_atomic32_t *var)
 #if defined(ETHR_HAVE_32BIT_NATIVE_ATOMIC_OPS)
     ethr_atomic32_dec_mb__(var);
 #else
-    ETHR_MEMBAR(ETHR_LoadLoad|ETHR_StoreLoad);
+    ETHR_MEMBAR_RMW_PRE_FULL_BARRIER__;
     ETHR_ATOMIC_OP_FALLBACK_IMPL__(var, --(*var));
     ETHR_MEMBAR(ETHR_LoadLoad|ETHR_LoadStore|ETHR_StoreLoad|ETHR_StoreStore);
 #endif
@@ -3910,7 +3940,7 @@ ethr_sint32_t ethr_atomic32_read_band_relb(ethr_atomic32_t *var, ethr_sint32_t v
 #if defined(ETHR_HAVE_32BIT_NATIVE_ATOMIC_OPS)
     res =  ethr_atomic32_read_band_relb__(var, val);
 #else
-    ETHR_MEMBAR(ETHR_LoadLoad|ETHR_StoreLoad);
+    ETHR_MEMBAR_RMW_PRE_FULL_BARRIER__;
     ETHR_ATOMIC_OP_FALLBACK_IMPL__(var, res = *var; *var &= val);
 #endif
     return res;
@@ -3924,7 +3954,7 @@ ethr_sint32_t ethr_atomic32_read_band_mb(ethr_atomic32_t *var, ethr_sint32_t val
 #if defined(ETHR_HAVE_32BIT_NATIVE_ATOMIC_OPS)
     res =  ethr_atomic32_read_band_mb__(var, val);
 #else
-    ETHR_MEMBAR(ETHR_LoadLoad|ETHR_StoreLoad);
+    ETHR_MEMBAR_RMW_PRE_FULL_BARRIER__;
     ETHR_ATOMIC_OP_FALLBACK_IMPL__(var, res = *var; *var &= val);
     ETHR_MEMBAR(ETHR_LoadLoad|ETHR_LoadStore|ETHR_StoreLoad|ETHR_StoreStore);
 #endif
@@ -4009,7 +4039,7 @@ ethr_sint32_t ethr_atomic32_read_bor_relb(ethr_atomic32_t *var, ethr_sint32_t va
 #if defined(ETHR_HAVE_32BIT_NATIVE_ATOMIC_OPS)
     res =  ethr_atomic32_read_bor_relb__(var, val);
 #else
-    ETHR_MEMBAR(ETHR_LoadLoad|ETHR_StoreLoad);
+    ETHR_MEMBAR_RMW_PRE_FULL_BARRIER__;
     ETHR_ATOMIC_OP_FALLBACK_IMPL__(var, res = *var; *var |= val);
 #endif
     return res;
@@ -4023,7 +4053,7 @@ ethr_sint32_t ethr_atomic32_read_bor_mb(ethr_atomic32_t *var, ethr_sint32_t val)
 #if defined(ETHR_HAVE_32BIT_NATIVE_ATOMIC_OPS)
     res =  ethr_atomic32_read_bor_mb__(var, val);
 #else
-    ETHR_MEMBAR(ETHR_LoadLoad|ETHR_StoreLoad);
+    ETHR_MEMBAR_RMW_PRE_FULL_BARRIER__;
     ETHR_ATOMIC_OP_FALLBACK_IMPL__(var, res = *var; *var |= val);
     ETHR_MEMBAR(ETHR_LoadLoad|ETHR_LoadStore|ETHR_StoreLoad|ETHR_StoreStore);
 #endif

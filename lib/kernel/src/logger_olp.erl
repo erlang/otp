@@ -3,7 +3,7 @@
 %%
 %% SPDX-License-Identifier: Apache-2.0
 %%
-%% Copyright Ericsson AB 2017-2025. All Rights Reserved.
+%% Copyright Ericsson AB 2017-2026. All Rights Reserved.
 %%
 %% Licensed under the Apache License, Version 2.0 (the "License");
 %% you may not use this file except in compliance with the License.
@@ -27,6 +27,8 @@
 
 -include("logger_olp.hrl").
 -include("logger_internal.hrl").
+
+-compile([{nowarn_deprecated_function, [{erlang,exit,2}]}]).
 
 %% API
 -export([start_link/4, load/2, info/1, reset/1, stop/1, restart/1,

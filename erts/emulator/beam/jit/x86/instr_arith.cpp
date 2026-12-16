@@ -127,7 +127,7 @@ void BeamGlobalAssembler::emit_plus_body_shared() {
     Label error = a.new_label();
 
     emit_enter_frame();
-    emit_enter_runtime();
+    emit_enter_runtime<Update::eReductions>();
 
     /* Save original arguments for the error path. */
     a.mov(TMP_MEM1q, ARG2);
@@ -136,7 +136,7 @@ void BeamGlobalAssembler::emit_plus_body_shared() {
     a.mov(ARG1, c_p);
     runtime_call<Eterm (*)(Process *, Eterm, Eterm), erts_mixed_plus>();
 
-    emit_leave_runtime();
+    emit_leave_runtime<Update::eReductions>();
     emit_leave_frame();
 
     emit_test_the_non_value(RET);
@@ -158,13 +158,13 @@ void BeamGlobalAssembler::emit_plus_body_shared() {
 
 void BeamGlobalAssembler::emit_plus_guard_shared() {
     emit_enter_frame();
-    emit_enter_runtime();
+    emit_enter_runtime<Update::eReductions>();
 
     a.mov(ARG1, c_p);
     /* ARG2 and ARG3 were set by the caller */
     runtime_call<Eterm (*)(Process *, Eterm, Eterm), erts_mixed_plus>();
 
-    emit_leave_runtime();
+    emit_leave_runtime<Update::eReductions>();
     emit_leave_frame();
 
     /* Set ZF if the addition failed. */
@@ -185,7 +185,7 @@ void BeamModuleAssembler::emit_i_plus(const ArgSource &LHS,
         /* Must be signed for the template magic in is_int_n<32> to work for
          * negative numbers. */
         rhs_untagged = RHS.as<ArgSmall>().getSigned() << _TAG_IMMED1_SIZE;
-        is_rhs_literal = Support::is_int_n<32>(rhs_untagged);
+        is_rhs_literal = Bitwise::fits_signed<32>(rhs_untagged);
     }
 
     if (always_small(LHS) && always_small(RHS) && small_result) {
@@ -264,7 +264,7 @@ void BeamGlobalAssembler::emit_minus_body_shared() {
     Label error = a.new_label();
 
     emit_enter_frame();
-    emit_enter_runtime();
+    emit_enter_runtime<Update::eReductions>();
 
     /* Save original arguments for the error path. */
     a.mov(TMP_MEM1q, ARG2);
@@ -273,7 +273,7 @@ void BeamGlobalAssembler::emit_minus_body_shared() {
     a.mov(ARG1, c_p);
     runtime_call<Eterm (*)(Process *, Eterm, Eterm), erts_mixed_minus>();
 
-    emit_leave_runtime();
+    emit_leave_runtime<Update::eReductions>();
     emit_leave_frame();
 
     emit_test_the_non_value(RET);
@@ -295,13 +295,13 @@ void BeamGlobalAssembler::emit_minus_body_shared() {
 
 void BeamGlobalAssembler::emit_minus_guard_shared() {
     emit_enter_frame();
-    emit_enter_runtime();
+    emit_enter_runtime<Update::eReductions>();
 
     a.mov(ARG1, c_p);
     /* ARG2 and ARG3 were set by the caller */
     runtime_call<Eterm (*)(Process *, Eterm, Eterm), erts_mixed_minus>();
 
-    emit_leave_runtime();
+    emit_leave_runtime<Update::eReductions>();
     emit_leave_frame();
 
     /* Set ZF if the addition failed. */
@@ -321,7 +321,7 @@ void BeamModuleAssembler::emit_i_minus(const ArgSource &LHS,
         /* Must be signed for the template magic in is_int_n<32> to work for
          * negative numbers. */
         rhs_untagged = RHS.as<ArgSmall>().getSigned() << _TAG_IMMED1_SIZE;
-        is_rhs_literal = Support::is_int_n<32>(rhs_untagged);
+        is_rhs_literal = Bitwise::fits_signed<32>(rhs_untagged);
     }
 
     if (always_small(LHS) && always_small(RHS) && small_result) {
@@ -397,7 +397,7 @@ void BeamGlobalAssembler::emit_unary_minus_body_shared() {
     Label error = a.new_label();
 
     emit_enter_frame();
-    emit_enter_runtime();
+    emit_enter_runtime<Update::eReductions>();
 
     /* Save original arguments for the error path. */
     a.mov(TMP_MEM1q, ARG2);
@@ -405,7 +405,7 @@ void BeamGlobalAssembler::emit_unary_minus_body_shared() {
     a.mov(ARG1, c_p);
     runtime_call<Eterm (*)(Process *, Eterm), erts_unary_minus>();
 
-    emit_leave_runtime();
+    emit_leave_runtime<Update::eReductions>();
     emit_leave_frame();
 
     emit_test_the_non_value(RET);
@@ -425,13 +425,13 @@ void BeamGlobalAssembler::emit_unary_minus_body_shared() {
 
 void BeamGlobalAssembler::emit_unary_minus_guard_shared() {
     emit_enter_frame();
-    emit_enter_runtime();
+    emit_enter_runtime<Update::eReductions>();
 
     a.mov(ARG1, c_p);
     /* ARG2 was set by the caller */
     runtime_call<Eterm (*)(Process *, Eterm), erts_unary_minus>();
 
-    emit_leave_runtime();
+    emit_leave_runtime<Update::eReductions>();
     emit_leave_frame();
 
     /* Set ZF if the negation failed. */
@@ -538,7 +538,7 @@ void BeamGlobalAssembler::emit_int_div_rem_guard_shared() {
 
     a.bind(generic);
     {
-        emit_enter_runtime();
+        emit_enter_runtime<Update::eReductions>();
 
         a.mov(ARG2, ARG1);
         a.mov(ARG3, ARG4);
@@ -548,7 +548,7 @@ void BeamGlobalAssembler::emit_int_div_rem_guard_shared() {
         runtime_call<int (*)(Process *, Eterm, Eterm, Eterm *, Eterm *),
                      erts_int_div_rem>();
 
-        emit_leave_runtime();
+        emit_leave_runtime<Update::eReductions>();
 
         /* erts_int_div returns 0 on failure and 1 on success. */
         a.test(RETd, RETd);
@@ -620,7 +620,7 @@ void BeamGlobalAssembler::emit_int_div_rem_body_shared() {
 
     a.bind(generic_div);
     {
-        emit_enter_runtime();
+        emit_enter_runtime<Update::eReductions>();
 
         /* Save MFA and original arguments for the error path. */
         a.mov(TMP_MEM1q, ARG1);
@@ -635,7 +635,7 @@ void BeamGlobalAssembler::emit_int_div_rem_body_shared() {
         runtime_call<int (*)(Process *, Eterm, Eterm, Eterm *, Eterm *),
                      erts_int_div_rem>();
 
-        emit_leave_runtime();
+        emit_leave_runtime<Update::eReductions>();
         emit_leave_frame();
 
         /* erts_int_div returns 0 on failure and 1 on success. */
@@ -713,15 +713,13 @@ void BeamModuleAssembler::emit_div_rem(const ArgLabel &Fail,
             a.short_().jne(generic_div);
         }
 
-        if (Support::is_power_of_2(divisor) &&
+        if (Bitwise::is_power_of_2(divisor) &&
             std::get<0>(getClampedRange(LHS)) >= 0) {
             /* Unsigned integer division. */
-            int trailing_bits = Support::ctz<Eterm>(divisor);
+            int trailing_bits = Bitwise::ctz<Eterm>(divisor);
 
             if (need_rem) {
-                Uint mask = Support::lsb_mask<Uint>(trailing_bits +
-                                                    _TAG_IMMED1_SIZE);
-                mask = (1ULL << (trailing_bits + _TAG_IMMED1_SIZE)) - 1;
+                Uint mask = (1ULL << (trailing_bits + _TAG_IMMED1_SIZE)) - 1;
                 comment("optimized rem by replacing with masking");
                 mov_imm(x86::rdx, mask);
                 a.and_(x86::rdx, x86::rax);
@@ -732,9 +730,9 @@ void BeamModuleAssembler::emit_div_rem(const ArgLabel &Fail,
                 a.shr(x86::rax, imm(trailing_bits));
                 a.or_(x86::rax, imm(_TAG_IMMED1_SMALL));
             }
-        } else if (Support::is_power_of_2(divisor)) {
+        } else if (Bitwise::is_power_of_2(divisor)) {
             /* Signed integer division. */
-            int shift = Support::ctz<Eterm>(divisor);
+            int shift = Bitwise::ctz<Eterm>(divisor);
             Sint offset = (divisor - 1) << _TAG_IMMED1_SIZE;
 
             if (need_rem) {
@@ -752,7 +750,7 @@ void BeamModuleAssembler::emit_div_rem(const ArgLabel &Fail,
                 a.shr(ARG1, imm(63));
                 a.add(x86::rax, ARG1);
             } else {
-                if (Support::is_int_n<32>(offset)) {
+                if (Bitwise::fits_signed<32>(offset)) {
                     a.lea(ARG1, x86::qword_ptr(x86::rax, offset));
                 } else {
                     a.mov(ARG1, offset);
@@ -776,11 +774,44 @@ void BeamModuleAssembler::emit_div_rem(const ArgLabel &Fail,
                 a.or_(x86::rax, imm(_TAG_IMMED1_SMALL));
             }
         } else {
-            comment("divide with inlined code");
-            a.mov(ARG6, imm(divisor));
             a.sar(x86::rax, imm(_TAG_IMMED1_SIZE));
-            a.cqo();
-            a.idiv(ARG6);
+
+            if (divisor > 0) {
+                unsigned shift;
+                Uint reciprocal = beam_jit_div_reciprocal(divisor, &shift);
+
+                comment("optimized div by multiplying with the reciprocal");
+                a.mov(ARG1, x86::rax);
+                mov_imm(ARG6, reciprocal);
+                a.imul(x86::rdx, x86::rax, ARG6);
+                if (shift != 0) {
+                    a.sar(x86::rdx, imm(shift));
+                }
+                if (std::get<0>(getClampedRange(LHS)) >= 0) {
+                    a.mov(x86::rax, x86::rdx);
+                } else {
+                    a.mov(x86::rax, ARG1);
+                    a.shr(x86::rax, imm(63));
+                    a.add(x86::rax, x86::rdx);
+                }
+
+                if (need_rem) {
+                    if (Bitwise::fits_signed<32>(divisor)) {
+                        a.imul(x86::rdx, x86::rax, imm(divisor));
+                    } else {
+                        mov_imm(ARG6, divisor);
+                        a.mov(x86::rdx, x86::rax);
+                        a.imul(x86::rdx, ARG6);
+                    }
+                    a.sub(ARG1, x86::rdx);
+                    a.mov(x86::rdx, ARG1);
+                }
+            } else {
+                comment("divide with inlined code");
+                a.mov(ARG6, imm(divisor));
+                a.cqo();
+                a.idiv(ARG6);
+            }
 
             if (need_div) {
                 a.sal(x86::rax, imm(_TAG_IMMED1_SIZE));
@@ -916,7 +947,7 @@ void BeamGlobalAssembler::emit_mul_add_guard_shared() {
     Label done = a.new_label();
 
     emit_enter_frame();
-    emit_enter_runtime();
+    emit_enter_runtime<Update::eReductions>();
 
     a.mov(TMP_MEM1q, ARG4);
 
@@ -928,17 +959,26 @@ void BeamGlobalAssembler::emit_mul_add_guard_shared() {
     a.mov(ARG3, TMP_MEM1q);
     a.mov(ARG2, RET);
     a.mov(ARG1, c_p);
-    a.cmp(ARG3, imm(make_small(0)));
-    a.short_().je(done);
+
     runtime_call<Eterm (*)(Process *, Eterm, Eterm), erts_mixed_plus>();
 
     a.bind(done);
-    emit_leave_runtime();
+    emit_leave_runtime<Update::eReductions>();
     emit_leave_frame();
 
     emit_test_the_non_value(RET); /* Sets ZF for use in caller */
 
     a.ret();
+}
+
+/* ARG2 = Src1
+ * ARG3 = Src2
+ *
+ * The result is returned in RET.
+ */
+void BeamGlobalAssembler::emit_mul_body_shared() {
+    mov_imm(ARG4, THE_NON_VALUE);
+    a.jmp(labels[mul_add_body_shared]);
 }
 
 /* ARG2 = Src1
@@ -951,13 +991,13 @@ void BeamGlobalAssembler::emit_mul_add_body_shared() {
           mul_error = a.new_label(), do_error = a.new_label();
 
     emit_enter_frame();
-    emit_enter_runtime();
+    emit_enter_runtime<Update::eReductions>();
 
     /* Save original arguments for the error path. */
     a.mov(TMP_MEM1q, ARG2);
     a.mov(TMP_MEM2q, ARG3);
     a.mov(ARG1, c_p);
-    a.cmp(ARG4, imm(make_small(0)));
+    emit_test_the_non_value(ARG4);
     a.short_().je(mul_only);
     a.mov(TMP_MEM4q, ARG4);
 
@@ -965,7 +1005,7 @@ void BeamGlobalAssembler::emit_mul_add_body_shared() {
     runtime_call<Eterm (*)(Process *, Eterm, Eterm, Eterm, Eterm *),
                  erts_mul_add>();
 
-    emit_leave_runtime();
+    emit_leave_runtime<Update::eReductions>();
     emit_leave_frame();
 
     emit_test_the_non_value(RET);
@@ -977,7 +1017,7 @@ void BeamGlobalAssembler::emit_mul_add_body_shared() {
     {
         runtime_call<Eterm (*)(Process *, Eterm, Eterm), erts_mixed_times>();
 
-        emit_leave_runtime();
+        emit_leave_runtime<Update::eReductions>();
         emit_leave_frame();
 
         emit_test_the_non_value(RET);
@@ -1012,52 +1052,59 @@ void BeamGlobalAssembler::emit_mul_add_body_shared() {
 /* ARG2 = Src1
  * ARG3 = Src2
  *
- * The result is returned in RET.
- */
-void BeamGlobalAssembler::emit_mul_body_shared() {
-    mov_imm(ARG4, make_small(0));
-    a.jmp(labels[mul_add_body_shared]);
-}
-
-/* ARG2 = Src1
- * ARG3 = Src2
- *
  * Result is returned in RET, error is indicated by ZF.
  */
 void BeamGlobalAssembler::emit_mul_guard_shared() {
-    mov_imm(ARG4, make_small(0));
-    a.jmp(labels[mul_add_guard_shared]);
+    emit_enter_frame();
+    emit_enter_runtime<Update::eReductions>();
+
+    a.mov(ARG1, c_p);
+
+    runtime_call<Eterm (*)(Process *, Eterm, Eterm), erts_mixed_times>();
+
+    emit_leave_runtime<Update::eReductions>();
+    emit_leave_frame();
+
+    emit_test_the_non_value(RET); /* Sets ZF for use in caller */
+
+    a.ret();
 }
 
 void BeamModuleAssembler::emit_i_mul_add(const ArgLabel &Fail,
                                          const ArgSource &Src1,
                                          const ArgSource &Src2,
                                          const ArgSource &Src3,
-                                         const ArgSource &Src4,
+                                         const ArgVal &Src4,
                                          const ArgRegister &Dst) {
+    bool has_increment = !Src4.isWord();
     bool is_product_small = is_product_small_if_args_are_small(Src1, Src2);
-    bool is_sum_small = is_sum_small_if_args_are_small(Src3, Src4);
+    bool is_sum_small =
+            !has_increment || is_sum_small_if_args_are_small(Src3, Src4);
     bool sometimes_small = !(Src2.isLiteral() || Src4.isLiteral());
     bool is_increment_zero =
             Src4.isSmall() && Src4.as<ArgSmall>().getSigned() == 0;
     Sint factor = 0;
     int left_shift = -1;
 
-    if (is_increment_zero) {
-        comment("(adding zero)");
+    if (!has_increment) {
+        comment("(no increment)");
+    } else {
+        comment("(with increment)");
     }
 
     if (Src2.isSmall()) {
         factor = Src2.as<ArgSmall>().getSigned();
-        if (Support::is_power_of_2(factor)) {
-            left_shift = Support::ctz<Eterm>(factor);
+        if (Bitwise::is_power_of_2(factor)) {
+            left_shift = Bitwise::ctz<Eterm>(factor);
         }
     }
 
-    if (always_small(Src1) && Src2.isSmall() && Src4.isSmall() &&
-        is_product_small && is_sum_small) {
+    if (always_small(Src1) && Src2.isSmall() &&
+        (!has_increment || Src4.isSmall()) && is_product_small &&
+        is_sum_small) {
         x86::Mem p;
-        Sint increment = Src4.as<ArgSmall>().get();
+        Sint increment =
+                has_increment ? Src4.as<ArgSmall>().get() : make_small(0);
         increment -= factor * _TAG_IMMED1_SMALL;
 
         switch (factor) {
@@ -1081,7 +1128,7 @@ void BeamModuleAssembler::emit_i_mul_add(const ArgLabel &Fail,
             break;
         }
 
-        if (Support::is_int_n<32>(increment) && p.has_index()) {
+        if (Bitwise::fits_signed<32>(increment) && p.has_index()) {
             comment("optimizing multiplication and addition using LEA");
             mov_arg(RET, Src1);
             a.lea(RET, p);
@@ -1090,13 +1137,14 @@ void BeamModuleAssembler::emit_i_mul_add(const ArgLabel &Fail,
         }
     }
 
-    if (always_small(Src1) && always_small(Src2) && always_small(Src4) &&
-        is_product_small && is_sum_small) {
+    if (always_small(Src1) && always_small(Src2) &&
+        (!has_increment || always_small(Src4)) && is_product_small &&
+        is_sum_small) {
         comment("multiplication and addition without overflow check");
         if (Src2.isSmall()) {
             mov_arg(RET, Src1);
             a.and_(RET, imm(~_TAG_IMMED1_MASK));
-            if (Support::is_power_of_2(factor)) {
+            if (Bitwise::is_power_of_2(factor)) {
                 comment("optimized multiplication by replacing with left "
                         "shift");
                 a.shl(RET, imm(left_shift));
@@ -1112,7 +1160,7 @@ void BeamModuleAssembler::emit_i_mul_add(const ArgLabel &Fail,
             a.imul(RET, ARG2);
         }
 
-        if (is_increment_zero) {
+        if (is_increment_zero || !has_increment) {
             a.or_(RET, imm(_TAG_IMMED1_SMALL));
         } else {
             mov_arg(ARG2, Src4);
@@ -1126,20 +1174,38 @@ void BeamModuleAssembler::emit_i_mul_add(const ArgLabel &Fail,
     Label next = a.new_label(), mixed = a.new_label();
 
     mov_arg(ARG2, Src1);
-    mov_arg(ARG3, Src2);
-    if (!is_increment_zero) {
+    if (!Src2.isSmall()) {
+        mov_arg(ARG3, Src2);
+    }
+
+    if (has_increment) {
         mov_arg(ARG4, Src4);
     }
 
-    if (!sometimes_small) {
-        comment("skipped test for small because one operand is never small");
+    if (always_small(Src1) && always_small(Src2) &&
+        (!has_increment || always_small(Src4))) {
+        comment("skipped test for small operands since they are always "
+                "small");
+        a.mov(RET, ARG2);
+        if (Src2.isSmall()) {
+            mov_imm(ARG5, Src2.as<ArgSmall>().getSigned());
+        } else {
+            a.mov(ARG5, ARG3);
+            a.sar(ARG5, imm(_TAG_IMMED1_SIZE));
+        }
     } else if (Src2.isSmall()) {
+        comment("test for small operands");
         Sint val = Src2.as<ArgSmall>().getSigned();
-        emit_are_both_small(mixed, Src1, ARG2, Src4, ARG4);
+        if (has_increment) {
+            emit_are_both_small(mixed, Src1, ARG2, Src4, ARG4);
+        } else {
+            emit_is_small(mixed, Src1, ARG2);
+        }
         a.mov(RET, ARG2);
         mov_imm(ARG5, val);
     } else {
-        if (is_increment_zero) {
+        comment("test for small operands");
+        if (!has_increment || always_small(Src4)) {
             emit_are_both_small(mixed, Src1, ARG2, Src2, ARG3);
         } else if (always_small(Src1)) {
             emit_are_both_small(mixed, Src2, ARG3, Src4, ARG4);
@@ -1174,7 +1240,7 @@ void BeamModuleAssembler::emit_i_mul_add(const ArgLabel &Fail,
             a.short_().jo(mixed);
         }
 
-        if (is_increment_zero) {
+        if (is_increment_zero || !has_increment) {
             a.or_(RET, imm(_TAG_IMMED1_SMALL));
         } else {
             a.add(RET, ARG4);
@@ -1191,15 +1257,19 @@ void BeamModuleAssembler::emit_i_mul_add(const ArgLabel &Fail,
     /* Call mixed multiplication. */
     a.bind(mixed);
     {
+        if (Src2.isSmall()) {
+            mov_arg(ARG3, Src2);
+        }
+
         if (Fail.get() != 0) {
-            if (is_increment_zero) {
+            if (!has_increment) {
                 safe_fragment_call(ga->get_mul_guard_shared());
             } else {
                 safe_fragment_call(ga->get_mul_add_guard_shared());
             }
             a.je(resolve_beam_label(Fail));
         } else {
-            if (is_increment_zero) {
+            if (!has_increment) {
                 safe_fragment_call(ga->get_mul_body_shared());
             } else {
                 safe_fragment_call(ga->get_mul_add_body_shared());
@@ -1217,14 +1287,14 @@ void BeamModuleAssembler::emit_i_mul_add(const ArgLabel &Fail,
 template<typename T, T Func>
 void BeamGlobalAssembler::emit_bitwise_fallback_guard() {
     emit_enter_frame();
-    emit_enter_runtime();
+    emit_enter_runtime<Update::eReductions>();
 
     a.mov(ARG1, c_p);
     /* ARG2 is already set to LHS */
     a.mov(ARG3, RET);
     runtime_call<T, Func>();
 
-    emit_leave_runtime();
+    emit_leave_runtime<Update::eReductions>();
     emit_leave_frame();
 
     emit_test_the_non_value(RET);
@@ -1239,7 +1309,7 @@ void BeamGlobalAssembler::emit_bitwise_fallback_body(const ErtsCodeMFA *mfa) {
     Label error = a.new_label();
 
     emit_enter_frame();
-    emit_enter_runtime();
+    emit_enter_runtime<Update::eReductions>();
 
     /* Save original arguments for the error path. */
     a.mov(TMP_MEM1q, ARG2);
@@ -1250,7 +1320,7 @@ void BeamGlobalAssembler::emit_bitwise_fallback_body(const ErtsCodeMFA *mfa) {
     a.mov(ARG3, RET);
     runtime_call<T, Func>();
 
-    emit_leave_runtime();
+    emit_leave_runtime<Update::eReductions>();
     emit_leave_frame();
 
     emit_test_the_non_value(RET);
@@ -1288,14 +1358,15 @@ void BeamModuleAssembler::emit_i_band(const ArgSource &LHS,
     if (always_small(LHS) && always_small(RHS)) {
         comment("skipped test for small operands since they are always small");
         mov_arg(RET, LHS);
-        if (RHS.isSmall() && Support::is_int_n<32>(RHS.as<ArgSmall>().get())) {
+        if (RHS.isSmall() &&
+            Bitwise::fits_signed<32>(RHS.as<ArgSmall>().get())) {
             preserve_cache(
                     [&]() {
                         a.and_(RETd, imm(RHS.as<ArgSmall>().get()));
                     },
                     RET);
         } else if (RHS.isSmall() &&
-                   Support::is_int_n<32>((Sint)RHS.as<ArgSmall>().get())) {
+                   Bitwise::fits_signed<32>((Sint)RHS.as<ArgSmall>().get())) {
             preserve_cache(
                     [&]() {
                         a.and_(RET, imm(RHS.as<ArgSmall>().get()));
@@ -1362,7 +1433,7 @@ void BeamModuleAssembler::emit_i_bor(const ArgLabel &Fail,
         comment("skipped test for small operands since they are always small");
         mov_arg(RET, LHS);
         if (RHS.isImmed() &&
-            Support::is_int_n<32>((Sint)RHS.as<ArgSmall>().get())) {
+            Bitwise::fits_signed<32>((Sint)RHS.as<ArgSmall>().get())) {
             a.or_(RET, imm(RHS.as<ArgSmall>().get()));
         } else {
             mov_arg(ARG2, RHS);
@@ -1422,7 +1493,7 @@ void BeamModuleAssembler::emit_i_bxor(const ArgLabel &Fail,
         comment("skipped test for small operands since they are always small");
         mov_arg(RET, LHS);
         if (RHS.isImmed() &&
-            Support::is_int_n<32>((Sint)RHS.as<ArgSmall>().get())) {
+            Bitwise::fits_signed<32>((Sint)RHS.as<ArgSmall>().get())) {
             preserve_cache(
                     [&]() {
                         a.xor_(RET,
@@ -1479,13 +1550,13 @@ void BeamGlobalAssembler::emit_i_bnot_guard_shared() {
     /* Undo the speculative inversion in module code */
     a.xor_(RET, imm(~_TAG_IMMED1_MASK));
 
-    emit_enter_runtime();
+    emit_enter_runtime<Update::eReductions>();
 
     a.mov(ARG1, c_p);
     a.mov(ARG2, RET);
     runtime_call<Eterm (*)(Process *, Eterm), erts_bnot>();
 
-    emit_leave_runtime();
+    emit_leave_runtime<Update::eReductions>();
     emit_leave_frame();
 
     emit_test_the_non_value(RET);
@@ -1505,7 +1576,7 @@ void BeamGlobalAssembler::emit_i_bnot_body_shared() {
     /* Undo the speculative inversion in module code */
     a.xor_(RET, imm(~_TAG_IMMED1_MASK));
 
-    emit_enter_runtime();
+    emit_enter_runtime<Update::eReductions>();
 
     /* Save original arguments for the error path. */
     a.mov(TMP_MEM1q, RET);
@@ -1514,7 +1585,7 @@ void BeamGlobalAssembler::emit_i_bnot_body_shared() {
     a.mov(ARG2, RET);
     runtime_call<Eterm (*)(Process *, Eterm), erts_bnot>();
 
-    emit_leave_runtime();
+    emit_leave_runtime<Update::eReductions>();
     emit_leave_frame();
 
     emit_test_the_non_value(RET);
@@ -1535,6 +1606,17 @@ void BeamGlobalAssembler::emit_i_bnot_body_shared() {
 void BeamModuleAssembler::emit_i_bnot(const ArgLabel &Fail,
                                       const ArgSource &Src,
                                       const ArgRegister &Dst) {
+    if (always_small(Src)) {
+        comment("skipped test for small operand since it is always small");
+        mov_arg(RET, Src);
+
+        /* The complement of a small is always a small. Invert everything
+         * except the tag so we don't have to tag it again. */
+        a.xor_(RET, imm(~_TAG_IMMED1_MASK));
+        mov_arg(Dst, RET);
+        return;
+    }
+
     Label next = a.new_label();
 
     mov_arg(RET, Src);
@@ -1680,7 +1762,7 @@ static int count_leading_zeroes(UWord value) {
         return word_bits;
     }
 
-    return Support::clz(value);
+    return Bitwise::clz(value);
 }
 
 void BeamModuleAssembler::emit_i_bsl(const ArgSource &LHS,

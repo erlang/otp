@@ -2,9 +2,9 @@
  * %CopyrightBegin%
  *
  * SPDX-License-Identifier: Apache-2.0
- * 
- * Copyright Ericsson AB 1996-2025. All Rights Reserved.
- * 
+ *
+ * Copyright Ericsson AB 1996-2026. All Rights Reserved.
+ *
  * Licensed under the Apache License, Version 2.0 (the "License");
  * you may not use this file except in compliance with the License.
  * You may obtain a copy of the License at
@@ -16,7 +16,7 @@
  * WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
  * See the License for the specific language governing permissions and
  * limitations under the License.
- * 
+ *
  * %CopyrightEnd%
  *
 
@@ -457,6 +457,10 @@ int main(int argc, char *argv[])
           /* Failed to resolve our own hostname; try binding to loopback and
            * hope for the best. */
           hp = ei_gethostbyname("localhost");
+          if (!hp) {
+              fprintf(stderr, "erl_call: failed to resolve own hostname (%s) and localhost\n", h_hostname);
+              exit_free_flags_fields(1, &flags);
+          }
           flags.use_localhost_fallback = 1;
 
           format_node_hostname(&flags, h_hostname, h_hostname);
@@ -838,7 +842,10 @@ static int do_connect(ei_cnode *ec, char *nodename, struct call_flags *flags)
 	hostname++;
 
 	h = ei_gethostbyname(hostname);
-
+        if (!h) {
+            fprintf(stderr, "erl_call: failed to resolve hostname (%s)\n", hostname);
+            exit_free_flags_fields(1, flags);
+        }
 
 	if ((r=erl_start_sys(ec,alive,(Erl_IpAddr)(h->h_addr_list[0]),
 			     start_flags,flags->script,args)) < 0) {
@@ -1358,7 +1365,8 @@ static HANDLE spawn_erlang_epmd(ei_cnode *ec,
     HANDLE ret;
 
     if(is_erlang){
-	get_addr(ei_thishostname(ec), &myaddr);
+        if (!get_addr(ei_thishostname(ec), &myaddr))
+            return INVALID_HANDLE_VALUE;
 	if((ptr = inet_ntoa(myaddr)) == NULL)
 	    return INVALID_HANDLE_VALUE;
 	else

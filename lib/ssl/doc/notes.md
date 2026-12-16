@@ -23,6 +23,825 @@ limitations under the License.
 
 This document describes the changes made to the SSL application.
 
+## SSL 11.8
+
+### Fixed Bugs and Malfunctions
+
+- When using the kTLS encryption offloading, the TLS 1.2 records's sequence number field was incorrectly set with native byte ordering, when it has to be big-endian.
+  
+  This caused decryption to fail if the sequence number was initialized to something else than zero.
+
+  Own Id: OTP-20464 Aux Id: [PR-11778]
+
+- Ensure active close message is no lost
+  or `ssl:recv/2,3` timeouts or hang instead of returning closed, in the case that 
+  `{exit_on_close, false}` socket option is set in ssl options list.
+
+  Own Id: OTP-20550 Aux Id: [PR-12122], [GH-11980]
+
+- Hardening of TLS-1.2 Check that server key exchange message uses advertised algorithm.
+
+  Own Id: OTP-20593 Aux Id: [PR-12333]
+
+- Solution for  CVE-2026-58227 only mitigated the problem. Handshakes in `ssl` where the peer sent a certificate chain that was not in order, or that contained extra certificates, could use an excessive amount of CPU time. The work done to build certificate paths from such a chain grew quickly with the number of certificates sent, so a single handshake could keep the connection process busy for minutes before it failed. This applied to TLS and DTLS.
+  
+   The work is now limited, based on the `depth` option and with a fixed upper limit. Ordered chains, and chains with a
+    few extra or cross-signed certificates, are validated as before. If an unordered chain has more than 30 distinct
+    certificates, the certificates sent by the peer are no longer used to build the path, and the peer certificate is
+    validated against the trusted certificates as if it had been sent alone.
+
+  Own Id: OTP-20596 Aux Id: [PR-12320], [CVE-2026-123639], GHSA-2h93-86rm-vw2c
+
+[PR-11778]: https://github.com/erlang/otp/pull/11778
+[PR-12122]: https://github.com/erlang/otp/pull/12122
+[GH-11980]: https://github.com/erlang/otp/issues/11980
+[PR-12333]: https://github.com/erlang/otp/pull/12333
+[PR-12320]: https://github.com/erlang/otp/pull/12320
+[CVE-2026-123639]: https://nvd.nist.gov/vuln/detail/2026-123639
+
+### Improvements and New Features
+
+- Clarified documentation for erlang distribution over TLS.
+
+  Own Id: OTP-20516 Aux Id: [PR-11697]
+
+- A TLS 1.3 connection cached a per-direction AEAD cipher context. These contexts are now dropped when an idle connection hibernates, reducing the memory held by an idle TLS 1.3 connection by roughly 1.9 kilobytes.
+
+  Own Id: OTP-20544 Aux Id: [PR-11704]
+
+- Some clarifications to avoid missunderstandings.
+
+  Own Id: OTP-20570 Aux Id: [PR-12230]
+
+[PR-11697]: https://github.com/erlang/otp/pull/11697
+[PR-11704]: https://github.com/erlang/otp/pull/11704
+[PR-12230]: https://github.com/erlang/otp/pull/12230
+
+## SSL 11.7.9
+
+### Fixed Bugs and Malfunctions
+
+- TLS client now enforces EdDSA curve binding in TLS-1.3 CertificateVerify selection.
+
+  Own Id: OTP-20468 Aux Id: [PR-11847]
+
+- Server now verifies that the cipher suite in the second `ClientHello` (after a `HelloRetryRequest`) matches the one it selected in the HRR, aborting with `illegal_parameter` on mismatch
+
+  Own Id: OTP-20519 Aux Id: [PR-11959]
+
+- Resend  DTLS `HelloRetryRequest` on retransmitted `ClientHello` to avoid 
+  handshake hang or timeout.
+  
+  Corner case coverage of TLS handshake parsing to improve error handling. DTLS handshake fragment reassembling safeguard for preserving handshake message boundaries. 
+  
+  Client Keyshare sanity check.
+  
+  Added missing ocsp extension in paused handshake,
+  
+  Stop claiming client supports unimplemented PSK only mode.
+
+  Own Id: OTP-20524 Aux Id: [PR-12108]
+
+- Correct HelloRetryRequest handling, that is a TLS-1.3 client offers an ML-KEM group in supported_groups but "
+  "sends a key_share for a different group. The server, which only "
+   "accepts the ML-KEM group, must respond with a HelloRetryRequest and "
+   "the handshake must then complete with the ML-KEM group selected.
+
+  Own Id: OTP-20538 Aux Id: [PR-12120]
+
+- Make sure crypto:hash_equals/2 length error exception is caught generating appropriate TLS ALERT . Will not happen during valid connection attempts.
+
+  Own Id: OTP-20563 Aux Id: [PR-12199], ERIERL-1382
+
+- Restating of  `verify_peer` option in handshake could loose `verify_fun` option set in listen falling back to default.
+
+  Own Id: OTP-20572 Aux Id: [PR-12238]
+
+[PR-11847]: https://github.com/erlang/otp/pull/11847
+[PR-11959]: https://github.com/erlang/otp/pull/11959
+[PR-12108]: https://github.com/erlang/otp/pull/12108
+[PR-12120]: https://github.com/erlang/otp/pull/12120
+[PR-12199]: https://github.com/erlang/otp/pull/12199
+[PR-12238]: https://github.com/erlang/otp/pull/12238
+
+### Improvements and New Features
+
+- Add in-depth-defense for TLS-1.3 session tickets and TLS-1.3 client ALPN choice.
+  And also decline resumption for runtime tightened configuration change.
+
+  Own Id: OTP-20486 Aux Id: [PR-11918]
+
+[PR-11918]: https://github.com/erlang/otp/pull/11918
+
+## SSL 11.7.8
+
+### Fixed Bugs and Malfunctions
+
+- DoS attack prevention missed corner case, now fall back to the incomplete peer-only chain handling when paths/2
+  yields no path, restoring the OTP 28 behavior and matching OpenSSL,
+  curl and browsers. The digraph and its chain-length limit from
+  PR #11343 are unchanged, so the DoS protection is preserved; the
+  extra cost is one trust-store lookup, as for a leaf-only chain.
+
+  Own Id: OTP-20394 Aux Id: [PR-11662], [GH-11620]
+
+- The equivalent options dh and dhfile where unintentionally ignored and the default value was used instead.
+
+  Own Id: OTP-20408 Aux Id: [PR-11692], ERIERL-1367
+
+- Redesign TLS-1.3 auto client ticket handling to adhere to RFC single-use
+  by consuming a ticket when offered removing it from the client ticket store. This resolves unnecessary connections errors for concurrent client connections that previously could end up trying to use the same ticket, or tickets being evicted form the client store when a client still needed to look it up.
+
+  Own Id: OTP-20418 Aux Id: [GH-11702], [GH-11709], [PR-11707]
+
+- Validate the handshake message type when decoding TLS-1.3 hello extensions (RFC 8446 / RFC 9846). A malicious or man-in-the-middle TLS-1.3 server could send a NewSessionTicket carrying a zero-length early_data extension, which a client with automatic session-ticket management (session_tickets => auto) stored and then crashed on during a later resumption, taking down the node-global client ticket store and disrupting TLS-1.3 resumption for the whole node. Extensions are now decoded only in the handshake messages in which they are permitted, so such a ticket is ignored instead of poisoning the
+  store. This avoids a denial-of-service possibility.
+
+  Own Id: OTP-20426 Aux Id: [PR-11773], [CVE-2026-94200]
+
+- Fixed a TLS/DTLS session resumption flaw ((D)TLS-1.2 abbreviated handshake) where an SNI-aware server could resume a
+  cached session even when the resumption request's server_name differed from the one that established the session,
+  violating RFC 6066 §3. In virtual-hosting deployments where several SNI names share one server certificate but apply
+  different client-authentication trust, a client could resume a session established under one SNI name while connecting
+  under another — bypassing the second virtual service's client-authentication boundary and skipping the certificate
+  exchange.
+  
+  The server now binds the establishing SNI hostname to the session and refuses resumption (falling back to a full
+  handshake) when the requested SNI differs. A request without SNI only matches a session established without SNI, so
+  ordinary non-SNI resumption is unaffected.
+  
+  As a related correction, a listener's derived reuse_sessions default (enabled under verify_none) is no longer carried
+  into an SNI virtual service that switches to verify_peer; such a service must enable reuse_sessions explicitly.
+
+  Own Id: OTP-20445 Aux Id: [PR-11773], [CVE-2026-105236]
+
+[PR-11662]: https://github.com/erlang/otp/pull/11662
+[GH-11620]: https://github.com/erlang/otp/issues/11620
+[PR-11692]: https://github.com/erlang/otp/pull/11692
+[GH-11702]: https://github.com/erlang/otp/issues/11702
+[GH-11709]: https://github.com/erlang/otp/issues/11709
+[PR-11707]: https://github.com/erlang/otp/pull/11707
+[PR-11773]: https://github.com/erlang/otp/pull/11773
+[CVE-2026-94200]: https://nvd.nist.gov/vuln/detail/2026-94200
+[PR-11773]: https://github.com/erlang/otp/pull/11773
+[CVE-2026-105236]: https://nvd.nist.gov/vuln/detail/2026-105236
+
+## SSL 11.7.7
+
+### Fixed Bugs and Malfunctions
+
+- Reject unsolicited TLS-1.3 pre_shared_key in client.
+
+  Own Id: OTP-20388 Aux Id: [CVE-2026-89422], [PR-11641]
+
+- Security and  robustness hardening returning RFC mandated alert reasons, narrowing/correcting
+  length checks.
+  
+  Correct signature algorithm handling that slightly mixed up signature algorithms and signature algorithms cert in TLS-1.2.
+  
+  Add missing TLS-1.3 Brainpool groups support. (Not relevant in 27 patch)
+  
+  Enhanced/corrected documentation and spec errors/deviations.
+
+  Own Id: OTP-20390 Aux Id: [PR-11651]
+
+[CVE-2026-89422]: https://nvd.nist.gov/vuln/detail/2026-89422
+[PR-11641]: https://github.com/erlang/otp/pull/11641
+[PR-11651]: https://github.com/erlang/otp/pull/11651
+
+## SSL 11.7.6
+
+### Fixed Bugs and Malfunctions
+
+- Undecodable `certificate_authorities` names are now skipped, as they are just a hint.
+
+  Own Id: OTP-20327 Aux Id: [PR-11356], [GH-11338]
+
+- Corrected generated keylog information generated from the `keylog_hs` option in the corner case that it was invoked after the client had reached its connection state, but the server closed the connection before it reached its connection state.
+
+  Own Id: OTP-20358 Aux Id: [PR-11570], ERIERL-1356
+
+[PR-11356]: https://github.com/erlang/otp/pull/11356
+[GH-11338]: https://github.com/erlang/otp/issues/11338
+[PR-11570]: https://github.com/erlang/otp/pull/11570
+
+### Improvements and New Features
+
+- Added TLS-1.3 `selected_group` to `ssl:connection_information/2`.
+
+  Own Id: OTP-20326 Aux Id: [PR-11440]
+
+- The ECDHE-PSK Chacha20-Poly1305
+  cipher suites are now supported. This is relevant for TLS-1.2 (and lower).
+
+  Own Id: OTP-20331 Aux Id: [PR-11345]
+
+[PR-11440]: https://github.com/erlang/otp/pull/11440
+[PR-11345]: https://github.com/erlang/otp/pull/11345
+
+## SSL 11.7.5
+
+### Fixed Bugs and Malfunctions
+
+- Debugging keylog_hs callback used for logging handshake secrets on failed connections swapped the argument order in logging function confusing server and client side. The bug was introduced in OTP 28.5
+
+  Own Id: OTP-20350 Aux Id: [PR-11553], ERIERL-1354
+
+[PR-11553]: https://github.com/erlang/otp/pull/11553
+
+### Improvements and New Features
+
+- Hardening improvements of the ssl application.
+  
+  TLS distribution now defaults to TLS-1.3 instead of TLS-1.2 (TLS-1.2 is kept as fallback for rolling upgrades).
+  
+  TLS-1.2 server with {verify, verify_peer} now defaults reuse_sessions to false to mitigate the Triple Handshake attack (RFC 7627). Set {reuse_sessions, true} explicitly to restore previous behavior.
+  
+  Various missing or faulty sanity checks added and TLS alerts adjusted to comply with RFC MUST requirements, including: signature algorithm validation for intermediate certificates, TLS-1.3 session_id echo, pre_shared_key extension ordering, and renegotiation_info enforcement.
+  
+  Hardened and improved CRL support. Introduces new option allowed_hosts for the optional CRL HTTP fetching feature to restrict which hosts may be contacted. Internal/loopback IPs are now blocked by default (SSRF protection).
+  
+  TLS-1.3 client ticket handling is more robust (locked tickets are released on client crash). Server TLS-1.3 ticket handling and anti-replay Bloom filter performance are optimized.
+  
+  DTLS duplicate ChangeCipherSpec handling simplified, fixing potential state machine confusion (GH-11075).
+  
+  Process state formatting no longer leaks secrets in crash logs.
+
+  Own Id: OTP-20289 Aux Id: [PR-11478]
+
+[PR-11478]: https://github.com/erlang/otp/pull/11478
+
+## SSL 11.7.4
+
+### Fixed Bugs and Malfunctions
+
+- Add pre TLS-1.3 client side validation of servers algorithm selection being part of clients offered algorithms, preventing in worst case MITM circumventing validation of server certificate tricking the client to trust the malicious MITM as it was a valid server. Note this check is already performed for TLS-1.3 clients.
+
+  Own Id: OTP-20240 Aux Id: [PR-11336], [CVE-2026-55953]
+
+- Prevent invalid cert chains to create cycles in chain building code used to handle 
+  chains that could be unordered or contain  extraneous certs. This avoids a DoS attack possibility.
+
+  Own Id: OTP-20245 Aux Id: [PR-11343], [CVE-2026-58227]
+
+- Clarify that rsa_psk and anonymous key exchange algorithms are considered legacy. Also harden rsa_psk in same way as normal rsa key exchange.
+
+  Own Id: OTP-20248 Aux Id: [PR-11341]
+
+- Harden SSL application to conform with best practice and RFC's. This will mostly improve error messages and conserve memory usage.
+
+  Own Id: OTP-20250 Aux Id: [PR-27944]
+
+- A certificate chain with crafted policyMappings extensions could cause exponential memory consumption during path validation, exploitable via TLS handshake. Chains exceeding a node-count cap are now rejected with {bad_cert, policy_tree_exceeded}.
+
+  Own Id: OTP-20251 Aux Id: [PR-11372], GHSA-622p-qfh6-c352
+
+[PR-11336]: https://github.com/erlang/otp/pull/11336
+[CVE-2026-55953]: https://nvd.nist.gov/vuln/detail/2026-55953
+[PR-11343]: https://github.com/erlang/otp/pull/11343
+[CVE-2026-58227]: https://nvd.nist.gov/vuln/detail/2026-58227
+[PR-11341]: https://github.com/erlang/otp/pull/11341
+[PR-27944]: https://github.com/erlang/otp/pull/27944
+[PR-11372]: https://github.com/erlang/otp/pull/11372
+
+## SSL 11.7.3
+
+### Fixed Bugs and Malfunctions
+
+- Correct small behavior bugs that
+  occasionally could cause DTLS connection errors, unwanted behavior for legacy  DHE_DSS, hiding of a distribution config error, and possible unorderly process tree shutdown.
+
+  Own Id: OTP-20190 Aux Id: [PR-11250]
+
+- Initialize DTLS cookie to random value to avoid DoS attack with forged cookie during startup window.
+
+  Own Id: OTP-20194 Aux Id: [PR-11271], [CVE-2026-54887]
+
+- Guard TLS client  for  MITM injection of application data during "plain-text-window" during handshake.
+
+  Own Id: OTP-20207 Aux Id: [PR-11270], [CVE-2026-54891]
+
+- Improve error handling of TLS PSK sending ILLIGAL_PARMETER alert if binders and PSK-identities are not matched. Also mend recovery mechanism  of ticket and session stores to be as resilient as possible to intermediate bugs.
+
+  Own Id: OTP-20216 Aux Id: [PR-11282], [CVE-2026-55952]
+
+- Fix race condition that could be used to DoS attack DTLS servers.
+
+  Own Id: OTP-20220 Aux Id: [PR-11306], [CVE-2026-55950]
+
+- A TLS-1.3 stateless session ticket with obfuscated_ticket_age set to
+  zero was incorrectly accepted without checking the server-side ticket
+  lifetime or the RFC 8446 Section 8.3 freshness window. The server now
+  always validates ticket age using its own timestamp regardless of the
+  client-reported age value.
+
+  Own Id: OTP-20230 Aux Id: [PR-11307]
+
+- TLS-1.3 client rejects a second HelloRetryRequest as requiered  in RFC 8446 Section 4.1.4
+
+  Own Id: OTP-20231 Aux Id: [PR-11309]
+
+- A busy client node could self-trigger a ticket store crash if unlucky with scheduling if auto mode is used.
+
+  Own Id: OTP-20232 Aux Id: [PR-11311]
+
+- Correct  spec for CRL API
+
+  Own Id: OTP-20233 Aux Id: [PR-11281]
+
+[PR-11250]: https://github.com/erlang/otp/pull/11250
+[PR-11271]: https://github.com/erlang/otp/pull/11271
+[CVE-2026-54887]: https://nvd.nist.gov/vuln/detail/2026-54887
+[PR-11270]: https://github.com/erlang/otp/pull/11270
+[CVE-2026-54891]: https://nvd.nist.gov/vuln/detail/2026-54891
+[PR-11282]: https://github.com/erlang/otp/pull/11282
+[CVE-2026-55952]: https://nvd.nist.gov/vuln/detail/2026-55952
+[PR-11306]: https://github.com/erlang/otp/pull/11306
+[CVE-2026-55950]: https://nvd.nist.gov/vuln/detail/2026-55950
+[PR-11307]: https://github.com/erlang/otp/pull/11307
+[PR-11309]: https://github.com/erlang/otp/pull/11309
+[PR-11311]: https://github.com/erlang/otp/pull/11311
+[PR-11281]: https://github.com/erlang/otp/pull/11281
+
+## SSL 11.7.2
+
+### Fixed Bugs and Malfunctions
+
+- Fix miscellanies issues that could cause unnecessary memory consumption and in some less common scenarios or configurations cause connection failures.
+
+  Own Id: OTP-20154 Aux Id: [PR-11148]
+
+- Erlang distribution over TLS run with the kernel 'check_ip' flag now properly enforce connecting nodes to be on the same LAN.
+
+  Own Id: OTP-20156 Aux Id: [CVE-2026-48860], GHSA-gp7x-mfv6-52cv, [PR-11181]
+
+- Enhance error message, by fixing typo of atom in new error message related to \`public_key\` CVE-2026-42790 solution.
+
+  Own Id: OTP-20161 Aux Id: [PR-11148]
+
+- Corrected SNI handling for TLS-1.3 only server, could cause connection failures if supported signature algorithms  where changed by SNI option update.
+
+  Own Id: OTP-20174 Aux Id: [PR-27384]
+
+[PR-11148]: https://github.com/erlang/otp/pull/11148
+[CVE-2026-48860]: https://nvd.nist.gov/vuln/detail/2026-48860
+[PR-11181]: https://github.com/erlang/otp/pull/11181
+[PR-11148]: https://github.com/erlang/otp/pull/11148
+[PR-27384]: https://github.com/erlang/otp/pull/27384
+
+## SSL 11.7.1
+
+### Fixed Bugs and Malfunctions
+
+- 'public_key', Adhere to RFC 9525, and remove support for legacy fallback to check hostname against subject common name. Also improve error handling creating two separate errors for name constraint check for subject names and subject alternative names.
+  
+  'ssl'. Error handling is slightly changed to better reflect public_key behaviour.
+
+  *** POTENTIAL INCOMPATIBILITY ***
+
+  Own Id: OTP-20130 Aux Id: [CVE-2026-42790], [PR-11124]
+
+- Could cause server to terminate a connection without an alert towards a bad client.
+
+  Own Id: OTP-20141 Aux Id: [PR-11125]
+
+[CVE-2026-42790]: https://nvd.nist.gov/vuln/detail/2026-42790
+[PR-11124]: https://github.com/erlang/otp/pull/11124
+[PR-11125]: https://github.com/erlang/otp/pull/11125
+
+## SSL 11.7
+
+### Fixed Bugs and Malfunctions
+
+- Add missing clauses to ssl_handshake:extension_value/1.
+  If an hello extension, missing a handling clause was present in a paused handshake, the handshake would fail.
+
+  Own Id: OTP-20116 Aux Id: [GH-11030], [PR-11062]
+
+[GH-11030]: https://github.com/erlang/otp/issues/11030
+[PR-11062]: https://github.com/erlang/otp/pull/11062
+
+### Improvements and New Features
+
+- The legacy `and` and `or` operators have been replaced with other language constructs.
+
+  Own Id: OTP-19744 Aux Id: [PR-10114], [PR-10554], [PR-10568], [PR-10579], [PR-10585], [PR-10598], [PR-10710], [PR-10718], [PR-10580], [PR-10730]
+
+- Added support for `-unsafe` attributes, which is used to mark functions as unsafe to use. 
+  
+  This is similar to but separate from deprecation, and the compiler will by default now generate warnings for calls to functions in Erlang/OTP that are known to be always unsafe.
+  
+  Furthermore, `m:xref` can now be used to find calls to functions in another application that lack a `-doc` attribute (`undocumented_function_calls`), calls to functions in another application marked `-doc false.` (`private_function_calls`), as well as calls to unsafe functions (`unsafe_function_calls`).
+
+  Own Id: OTP-20066 Aux Id: [PR-10839]
+
+- The post-quantum hybrid algorithm x25519mlkem768 is now the most preferred key exchange group in the default configuration.
+  
+  Post-quantum hybrid algorithms secp384r1mlkem1024 and secp256r1mlkem768 are supported but have to be configured. The same goes for the plain post-quantum algorithms mlkem1024, mlkem768, and mlkem512.
+  
+  The most preferred signature algorithms is now post-quantum algorithms ML-DSA followed by the fastest SLH-DSA 
+  (slh_dsa_sha2_256f) algorithm,
+  if such a certificate is available in the configuration. Other SLH-DSA variants are also supported but are added to the end of the preferred list. 
+  
+  All these algorithms were available in OTP-28.4 but none of them were preferred and some of them changed default status.
+
+  *** POTENTIAL INCOMPATIBILITY ***
+
+  Own Id: OTP-20070 Aux Id: [PR-10949]
+
+- Secure renegotiation for TLS-1.2 specified in RFC 5746 from 2010 is now always used. The interoperability fallback option `{secure_renegotiate,SecureRenegotiate}` is no longer needed.
+
+  *** POTENTIAL INCOMPATIBILITY ***
+
+  Own Id: OTP-20080 Aux Id: [PR-10979]
+
+- There is a new Hardening guide giving guidelines on how to strengthen the security for the `ssl` application.
+
+  Own Id: OTP-20087 Aux Id: [PR-11019]
+
+[PR-10114]: https://github.com/erlang/otp/pull/10114
+[PR-10554]: https://github.com/erlang/otp/pull/10554
+[PR-10568]: https://github.com/erlang/otp/pull/10568
+[PR-10579]: https://github.com/erlang/otp/pull/10579
+[PR-10585]: https://github.com/erlang/otp/pull/10585
+[PR-10598]: https://github.com/erlang/otp/pull/10598
+[PR-10710]: https://github.com/erlang/otp/pull/10710
+[PR-10718]: https://github.com/erlang/otp/pull/10718
+[PR-10580]: https://github.com/erlang/otp/pull/10580
+[PR-10730]: https://github.com/erlang/otp/pull/10730
+[PR-10839]: https://github.com/erlang/otp/pull/10839
+[PR-10949]: https://github.com/erlang/otp/pull/10949
+[PR-10979]: https://github.com/erlang/otp/pull/10979
+[PR-11019]: https://github.com/erlang/otp/pull/11019
+
+## SSL 11.6.0.9
+
+### Fixed Bugs and Malfunctions
+
+- Hardening of TLS-1.2 Check that server key exchange message uses advertised algorithm.
+
+  Own Id: OTP-20593 Aux Id: [PR-12333]
+
+- Solution for  CVE-2026-58227 only mitigated the problem. Handshakes in `ssl` where the peer sent a certificate chain that was not in order, or that contained extra certificates, could use an excessive amount of CPU time. The work done to build certificate paths from such a chain grew quickly with the number of certificates sent, so a single handshake could keep the connection process busy for minutes before it failed. This applied to TLS and DTLS.
+  
+   The work is now limited, based on the `depth` option and with a fixed upper limit. Ordered chains, and chains with a
+    few extra or cross-signed certificates, are validated as before. If an unordered chain has more than 30 distinct
+    certificates, the certificates sent by the peer are no longer used to build the path, and the peer certificate is
+    validated against the trusted certificates as if it had been sent alone.
+
+  Own Id: OTP-20596 Aux Id: [PR-12320], [CVE-2026-123639], GHSA-2h93-86rm-vw2c
+
+[PR-12333]: https://github.com/erlang/otp/pull/12333
+[PR-12320]: https://github.com/erlang/otp/pull/12320
+[CVE-2026-123639]: https://nvd.nist.gov/vuln/detail/2026-123639
+
+## SSL 11.6.0.8
+
+### Fixed Bugs and Malfunctions
+
+- TLS client now enforces EdDSA curve binding in TLS-1.3 CertificateVerify selection.
+
+  Own Id: OTP-20468 Aux Id: [PR-11847]
+
+- Server now verifies that the cipher suite in the second `ClientHello` (after a `HelloRetryRequest`) matches the one it selected in the HRR, aborting with `illegal_parameter` on mismatch
+
+  Own Id: OTP-20519 Aux Id: [PR-11959]
+
+- Resend  DTLS `HelloRetryRequest` on retransmitted `ClientHello` to avoid 
+  handshake hang or timeout.
+  
+  Corner case coverage of TLS handshake parsing to improve error handling. DTLS handshake fragment reassembling safeguard for preserving handshake message boundaries. 
+  
+  Client Keyshare sanity check.
+  
+  Added missing ocsp extension in paused handshake,
+  
+  Stop claiming client supports unimplemented PSK only mode.
+
+  Own Id: OTP-20524 Aux Id: [PR-12108]
+
+- Correct HelloRetryRequest handling, that is a TLS-1.3 client offers an ML-KEM group in supported_groups but "
+  "sends a key_share for a different group. The server, which only "
+   "accepts the ML-KEM group, must respond with a HelloRetryRequest and "
+   "the handshake must then complete with the ML-KEM group selected.
+
+  Own Id: OTP-20538 Aux Id: [PR-12120]
+
+- Make sure crypto:hash_equals/2 length error exception is caught generating appropriate TLS ALERT . Will not happen during valid connection attempts.
+
+  Own Id: OTP-20563 Aux Id: [PR-12199], ERIERL-1382
+
+- Added missing hardening commit,
+  making anonymous cipher suite handling stricter, for OTP 28 track that should have been included in OTP-28.5.0.3. It turned out to have more serious consequences than in the scenario that we considered when doing the hardening.
+
+  Own Id: OTP-20565 Aux Id: [PR-11250], [CVE-2026-124286]
+
+- Restating of  `verify_peer` option in handshake could loose `verify_fun` option set in listen falling back to default.
+
+  Own Id: OTP-20572 Aux Id: [PR-12238]
+
+[PR-11847]: https://github.com/erlang/otp/pull/11847
+[PR-11959]: https://github.com/erlang/otp/pull/11959
+[PR-12108]: https://github.com/erlang/otp/pull/12108
+[PR-12120]: https://github.com/erlang/otp/pull/12120
+[PR-12199]: https://github.com/erlang/otp/pull/12199
+[PR-11250]: https://github.com/erlang/otp/pull/11250
+[CVE-2026-124286]: https://nvd.nist.gov/vuln/detail/2026-124286
+[PR-12238]: https://github.com/erlang/otp/pull/12238
+
+### Improvements and New Features
+
+- Add in-depth-defense for TLS-1.3 session tickets and TLS-1.3 client ALPN choice.
+  And also decline resumption for runtime tightened configuration change.
+
+  Own Id: OTP-20486 Aux Id: [PR-11918]
+
+[PR-11918]: https://github.com/erlang/otp/pull/11918
+
+## SSL 11.6.0.7
+
+### Fixed Bugs and Malfunctions
+
+- DoS attack prevention missed corner case, now fall back to the incomplete peer-only chain handling when paths/2
+  yields no path, restoring the OTP 28 behavior and matching OpenSSL,
+  curl and browsers. The digraph and its chain-length limit from
+  PR #11343 are unchanged, so the DoS protection is preserved; the
+  extra cost is one trust-store lookup, as for a leaf-only chain.
+
+  Own Id: OTP-20394 Aux Id: [PR-11662], [GH-11620]
+
+- The equivalent options dh and dhfile where unintentionally ignored and the default value was used instead.
+
+  Own Id: OTP-20408 Aux Id: [PR-11692], ERIERL-1367
+
+- Redesign TLS-1.3 auto client ticket handling to adhere to RFC single-use
+  by consuming a ticket when offered removing it from the client ticket store. This resolves unnecessary connections errors for concurrent client connections that previously could end up trying to use the same ticket, or tickets being evicted form the client store when a client still needed to look it up.
+
+  Own Id: OTP-20418 Aux Id: [GH-11702], [GH-11709], [PR-11707]
+
+- Validate the handshake message type when decoding TLS-1.3 hello extensions (RFC 8446 / RFC 9846). A malicious or man-in-the-middle TLS-1.3 server could send a NewSessionTicket carrying a zero-length early_data extension, which a client with automatic session-ticket management (session_tickets => auto) stored and then crashed on during a later resumption, taking down the node-global client ticket store and disrupting TLS-1.3 resumption for the whole node. Extensions are now decoded only in the handshake messages in which they are permitted, so such a ticket is ignored instead of poisoning the
+  store. This avoids a denial-of-service possibility.
+
+  Own Id: OTP-20426 Aux Id: [PR-11773], [CVE-2026-94200]
+
+- Fixed a TLS/DTLS session resumption flaw ((D)TLS-1.2 abbreviated handshake) where an SNI-aware server could resume a
+  cached session even when the resumption request's server_name differed from the one that established the session,
+  violating RFC 6066 §3. In virtual-hosting deployments where several SNI names share one server certificate but apply
+  different client-authentication trust, a client could resume a session established under one SNI name while connecting
+  under another — bypassing the second virtual service's client-authentication boundary and skipping the certificate
+  exchange.
+  
+  The server now binds the establishing SNI hostname to the session and refuses resumption (falling back to a full
+  handshake) when the requested SNI differs. A request without SNI only matches a session established without SNI, so
+  ordinary non-SNI resumption is unaffected.
+  
+  As a related correction, a listener's derived reuse_sessions default (enabled under verify_none) is no longer carried
+  into an SNI virtual service that switches to verify_peer; such a service must enable reuse_sessions explicitly.
+
+  Own Id: OTP-20445 Aux Id: [PR-11773], [CVE-2026-105236]
+
+[PR-11662]: https://github.com/erlang/otp/pull/11662
+[GH-11620]: https://github.com/erlang/otp/issues/11620
+[PR-11692]: https://github.com/erlang/otp/pull/11692
+[GH-11702]: https://github.com/erlang/otp/issues/11702
+[GH-11709]: https://github.com/erlang/otp/issues/11709
+[PR-11707]: https://github.com/erlang/otp/pull/11707
+[PR-11773]: https://github.com/erlang/otp/pull/11773
+[CVE-2026-94200]: https://nvd.nist.gov/vuln/detail/2026-94200
+[PR-11773]: https://github.com/erlang/otp/pull/11773
+[CVE-2026-105236]: https://nvd.nist.gov/vuln/detail/2026-105236
+
+## SSL 11.6.0.6
+
+### Fixed Bugs and Malfunctions
+
+- Undecodable `certificate_authorities` names are now skipped, as they are just a hint.
+
+  Own Id: OTP-20327 Aux Id: [PR-11356], [GH-11338]
+
+- Corrected generated keylog information generated from the `keylog_hs` option in the corner case that it was invoked after the client had reached its connection state, but the server closed the connection before it reached its connection state.
+
+  Own Id: OTP-20358 Aux Id: [PR-11570], ERIERL-1356
+
+- Reject unsolicited TLS-1.3 pre_shared_key in client.
+
+  Own Id: OTP-20388 Aux Id: [CVE-2026-89422], [PR-11641]
+
+- Security and  robustness hardening returning RFC mandated alert reasons, narrowing/correcting
+  length checks.
+  
+  Correct signature algorithm handling that slightly mixed up signature algorithms and signature algorithms cert in TLS-1.2.
+  
+  Add missing TLS-1.3 Brainpool groups support. (Not relevant in 27 patch)
+  
+  Enhanced/corrected documentation and spec errors/deviations.
+
+  Own Id: OTP-20390 Aux Id: [PR-11651]
+
+[PR-11356]: https://github.com/erlang/otp/pull/11356
+[GH-11338]: https://github.com/erlang/otp/issues/11338
+[PR-11570]: https://github.com/erlang/otp/pull/11570
+[CVE-2026-89422]: https://nvd.nist.gov/vuln/detail/2026-89422
+[PR-11641]: https://github.com/erlang/otp/pull/11641
+[PR-11651]: https://github.com/erlang/otp/pull/11651
+
+## SSL 11.6.0.5
+
+### Fixed Bugs and Malfunctions
+
+- Debugging keylog_hs callback used for logging handshake secrets on failed connections swapped the argument order in logging function confusing server and client side. The bug was introduced in OTP 28.5
+
+  Own Id: OTP-20350 Aux Id: [PR-11553], ERIERL-1354
+
+[PR-11553]: https://github.com/erlang/otp/pull/11553
+
+### Improvements and New Features
+
+- Hardening improvements of the ssl application.
+  
+  TLS distribution now defaults to TLS-1.3 instead of TLS-1.2 (TLS-1.2 is kept as fallback for rolling upgrades).
+  
+  TLS-1.2 server with {verify, verify_peer} now defaults reuse_sessions to false to mitigate the Triple Handshake attack (RFC 7627). Set {reuse_sessions, true} explicitly to restore previous behavior.
+  
+  Various missing or faulty sanity checks added and TLS alerts adjusted to comply with RFC MUST requirements, including: signature algorithm validation for intermediate certificates, TLS-1.3 session_id echo, pre_shared_key extension ordering, and renegotiation_info enforcement.
+  
+  Hardened and improved CRL support. Introduces new option allowed_hosts for the optional CRL HTTP fetching feature to restrict which hosts may be contacted. Internal/loopback IPs are now blocked by default (SSRF protection).
+  
+  TLS-1.3 client ticket handling is more robust (locked tickets are released on client crash). Server TLS-1.3 ticket handling and anti-replay Bloom filter performance are optimized.
+  
+  DTLS duplicate ChangeCipherSpec handling simplified, fixing potential state machine confusion (GH-11075).
+  
+  Process state formatting no longer leaks secrets in crash logs.
+
+  Own Id: OTP-20289 Aux Id: [PR-11478]
+
+[PR-11478]: https://github.com/erlang/otp/pull/11478
+
+## SSL 11.6.0.4
+
+### Fixed Bugs and Malfunctions
+
+- Add pre TLS-1.3 client side validation of servers algorithm selection being part of clients offered algorithms, preventing in worst case MITM circumventing validation of server certificate tricking the client to trust the malicious MITM as it was a valid server. Note this check is already performed for TLS-1.3 clients.
+
+  Own Id: OTP-20240 Aux Id: [PR-11336], [CVE-2026-55953]
+
+- Prevent invalid cert chains to create cycles in chain building code used to handle 
+  chains that could be unordered or contain  extraneous certs. This avoids a DoS attack possibility.
+
+  Own Id: OTP-20245 Aux Id: [PR-11343], [CVE-2026-58227]
+
+- Clarify that rsa_psk and anonymous key exchange algorithms are considered legacy. Also harden rsa_psk in same way as normal rsa key exchange.
+
+  Own Id: OTP-20248 Aux Id: [PR-11341]
+
+- Harden SSL application to conform with best practice and RFC's. This will mostly improve error messages and conserve memory usage.
+
+  Own Id: OTP-20250 Aux Id: [PR-27944]
+
+- A certificate chain with crafted policyMappings extensions could cause exponential memory consumption during path validation, exploitable via TLS handshake. Chains exceeding a node-count cap are now rejected with {bad_cert, policy_tree_exceeded}.
+
+  Own Id: OTP-20251 Aux Id: [PR-11372], GHSA-622p-qfh6-c352
+
+[PR-11336]: https://github.com/erlang/otp/pull/11336
+[CVE-2026-55953]: https://nvd.nist.gov/vuln/detail/2026-55953
+[PR-11343]: https://github.com/erlang/otp/pull/11343
+[CVE-2026-58227]: https://nvd.nist.gov/vuln/detail/2026-58227
+[PR-11341]: https://github.com/erlang/otp/pull/11341
+[PR-27944]: https://github.com/erlang/otp/pull/27944
+[PR-11372]: https://github.com/erlang/otp/pull/11372
+
+## SSL 11.6.0.3
+
+### Fixed Bugs and Malfunctions
+
+- Correct small behavior bugs that
+  occasionally could cause DTLS connection errors, unwanted behavior for legacy  DHE_DSS, hiding of a distribution config error, and possible unorderly process tree shutdown.
+
+  Own Id: OTP-20190 Aux Id: [PR-11250]
+
+- Initialize DTLS cookie to random value to avoid DoS attack with forged cookie during startup window.
+
+  Own Id: OTP-20194 Aux Id: [PR-11271], [CVE-2026-54887]
+
+- Guard TLS client  for  MITM injection of application data during "plain-text-window" during handshake.
+
+  Own Id: OTP-20207 Aux Id: [PR-11270], [CVE-2026-54891]
+
+- Improve error handling of TLS PSK sending ILLIGAL_PARMETER alert if binders and PSK-identities are not matched. Also mend recovery mechanism  of ticket and session stores to be as resilient as possible to intermediate bugs.
+
+  Own Id: OTP-20216 Aux Id: [PR-11282], [CVE-2026-55952]
+
+- Fix race condition that could be used to DoS attack DTLS servers.
+
+  Own Id: OTP-20220 Aux Id: [PR-11306], [CVE-2026-55950]
+
+- A TLS-1.3 stateless session ticket with obfuscated_ticket_age set to
+  zero was incorrectly accepted without checking the server-side ticket
+  lifetime or the RFC 8446 Section 8.3 freshness window. The server now
+  always validates ticket age using its own timestamp regardless of the
+  client-reported age value.
+
+  Own Id: OTP-20230 Aux Id: [PR-11307]
+
+- TLS-1.3 client rejects a second HelloRetryRequest as requiered  in RFC 8446 Section 4.1.4
+
+  Own Id: OTP-20231 Aux Id: [PR-11309]
+
+- A busy client node could self-trigger a ticket store crash if unlucky with scheduling if auto mode is used.
+
+  Own Id: OTP-20232 Aux Id: [PR-11311]
+
+[PR-11250]: https://github.com/erlang/otp/pull/11250
+[PR-11271]: https://github.com/erlang/otp/pull/11271
+[CVE-2026-54887]: https://nvd.nist.gov/vuln/detail/2026-54887
+[PR-11270]: https://github.com/erlang/otp/pull/11270
+[CVE-2026-54891]: https://nvd.nist.gov/vuln/detail/2026-54891
+[PR-11282]: https://github.com/erlang/otp/pull/11282
+[CVE-2026-55952]: https://nvd.nist.gov/vuln/detail/2026-55952
+[PR-11306]: https://github.com/erlang/otp/pull/11306
+[CVE-2026-55950]: https://nvd.nist.gov/vuln/detail/2026-55950
+[PR-11307]: https://github.com/erlang/otp/pull/11307
+[PR-11309]: https://github.com/erlang/otp/pull/11309
+[PR-11311]: https://github.com/erlang/otp/pull/11311
+
+## SSL 11.6.0.2
+
+### Fixed Bugs and Malfunctions
+
+- Fix miscellanies issues that could cause unnecessary memory consumption and in some less common scenarios or configurations cause connection failures.
+
+  Own Id: OTP-20154 Aux Id: [PR-11148]
+
+- Erlang distribution over TLS run with the kernel 'check_ip' flag now properly enforce connecting nodes to be on the same LAN.
+
+  Own Id: OTP-20156 Aux Id: [CVE-2026-48860], GHSA-gp7x-mfv6-52cv, [PR-11181]
+
+- Enhance error message, by fixing typo of atom in new error message related to \`public_key\` CVE-2026-42790 solution.
+
+  Own Id: OTP-20161 Aux Id: [PR-11148]
+
+- Corrected SNI handling for TLS-1.3 only server, could cause connection failures if supported signature algorithms  where changed by SNI option update.
+
+  Own Id: OTP-20174 Aux Id: [PR-27384]
+
+[PR-11148]: https://github.com/erlang/otp/pull/11148
+[CVE-2026-48860]: https://nvd.nist.gov/vuln/detail/2026-48860
+[PR-11181]: https://github.com/erlang/otp/pull/11181
+[PR-11148]: https://github.com/erlang/otp/pull/11148
+[PR-27384]: https://github.com/erlang/otp/pull/27384
+
+## SSL 11.6.0.1
+
+### Fixed Bugs and Malfunctions
+
+- Add missing clauses to ssl_handshake:extension_value/1.
+  If an hello extension, missing a handling clause was present in a paused handshake, the handshake would fail.
+
+  Own Id: OTP-20116 Aux Id: [GH-11030], [PR-11062]
+
+- 'public_key', Adhere to RFC 9525, and remove support for legacy fallback to check hostname against subject common name. Also improve error handling creating two separate errors for name constraint check for subject names and subject alternative names.
+  
+  'ssl'. Error handling is slightly changed to better reflect public_key behaviour.
+
+  *** POTENTIAL INCOMPATIBILITY ***
+
+  Own Id: OTP-20130 Aux Id: [CVE-2026-42790], [PR-11124]
+
+- Could cause server to terminate a connection without an alert towards a bad client.
+
+  Own Id: OTP-20141 Aux Id: [PR-11125]
+
+[GH-11030]: https://github.com/erlang/otp/issues/11030
+[PR-11062]: https://github.com/erlang/otp/pull/11062
+[CVE-2026-42790]: https://nvd.nist.gov/vuln/detail/2026-42790
+[PR-11124]: https://github.com/erlang/otp/pull/11124
+[PR-11125]: https://github.com/erlang/otp/pull/11125
+
+## SSL 11.6
+
+### Fixed Bugs and Malfunctions
+
+- Preserve inet option order, as inet_backend option must be first option.
+  Will make inet_backend option work for ssl independently of number of inet supplied options.
+
+  Own Id: OTP-19162 Aux Id: [PR-10908]
+
+- Missing conformance check for signature algorithms in TLS-1.3  could cause selection of incompatible certificate when a server is configured with more than one possible certificate.
+
+  Own Id: OTP-20082 Aux Id: [PR-10924], [GH-10915]
+
+[PR-10908]: https://github.com/erlang/otp/pull/10908
+[PR-10924]: https://github.com/erlang/otp/pull/10924
+[GH-10915]: https://github.com/erlang/otp/issues/10915
+
+### Improvements and New Features
+
+- Avoid unnecessary memory consumption for temporary processes in a supervision tree.
+
+  Own Id: OTP-19967 Aux Id: [PR-10957]
+
+[PR-10957]: https://github.com/erlang/otp/pull/10957
+
 ## SSL 11.5.4
 
 ### Fixed Bugs and Malfunctions
@@ -345,6 +1164,335 @@ This document describes the changes made to the SSL application.
 [PR-9563]: https://github.com/erlang/otp/pull/9563
 [PR-9511]: https://github.com/erlang/otp/pull/9511
 [PR-9670]: https://github.com/erlang/otp/pull/9670
+
+## SSL 11.2.12.16
+
+### Fixed Bugs and Malfunctions
+
+- Hardening of TLS-1.2 Check that server key exchange message uses advertised algorithm.
+
+  Own Id: OTP-20593 Aux Id: [PR-12333]
+
+- Solution for  CVE-2026-58227 only mitigated the problem. Handshakes in `ssl` where the peer sent a certificate chain that was not in order, or that contained extra certificates, could use an excessive amount of CPU time. The work done to build certificate paths from such a chain grew quickly with the number of certificates sent, so a single handshake could keep the connection process busy for minutes before it failed. This applied to TLS and DTLS.
+  
+   The work is now limited, based on the `depth` option and with a fixed upper limit. Ordered chains, and chains with a
+    few extra or cross-signed certificates, are validated as before. If an unordered chain has more than 30 distinct
+    certificates, the certificates sent by the peer are no longer used to build the path, and the peer certificate is
+    validated against the trusted certificates as if it had been sent alone.
+
+  Own Id: OTP-20596 Aux Id: [PR-12320], [CVE-2026-123639], GHSA-2h93-86rm-vw2c
+
+[PR-12333]: https://github.com/erlang/otp/pull/12333
+[PR-12320]: https://github.com/erlang/otp/pull/12320
+[CVE-2026-123639]: https://nvd.nist.gov/vuln/detail/2026-123639
+
+## SSL 11.2.12.15
+
+### Fixed Bugs and Malfunctions
+
+- TLS client now enforces EdDSA curve binding in TLS-1.3 CertificateVerify selection.
+
+  Own Id: OTP-20468 Aux Id: [PR-11847]
+
+- Server now verifies that the cipher suite in the second `ClientHello` (after a `HelloRetryRequest`) matches the one it selected in the HRR, aborting with `illegal_parameter` on mismatch
+
+  Own Id: OTP-20519 Aux Id: [PR-11959]
+
+- Resend  DTLS `HelloRetryRequest` on retransmitted `ClientHello` to avoid 
+  handshake hang or timeout.
+  
+  Corner case coverage of TLS handshake parsing to improve error handling. DTLS handshake fragment reassembling safeguard for preserving handshake message boundaries. 
+  
+  Client Keyshare sanity check.
+  
+  Added missing ocsp extension in paused handshake,
+  
+  Stop claiming client supports unimplemented PSK only mode.
+
+  Own Id: OTP-20524 Aux Id: [PR-12108]
+
+- Correct backport fix that accidently made closing of TLS connections take longer than necessary.
+
+  Own Id: OTP-20529 Aux Id: [PR-11894]
+
+- Make sure crypto:hash_equals/2 length error exception is caught generating appropriate TLS ALERT . Will not happen during valid connection attempts.
+
+  Own Id: OTP-20563 Aux Id: [PR-12199], ERIERL-1382
+
+- Restating of  `verify_peer` option in handshake could loose `verify_fun` option set in listen falling back to default.
+
+  Own Id: OTP-20572 Aux Id: [PR-12238]
+
+[PR-11847]: https://github.com/erlang/otp/pull/11847
+[PR-11959]: https://github.com/erlang/otp/pull/11959
+[PR-12108]: https://github.com/erlang/otp/pull/12108
+[PR-11894]: https://github.com/erlang/otp/pull/11894
+[PR-12199]: https://github.com/erlang/otp/pull/12199
+[PR-12238]: https://github.com/erlang/otp/pull/12238
+
+### Improvements and New Features
+
+- Add in-depth-defense for TLS-1.3 session tickets and TLS-1.3 client ALPN choice.
+  And also decline resumption for runtime tightened configuration change.
+
+  Own Id: OTP-20486 Aux Id: [PR-11918]
+
+[PR-11918]: https://github.com/erlang/otp/pull/11918
+
+## SSL 11.2.12.14
+
+### Fixed Bugs and Malfunctions
+
+- DoS attack prevention missed corner case, now fall back to the incomplete peer-only chain handling when paths/2
+  yields no path, restoring the OTP 28 behavior and matching OpenSSL,
+  curl and browsers. The digraph and its chain-length limit from
+  PR #11343 are unchanged, so the DoS protection is preserved; the
+  extra cost is one trust-store lookup, as for a leaf-only chain.
+
+  Own Id: OTP-20394 Aux Id: [PR-11662], [GH-11620]
+
+- The equivalent options dh and dhfile where unintentionally ignored and the default value was used instead.
+
+  Own Id: OTP-20408 Aux Id: [PR-11692], ERIERL-1367
+
+- Redesign TLS-1.3 auto client ticket handling to adhere to RFC single-use
+  by consuming a ticket when offered removing it from the client ticket store. This resolves unnecessary connections errors for concurrent client connections that previously could end up trying to use the same ticket, or tickets being evicted form the client store when a client still needed to look it up.
+
+  Own Id: OTP-20418 Aux Id: [GH-11702], [GH-11709], [PR-11707]
+
+- Validate the handshake message type when decoding TLS-1.3 hello extensions (RFC 8446 / RFC 9846). A malicious or man-in-the-middle TLS-1.3 server could send a NewSessionTicket carrying a zero-length early_data extension, which a client with automatic session-ticket management (session_tickets => auto) stored and then crashed on during a later resumption, taking down the node-global client ticket store and disrupting TLS-1.3 resumption for the whole node. Extensions are now decoded only in the handshake messages in which they are permitted, so such a ticket is ignored instead of poisoning the
+  store. This avoids a denial-of-service possibility.
+
+  Own Id: OTP-20426 Aux Id: [PR-11773], [CVE-2026-94200]
+
+- Fix a tls_sender crash during Erlang distribution over TLS (-proto_dist inet_tls). When a distribution peer disappeared while data was still being sent to it, the sender process crashed with a function_clause in gen:reply/2 instead of tearing the connection down cleanly. As a side effect the surviving node reported a nodedown_reason of {function_clause, ...} rather than a normal teardown reason, which could confuse code that distinguishes a planned shutdown from a genuine failure.
+
+  Own Id: OTP-20430 Aux Id: [PR-11751]
+
+- Fixed a TLS/DTLS session resumption flaw ((D)TLS-1.2 abbreviated handshake) where an SNI-aware server could resume a
+  cached session even when the resumption request's server_name differed from the one that established the session,
+  violating RFC 6066 §3. In virtual-hosting deployments where several SNI names share one server certificate but apply
+  different client-authentication trust, a client could resume a session established under one SNI name while connecting
+  under another — bypassing the second virtual service's client-authentication boundary and skipping the certificate
+  exchange.
+  
+  The server now binds the establishing SNI hostname to the session and refuses resumption (falling back to a full
+  handshake) when the requested SNI differs. A request without SNI only matches a session established without SNI, so
+  ordinary non-SNI resumption is unaffected.
+  
+  As a related correction, a listener's derived reuse_sessions default (enabled under verify_none) is no longer carried
+  into an SNI virtual service that switches to verify_peer; such a service must enable reuse_sessions explicitly.
+
+  Own Id: OTP-20445 Aux Id: [PR-11773], [CVE-2026-105236]
+
+[PR-11662]: https://github.com/erlang/otp/pull/11662
+[GH-11620]: https://github.com/erlang/otp/issues/11620
+[PR-11692]: https://github.com/erlang/otp/pull/11692
+[GH-11702]: https://github.com/erlang/otp/issues/11702
+[GH-11709]: https://github.com/erlang/otp/issues/11709
+[PR-11707]: https://github.com/erlang/otp/pull/11707
+[PR-11773]: https://github.com/erlang/otp/pull/11773
+[CVE-2026-94200]: https://nvd.nist.gov/vuln/detail/2026-94200
+[PR-11751]: https://github.com/erlang/otp/pull/11751
+[PR-11773]: https://github.com/erlang/otp/pull/11773
+[CVE-2026-105236]: https://nvd.nist.gov/vuln/detail/2026-105236
+
+## SSL 11.2.12.13
+
+### Fixed Bugs and Malfunctions
+
+- Undecodable `certificate_authorities` names are now skipped, as they are just a hint.
+
+  Own Id: OTP-20327 Aux Id: [PR-11356], [GH-11338]
+
+- Corrected generated keylog information generated from the `keylog_hs` option in the corner case that it was invoked after the client had reached its connection state, but the server closed the connection before it reached its connection state.
+
+  Own Id: OTP-20358 Aux Id: [PR-11570], ERIERL-1356
+
+- Fix  restart bug for TLS-1.3 session ticket server, introduced by backport commit 
+  in OTP-27.3.4.14, would case a restart to fail due to wrong number of arguments.
+
+  Own Id: OTP-20384 Aux Id: [PR-11632]
+
+- Reject unsolicited TLS-1.3 pre_shared_key in client.
+
+  Own Id: OTP-20388 Aux Id: [CVE-2026-89422], [PR-11641]
+
+- Security and  robustness hardening returning RFC mandated alert reasons, narrowing/correcting
+  length checks.
+  
+  Correct signature algorithm handling that slightly mixed up signature algorithms and signature algorithms cert in TLS-1.2.
+  
+  Add missing TLS-1.3 Brainpool groups support. (Not relevant in 27 patch)
+  
+  Enhanced/corrected documentation and spec errors/deviations.
+
+  Own Id: OTP-20390 Aux Id: [PR-11651]
+
+[PR-11356]: https://github.com/erlang/otp/pull/11356
+[GH-11338]: https://github.com/erlang/otp/issues/11338
+[PR-11570]: https://github.com/erlang/otp/pull/11570
+[PR-11632]: https://github.com/erlang/otp/pull/11632
+[CVE-2026-89422]: https://nvd.nist.gov/vuln/detail/2026-89422
+[PR-11641]: https://github.com/erlang/otp/pull/11641
+[PR-11651]: https://github.com/erlang/otp/pull/11651
+
+## SSL 11.2.12.12
+
+### Improvements and New Features
+
+- Hardening improvements of the ssl application.
+  
+  TLS distribution now defaults to TLS-1.3 instead of TLS-1.2 (TLS-1.2 is kept as fallback for rolling upgrades).
+  
+  TLS-1.2 server with {verify, verify_peer} now defaults reuse_sessions to false to mitigate the Triple Handshake attack (RFC 7627). Set {reuse_sessions, true} explicitly to restore previous behavior.
+  
+  Various missing or faulty sanity checks added and TLS alerts adjusted to comply with RFC MUST requirements, including: signature algorithm validation for intermediate certificates, TLS-1.3 session_id echo, pre_shared_key extension ordering, and renegotiation_info enforcement.
+  
+  Hardened and improved CRL support. Introduces new option allowed_hosts for the optional CRL HTTP fetching feature to restrict which hosts may be contacted. Internal/loopback IPs are now blocked by default (SSRF protection).
+  
+  TLS-1.3 client ticket handling is more robust (locked tickets are released on client crash). Server TLS-1.3 ticket handling and anti-replay Bloom filter performance are optimized.
+  
+  DTLS duplicate ChangeCipherSpec handling simplified, fixing potential state machine confusion (GH-11075).
+  
+  Process state formatting no longer leaks secrets in crash logs.
+
+  Own Id: OTP-20289 Aux Id: [PR-11478]
+
+[PR-11478]: https://github.com/erlang/otp/pull/11478
+
+## SSL 11.2.12.11
+
+### Fixed Bugs and Malfunctions
+
+- Add pre TLS-1.3 client side validation of servers algorithm selection being part of clients offered algorithms, preventing in worst case MITM circumventing validation of server certificate tricking the client to trust the malicious MITM as it was a valid server. Note this check is already performed for TLS-1.3 clients.
+
+  Own Id: OTP-20240 Aux Id: [PR-11336], [CVE-2026-55953]
+
+- Prevent invalid cert chains to create cycles in chain building code used to handle 
+  chains that could be unordered or contain  extraneous certs. This avoids a DoS attack possibility.
+
+  Own Id: OTP-20245 Aux Id: [PR-11343], [CVE-2026-58227]
+
+- Clarify that rsa_psk and anonymous key exchange algorithms are considered legacy. Also harden rsa_psk in same way as normal rsa key exchange.
+
+  Own Id: OTP-20248 Aux Id: [PR-11341]
+
+- Harden SSL application to conform with best practice and RFC's. This will mostly improve error messages and conserve memory usage.
+
+  Own Id: OTP-20250 Aux Id: [PR-27944]
+
+- A certificate chain with crafted policyMappings extensions could cause exponential memory consumption during path validation, exploitable via TLS handshake. Chains exceeding a node-count cap are now rejected with {bad_cert, policy_tree_exceeded}.
+
+  Own Id: OTP-20251 Aux Id: [PR-11372], GHSA-622p-qfh6-c352
+
+[PR-11336]: https://github.com/erlang/otp/pull/11336
+[CVE-2026-55953]: https://nvd.nist.gov/vuln/detail/2026-55953
+[PR-11343]: https://github.com/erlang/otp/pull/11343
+[CVE-2026-58227]: https://nvd.nist.gov/vuln/detail/2026-58227
+[PR-11341]: https://github.com/erlang/otp/pull/11341
+[PR-27944]: https://github.com/erlang/otp/pull/27944
+[PR-11372]: https://github.com/erlang/otp/pull/11372
+
+## SSL 11.2.12.10
+
+### Fixed Bugs and Malfunctions
+
+- Correct small behavior bugs that
+  occasionally could cause DTLS connection errors, unwanted behavior for legacy  DHE_DSS, hiding of a distribution config error, and possible unorderly process tree shutdown.
+
+  Own Id: OTP-20190 Aux Id: [PR-11250]
+
+- Initialize DTLS cookie to random value to avoid DoS attack with forged cookie during startup window.
+
+  Own Id: OTP-20194 Aux Id: [PR-11271], [CVE-2026-54887]
+
+- Guard TLS client  for  MITM injection of application data during "plain-text-window" during handshake.
+
+  Own Id: OTP-20207 Aux Id: [PR-11270], [CVE-2026-54891]
+
+- Improve error handling of TLS PSK sending ILLIGAL_PARMETER alert if binders and PSK-identities are not matched. Also mend recovery mechanism  of ticket and session stores to be as resilient as possible to intermediate bugs.
+
+  Own Id: OTP-20216 Aux Id: [PR-11282], [CVE-2026-55952]
+
+- Fix race condition that could be used to DoS attack DTLS servers.
+
+  Own Id: OTP-20220 Aux Id: [PR-11306], [CVE-2026-55950]
+
+- A TLS-1.3 stateless session ticket with obfuscated_ticket_age set to
+  zero was incorrectly accepted without checking the server-side ticket
+  lifetime or the RFC 8446 Section 8.3 freshness window. The server now
+  always validates ticket age using its own timestamp regardless of the
+  client-reported age value.
+
+  Own Id: OTP-20230 Aux Id: [PR-11307]
+
+- TLS-1.3 client rejects a second HelloRetryRequest as requiered  in RFC 8446 Section 4.1.4
+
+  Own Id: OTP-20231 Aux Id: [PR-11309]
+
+- A busy client node could self-trigger a ticket store crash if unlucky with scheduling if auto mode is used.
+
+  Own Id: OTP-20232 Aux Id: [PR-11311]
+
+[PR-11250]: https://github.com/erlang/otp/pull/11250
+[PR-11271]: https://github.com/erlang/otp/pull/11271
+[CVE-2026-54887]: https://nvd.nist.gov/vuln/detail/2026-54887
+[PR-11270]: https://github.com/erlang/otp/pull/11270
+[CVE-2026-54891]: https://nvd.nist.gov/vuln/detail/2026-54891
+[PR-11282]: https://github.com/erlang/otp/pull/11282
+[CVE-2026-55952]: https://nvd.nist.gov/vuln/detail/2026-55952
+[PR-11306]: https://github.com/erlang/otp/pull/11306
+[CVE-2026-55950]: https://nvd.nist.gov/vuln/detail/2026-55950
+[PR-11307]: https://github.com/erlang/otp/pull/11307
+[PR-11309]: https://github.com/erlang/otp/pull/11309
+[PR-11311]: https://github.com/erlang/otp/pull/11311
+
+## SSL 11.2.12.9
+
+### Fixed Bugs and Malfunctions
+
+- Fix miscellanies issues that could cause unnecessary memory consumption and in some less common scenarios or configurations cause connection failures.
+
+  Own Id: OTP-20154 Aux Id: [PR-11148]
+
+- Erlang distribution over TLS run with the kernel 'check_ip' flag now properly enforce connecting nodes to be on the same LAN.
+
+  Own Id: OTP-20156 Aux Id: [CVE-2026-48860], GHSA-gp7x-mfv6-52cv, [PR-11181]
+
+- Enhance error message, by fixing typo of atom in new error message related to \`public_key\` CVE-2026-42790 solution.
+
+  Own Id: OTP-20161 Aux Id: [PR-11148]
+
+- Corrected SNI handling for TLS-1.3 only server, could cause connection failures if supported signature algorithms  where changed by SNI option update.
+
+  Own Id: OTP-20174 Aux Id: [PR-27384]
+
+[PR-11148]: https://github.com/erlang/otp/pull/11148
+[CVE-2026-48860]: https://nvd.nist.gov/vuln/detail/2026-48860
+[PR-11181]: https://github.com/erlang/otp/pull/11181
+[PR-11148]: https://github.com/erlang/otp/pull/11148
+[PR-27384]: https://github.com/erlang/otp/pull/27384
+
+## SSL 11.2.12.8
+
+### Fixed Bugs and Malfunctions
+
+- 'public_key', Adhere to RFC 9525, and remove support for legacy fallback to check hostname against subject common name. Also improve error handling creating two separate errors for name constraint check for subject names and subject alternative names.
+  
+  'ssl'. Error handling is slightly changed to better reflect public_key behaviour.
+
+  *** POTENTIAL INCOMPATIBILITY ***
+
+  Own Id: OTP-20130 Aux Id: [CVE-2026-42790], [PR-11124]
+
+- Could cause server to terminate a connection without an alert towards a bad client.
+
+  Own Id: OTP-20141 Aux Id: [PR-11125]
+
+[CVE-2026-42790]: https://nvd.nist.gov/vuln/detail/2026-42790
+[PR-11124]: https://github.com/erlang/otp/pull/11124
+[PR-11125]: https://github.com/erlang/otp/pull/11125
 
 ## SSL 11.2.12.7
 
@@ -811,6 +1959,18 @@ This document describes the changes made to the SSL application.
 [PR-8026]: https://github.com/erlang/otp/pull/8026
 [PR-8250]: https://github.com/erlang/otp/pull/8250
 [PR-8255]: https://github.com/erlang/otp/pull/8255
+
+## SSL 11.1.4.13
+
+### Fixed Bugs and Malfunctions
+
+* 'public_key', Adhere to RFC 9525, and remove support for legacy fallback to check hostname against subject common name. Also improve error handling creating two separate errors for name constraint check for subject names and subject alternative names.
+
+  'ssl'. Error handling is slightly changed to better reflect public_key behaviour.
+
+  \*** POTENTIAL INCOMPATIBILITY ***
+
+  Own Id: OTP-20130 Aux Id: CVE-2026-42790, PR-11124
 
 ## SSL 11.1.4.12
 

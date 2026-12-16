@@ -212,6 +212,7 @@ certify(internal, #server_key_exchange{exchange_keys = Keys},
                                               public_key_info = PubKeyInfo} = HsEnv,
                connection_env = #connection_env{negotiated_version = Version},
                session = Session,
+               ssl_options = SslOpts,
 	       connection_states = ConnectionStates} = State)
   when KexAlg == dhe_dss;
        KexAlg == dhe_rsa;
@@ -233,6 +234,11 @@ certify(internal, #server_key_exchange{exchange_keys = Keys},
     HashSign = tls_dtls_gen_connection:negotiated_hashsign(Params#server_key_params.hashsign,
                                                            KexAlg, PubKeyInfo,
                                                            ssl:tls_version(Version)),
+
+    %% RFC 5246 sec 7.4.1.4.1 and RFC 9155 sec 5: the server must sign with a
+    %% hash/signature algorithm that this client offered in signature_algs.
+    ok = assert_offered_signature_algorithm(KexAlg, HashSign, SslOpts,
+                                            ssl:tls_version(Version)),
 
     case tls_dtls_gen_connection:is_anonymous(KexAlg) of
 	true ->
@@ -589,6 +595,7 @@ handle_resumed_session(SessId, #state{static_env = #static_env{host = Host,
 calculate_secret(#server_dh_params{dh_p = Prime, dh_g = Base,
 				   dh_y = ServerPublicDhKey} = Params,
 		 #state{handshake_env = HsEnv} = State, Connection) ->
+    validate_dh_prime_size(Prime),
     Keys = {_, PrivateDhKey} = crypto:generate_key(dh, [Prime, Base]),
     PremasterSecret =
 	ssl_handshake:premaster_secret(ServerPublicDhKey, PrivateDhKey, Params),
@@ -617,6 +624,7 @@ calculate_secret(#server_dhe_psk_params{
 		    #state{handshake_env = HsEnv,
                            ssl_options = #{user_lookup_fun := PSKLookup}} =
 		     State, Connection) ->
+    validate_dh_prime_size(Prime),
     Keys = {_, PrivateDhKey} =
 	crypto:generate_key(dh, [Prime, Base]),
     PremasterSecret = ssl_handshake:premaster_secret(ServerKey, PrivateDhKey, PSKLookup),
@@ -641,6 +649,7 @@ calculate_secret(#server_srp_params{srp_n = Prime, srp_g = Generator} = ServerKe
 		 #state{handshake_env = HsEnv,
                         ssl_options = #{srp_identity := SRPId}} = State,
 		 Connection) ->
+    validate_dh_prime_size(Prime),
     Keys = generate_srp_client_keys(Generator, Prime, 0),
     PremasterSecret = ssl_handshake:premaster_secret(ServerKey, Keys, SRPId),
     tls_dtls_gen_connection:calculate_master_secret(PremasterSecret,
@@ -853,6 +862,23 @@ session_handle_params(#server_ecdh_params{curve = ECCurve}, Session) ->
 session_handle_params(_, Session) ->
     Session.
 
+%% Anonymous key exchanges have no signature to check.
+assert_offered_signature_algorithm(KexAlg, HashSign, SslOpts, Version) ->
+    case tls_dtls_gen_connection:is_anonymous(KexAlg) of
+        true ->
+            ok;
+        false ->
+            SupportedHashSigns = maps:get(signature_algs, SslOpts, undefined),
+            case ssl_handshake:server_key_signature_algorithm(HashSign,
+                                                              SupportedHashSigns,
+                                                              Version) of
+                valid ->
+                    ok;
+                #alert{} = Alert ->
+                    throw(Alert)
+            end
+    end.
+
 maybe_register_session(#{verify := verify_peer,
                          reuse_sessions := Reuse} = SslOpts,
                        Host, Port, _, #session{is_resumable = false} = Session0) when Reuse =/= false ->
@@ -885,3 +911,11 @@ ext_info(#{status := StaplingStatus} = StaplingState, #cert{otp = PeerCert})
   when StaplingStatus == not_negotiated; StaplingStatus == not_received ->
     #{cert_ext => #{public_key:pkix_subject_id(PeerCert) => []},
       stapling_state => StaplingState}.
+
+%% Minimum DH prime size: 2048 bits (256 bytes).
+%% NIST SP 800-57, RFC 7919. Prevents Logjam-style attacks with
+%% weak primes that can be factored by a resourceful attacker.
+validate_dh_prime_size(Prime) when byte_size(Prime) < ?MIN_DH_PRIM_BYTE_SIZE ->
+    throw(?ALERT_REC(?FATAL, ?INSUFFICIENT_SECURITY, dh_prime_too_short));
+validate_dh_prime_size(_) ->
+    ok.

@@ -3,7 +3,7 @@
 
 SPDX-License-Identifier: Apache-2.0
 
-Copyright Ericsson AB 2023-2025. All Rights Reserved.
+Copyright Ericsson AB 2023-2026. All Rights Reserved.
 
 Licensed under the Apache License, Version 2.0 (the "License");
 you may not use this file except in compliance with the License.
@@ -22,6 +22,33 @@ limitations under the License.
 # SASL Release Notes
 
 This document describes the changes made to the SASL application.
+
+## SASL 4.4
+
+### Fixed Bugs and Malfunctions
+
+- UNC paths are now handled on Windows.
+
+  Own Id: OTP-19949 Aux Id: [PR-10601]
+
+[PR-10601]: https://github.com/erlang/otp/pull/10601
+
+### Improvements and New Features
+
+- Removed the undocumented `dyn_erl` utility.
+
+  Own Id: OTP-19933 Aux Id: [PR-10573]
+
+- Added support for `-unsafe` attributes, which is used to mark functions as unsafe to use. 
+  
+  This is similar to but separate from deprecation, and the compiler will by default now generate warnings for calls to functions in Erlang/OTP that are known to be always unsafe.
+  
+  Furthermore, `m:xref` can now be used to find calls to functions in another application that lack a `-doc` attribute (`undocumented_function_calls`), calls to functions in another application marked `-doc false.` (`private_function_calls`), as well as calls to unsafe functions (`unsafe_function_calls`).
+
+  Own Id: OTP-20066 Aux Id: [PR-10839]
+
+[PR-10573]: https://github.com/erlang/otp/pull/10573
+[PR-10839]: https://github.com/erlang/otp/pull/10839
 
 ## SASL 4.3.2
 

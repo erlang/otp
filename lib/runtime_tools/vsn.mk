@@ -1,4 +1,4 @@
-RUNTIME_TOOLS_VSN = 2.3.1
+RUNTIME_TOOLS_VSN = 2.5.1
 
 # %CopyrightBegin%
 #

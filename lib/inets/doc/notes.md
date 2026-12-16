@@ -21,6 +21,437 @@ limitations under the License.
 -->
 # Inets Release Notes
 
+## Inets 9.8.3
+
+### Fixed Bugs and Malfunctions
+
+- License and copyright updates for a few files.
+
+  Own Id: OTP-20512 Aux Id: [PR-11914]
+
+[PR-11914]: https://github.com/erlang/otp/pull/11914
+
+## Inets 9.8.2
+
+### Fixed Bugs and Malfunctions
+
+- Fixed a vulnerability in the inets HTTP server (httpd) where a request
+  header name could create a new atom in the atom table. Since atoms are
+  never reclaimed, an unauthenticated client able to reach an Erlang Server
+  Interface (ESI) URL prefix could grow the atom table with ordinary HTTP
+  requests until the runtime system aborted when the atom limit was reached,
+  taking down all applications on the node.
+  Only servers with at least one `erl_script_alias` configured are affected.
+  Servers without ESI, CGI scripts served by `mod_cgi`, and the `httpc`
+  client are unaffected.
+  When building the environment passed to an ESI callback, `httpd` now
+  derives the `{http_<header-name>, string()}` keys from a fixed set of
+  standard request header names instead of constructing an atom from the
+  header name received. The documented `mod_esi` contract is unchanged for
+  those headers. A header outside that set is now reported under
+  `http_other`, which is already where a header whose name is not an
+  existing atom has always been placed.
+
+  Own Id: OTP-20458 Aux Id: GHSA-7fjc-wcvc-vp96, [CVE-2026-116382], [PR-12262]
+
+- CR, LF and NUL characters in HTTP header field names and values are now replaced with a space before the header is sent. This applies to request headers sent by httpc, including when the headers_as_is option is used, to response headers sent by httpd, and to chunked trailers.
+  
+  Previously, an application that placed untrusted data in an httpc request header could allow injection of additional header lines or of a second request.
+
+  Own Id: OTP-20571 Aux Id: GHSA-84cc-vh37-jqpf, [CVE-2026-116295], [PR-12263]
+
+- Fixed a memory leak in the process calling httpc:request/4,5. Every asynchronous request, and every request given an explicit receiver option, left an active process alias behind in the calling process, so a long-lived process making many such requests would grow without bound. An alias is now only created for synchronous requests, and it is always deactivated when the request completes or fails.
+
+  Own Id: OTP-20580 Aux Id: [GH-11829], [PR-11687]
+
+[CVE-2026-116382]: https://nvd.nist.gov/vuln/detail/2026-116382
+[PR-12262]: https://github.com/erlang/otp/pull/12262
+[CVE-2026-116295]: https://nvd.nist.gov/vuln/detail/2026-116295
+[PR-12263]: https://github.com/erlang/otp/pull/12263
+[GH-11829]: https://github.com/erlang/otp/issues/11829
+[PR-11687]: https://github.com/erlang/otp/pull/11687
+
+## Inets 9.8.1
+
+### Fixed Bugs and Malfunctions
+
+- Credentials supplied in the userinfo component of a request URI (`http://user:password@host/path`) were still sent to the redirect target when `httpc` followed a cross-origin redirect. The userinfo component is now cleared together with the sensitive headers whenever the redirect target differs in host or port from the original request. Redirects that stay within the same origin are unaffected and still carry the credentials.
+
+  Own Id: OTP-20456 Aux Id: [PR-11825], GHSA-m75x-4vwg-ggjh, OTP-20155, [CVE-2026-48856]
+
+[PR-11825]: https://github.com/erlang/otp/pull/11825
+[CVE-2026-48856]: https://nvd.nist.gov/vuln/detail/2026-48856
+
+## Inets 9.8
+
+### Improvements and New Features
+
+- OPTIONS is now accepted for HTTP/1.x requests and routed through the
+    normal module pipeline like other standard methods. Requests that no
+    module handles still receive a 501 (Not Implemented) response, so
+    behavior is unchanged for deployments that do not add explicit OPTIONS
+    handling.
+
+  Own Id: OTP-20249 Aux Id: [PR-11316], [GH-11119]
+
+[PR-11316]: https://github.com/erlang/otp/pull/11316
+[GH-11119]: https://github.com/erlang/otp/issues/11119
+
+## Inets 9.7.2
+
+### Fixed Bugs and Malfunctions
+
+- The `dets` and `mnesia` `mod_auth` backends used a key that did not include
+    the directory path, so all `require_user`/`require_group` records collapsed
+    into one per-listener namespace. A user authorized for one protected
+    directory could authenticate against any other protected directory served
+    by the same listener. `{path, Directory}` is now included in the auth
+    backend key, scoping records per directory as documented.
+
+  Own Id: OTP-20264 Aux Id: [PR-11546]
+
+- Requests specifying both `Transfer-Encoding` and `Content-Length` headers
+    are now rejected with `400 Bad Request`, per RFC 9112 Section 6.3.
+    Previously such requests could be used for CL.TE request-smuggling/desync
+    attacks against reverse proxies in front of `httpd`.
+
+  Own Id: OTP-20268 Aux Id: [PR-11547]
+
+- `httpd` accepted the obsolete header line-folding syntax (RFC 9112
+    Section 5.2, a continuation line beginning with space/tab), silently
+    treating the folded continuation as a separate header. This allowed
+    CL.TE-style request smuggling when `httpd` was placed behind a
+    folding-aware proxy. Such requests are now rejected with `400 Bad Request`.
+
+  Own Id: OTP-20269 Aux Id: [PR-11544]
+
+- A header such as `Content-Length : 6` (whitespace before the colon) was
+    previously silently dropped, causing the content length to default to 0
+    and the body bytes to be misinterpreted as a pipelined request (CL.0
+    smuggling). Per RFC 7230 Section 3.2.4, such headers are now rejected with
+    `400 Bad Request`.
+
+  Own Id: OTP-20270 Aux Id: [PR-11545]
+
+- A new httpd option `request_timeout` (default 60 seconds, renamed from the
+    interim `max_body_read_timeout`) bounds the idle time between reads of a
+    request body/message. The server now also sends `408 Request Timeout` when
+    the `min_bytes_per_second` floor is hit, and `keep_alive_timeout`
+    measurement was corrected so the timer is cancelled as soon as new data
+    arrives rather than only after full header parsing; `keep_alive_timeout`
+    and `request_timeout` now also accept `infinity` to disable the timeout.
+
+  Own Id: OTP-20271 Aux Id: [PR-11543]
+
+- `mod_auth`, `mod_security`, and `mod_get` compared resolved filesystem
+    paths against configured protected-directory patterns without normalizing
+    repeated slashes or filesystem case. On case-insensitive filesystems
+    (macOS, Windows) or with repeated slashes, a request could resolve to a
+    protected resource while evading the directory match. Paths are now
+    canonicalized (slash-collapsed, and case-normalized when the filesystem is
+    case-insensitive) before the authorization decision.
+
+  Own Id: OTP-20279 Aux Id: [PR-11542]
+
+- A request with an invalid chunked transfer-encoding chunk size previously
+    caused the httpd connection handler to hang indefinitely without
+    requiring further input from the client. This leaked a process per
+    request and could be used to exhaust server resources (denial of
+    service). Invalid chunk sizes are now rejected immediately with an error
+    response, and the connection is closed.
+
+  Own Id: OTP-20306 Aux Id: [PR-11539]
+
+- `max_body_size` was previously enforced only after a complete chunk had
+    been received, allowing a single oversized chunk to be buffered in full
+    before the limit was checked — undermining the memory-exhaustion
+    protection the option is meant to provide. The limit is now enforced
+    incrementally as chunk data arrives, rejecting the request as soon as the
+    configured size is exceeded.
+
+  Own Id: OTP-20307 Aux Id: [PR-11540]
+
+- The documented default of 150 for the `max_clients` option was not
+    applied by the implementation, allowing an unbounded number of concurrent
+    clients to connect regardless of configuration. The default is now
+    correctly enforced.
+
+  Own Id: OTP-20308 Aux Id: [PR-11541]
+
+- Fixed a bug where httpd failed to start when configured with
+    {socket_type, {ip_comm, SockOpts}} and a fixed (non-zero) port.
+
+  Own Id: OTP-20342 Aux Id: [PR-11548]
+
+- `httpc` now enforces a limit on the total size of response headers and response body, preventing unbounded memory allocation when connecting to a malicious or malfunctioning server. The new max_header_size and max_body_size request options can be used
+    to override the default limit (10240 bytes for headers). Additionally, httpc now validates that the Content-Length header contains only digits before use, avoiding a crash on malformed responses.
+
+  Own Id: OTP-20343 Aux Id: [PR-11538]
+
+[PR-11546]: https://github.com/erlang/otp/pull/11546
+[PR-11547]: https://github.com/erlang/otp/pull/11547
+[PR-11544]: https://github.com/erlang/otp/pull/11544
+[PR-11545]: https://github.com/erlang/otp/pull/11545
+[PR-11543]: https://github.com/erlang/otp/pull/11543
+[PR-11542]: https://github.com/erlang/otp/pull/11542
+[PR-11539]: https://github.com/erlang/otp/pull/11539
+[PR-11540]: https://github.com/erlang/otp/pull/11540
+[PR-11541]: https://github.com/erlang/otp/pull/11541
+[PR-11548]: https://github.com/erlang/otp/pull/11548
+[PR-11538]: https://github.com/erlang/otp/pull/11538
+
+## Inets 9.7.1
+
+### Fixed Bugs and Malfunctions
+
+- The HTTP client (httpc) now removes Authorization, Proxy-Authorization, Cookie, Referer, and Origin headers when following a redirect to a different host or port. Previously these headers were forwarded verbatim, potentially leaking credentials to
+  unintended targets.
+  
+  This follows the requirements of RFC 9110 §15.4.
+
+  Own Id: OTP-20155 Aux Id: [CVE-2026-48856], GHSA-m75x-4vwg-ggjh, [PR-11212]
+
+[CVE-2026-48856]: https://nvd.nist.gov/vuln/detail/2026-48856
+[PR-11212]: https://github.com/erlang/otp/pull/11212
+
+## Inets 9.7
+
+### Fixed Bugs and Malfunctions
+
+- A call to httpd:reload_config/2 now validates the new configuration before removing the old one, leaving the server running in case of faulty config, instead of putting it in an unrecoverable state.
+
+  Own Id: OTP-20128 Aux Id: [PR-11079], ERIERL-1314
+
+[PR-11079]: https://github.com/erlang/otp/pull/11079
+
+### Improvements and New Features
+
+- A new option `max_connections_open` has been added to the `m:httpc` HTTP client profile configuration. It limits the maximum number of concurrent HTTP handler processes that can be open simultaneously.
+  
+  When the limit is reached, new requests are queued internally and started automatically as existing handlers complete. This prevents bandwidth exhaustion in high-load scenarios where too many parallel connections cause remote servers to close sockets
+  before transfers finish (the socket_closed_remotely error).
+  
+  The option can be set via
+  `httpc:set_options([{max_connections_open, 10}], Profile).`
+  
+  The default value is `infinity` (unlimited), preserving backward compatibility. The value must be a positive integer or `infinity` and must be greater than or equal to `max_sessions`.
+
+  Own Id: OTP-19587 Aux Id: [GH-8841], [PR-9712]
+
+- The legacy `and` and `or` operators have been replaced with other language constructs.
+
+  Own Id: OTP-19744 Aux Id: [PR-10114], [PR-10554], [PR-10568], [PR-10579], [PR-10585], [PR-10598], [PR-10710], [PR-10718], [PR-10580], [PR-10730]
+
+- Added support for `-unsafe` attributes, which is used to mark functions as unsafe to use. 
+  
+  This is similar to but separate from deprecation, and the compiler will by default now generate warnings for calls to functions in Erlang/OTP that are known to be always unsafe.
+  
+  Furthermore, `m:xref` can now be used to find calls to functions in another application that lack a `-doc` attribute (`undocumented_function_calls`), calls to functions in another application marked `-doc false.` (`private_function_calls`), as well as calls to unsafe functions (`unsafe_function_calls`).
+
+  Own Id: OTP-20066 Aux Id: [PR-10839]
+
+- The `mod_cgi` and `mod_actions` modules are now deprecated and are scheduled to be removed in OTP 30.
+
+  Own Id: OTP-20071 Aux Id: [PR-10950]
+
+- There is a new Hardening guide with advice for configuring Inets to be more secure.
+
+  Own Id: OTP-20133 Aux Id: [PR-11073]
+
+[GH-8841]: https://github.com/erlang/otp/issues/8841
+[PR-9712]: https://github.com/erlang/otp/pull/9712
+[PR-10114]: https://github.com/erlang/otp/pull/10114
+[PR-10554]: https://github.com/erlang/otp/pull/10554
+[PR-10568]: https://github.com/erlang/otp/pull/10568
+[PR-10579]: https://github.com/erlang/otp/pull/10579
+[PR-10585]: https://github.com/erlang/otp/pull/10585
+[PR-10598]: https://github.com/erlang/otp/pull/10598
+[PR-10710]: https://github.com/erlang/otp/pull/10710
+[PR-10718]: https://github.com/erlang/otp/pull/10718
+[PR-10580]: https://github.com/erlang/otp/pull/10580
+[PR-10730]: https://github.com/erlang/otp/pull/10730
+[PR-10839]: https://github.com/erlang/otp/pull/10839
+[PR-10950]: https://github.com/erlang/otp/pull/10950
+[PR-11073]: https://github.com/erlang/otp/pull/11073
+
+## Inets 9.6.2.5
+
+### Fixed Bugs and Malfunctions
+
+- Fixed a vulnerability in the inets HTTP server (httpd) where a request
+  header name could create a new atom in the atom table. Since atoms are
+  never reclaimed, an unauthenticated client able to reach an Erlang Server
+  Interface (ESI) URL prefix could grow the atom table with ordinary HTTP
+  requests until the runtime system aborted when the atom limit was reached,
+  taking down all applications on the node.
+  Only servers with at least one `erl_script_alias` configured are affected.
+  Servers without ESI, CGI scripts served by `mod_cgi`, and the `httpc`
+  client are unaffected.
+  When building the environment passed to an ESI callback, `httpd` now
+  derives the `{http_<header-name>, string()}` keys from a fixed set of
+  standard request header names instead of constructing an atom from the
+  header name received. The documented `mod_esi` contract is unchanged for
+  those headers. A header outside that set is now reported under
+  `http_other`, which is already where a header whose name is not an
+  existing atom has always been placed.
+
+  Own Id: OTP-20458 Aux Id: GHSA-7fjc-wcvc-vp96, [CVE-2026-116382], [PR-12262]
+
+- CR, LF and NUL characters in HTTP header field names and values are now replaced with a space before the header is sent. This applies to request headers sent by httpc, including when the headers_as_is option is used, to response headers sent by httpd, and to chunked trailers.
+  
+  Previously, an application that placed untrusted data in an httpc request header could allow injection of additional header lines or of a second request.
+
+  Own Id: OTP-20571 Aux Id: GHSA-84cc-vh37-jqpf, [CVE-2026-116295], [PR-12263]
+
+- Fixed a memory leak in the process calling httpc:request/4,5. Every asynchronous request, and every request given an explicit receiver option, left an active process alias behind in the calling process, so a long-lived process making many such requests would grow without bound. An alias is now only created for synchronous requests, and it is always deactivated when the request completes or fails.
+
+  Own Id: OTP-20580 Aux Id: [GH-11829], [PR-11687]
+
+[CVE-2026-116382]: https://nvd.nist.gov/vuln/detail/2026-116382
+[PR-12262]: https://github.com/erlang/otp/pull/12262
+[CVE-2026-116295]: https://nvd.nist.gov/vuln/detail/2026-116295
+[PR-12263]: https://github.com/erlang/otp/pull/12263
+[GH-11829]: https://github.com/erlang/otp/issues/11829
+[PR-11687]: https://github.com/erlang/otp/pull/11687
+
+## Inets 9.6.2.4
+
+### Fixed Bugs and Malfunctions
+
+- Credentials supplied in the userinfo component of a request URI (`http://user:password@host/path`) were still sent to the redirect target when `httpc` followed a cross-origin redirect. The userinfo component is now cleared together with the sensitive headers whenever the redirect target differs in host or port from the original request. Redirects that stay within the same origin are unaffected and still carry the credentials.
+
+  Own Id: OTP-20456 Aux Id: [PR-11825], GHSA-m75x-4vwg-ggjh, OTP-20155, [CVE-2026-48856]
+
+[PR-11825]: https://github.com/erlang/otp/pull/11825
+[CVE-2026-48856]: https://nvd.nist.gov/vuln/detail/2026-48856
+
+## Inets 9.6.2.3
+
+### Fixed Bugs and Malfunctions
+
+- The `dets` and `mnesia` `mod_auth` backends used a key that did not include
+    the directory path, so all `require_user`/`require_group` records collapsed
+    into one per-listener namespace. A user authorized for one protected
+    directory could authenticate against any other protected directory served
+    by the same listener. `{path, Directory}` is now included in the auth
+    backend key, scoping records per directory as documented.
+
+  Own Id: OTP-20264 Aux Id: [PR-11546]
+
+- Requests specifying both `Transfer-Encoding` and `Content-Length` headers
+    are now rejected with `400 Bad Request`, per RFC 9112 Section 6.3.
+    Previously such requests could be used for CL.TE request-smuggling/desync
+    attacks against reverse proxies in front of `httpd`.
+
+  Own Id: OTP-20268 Aux Id: [PR-11547]
+
+- `httpd` accepted the obsolete header line-folding syntax (RFC 9112
+    Section 5.2, a continuation line beginning with space/tab), silently
+    treating the folded continuation as a separate header. This allowed
+    CL.TE-style request smuggling when `httpd` was placed behind a
+    folding-aware proxy. Such requests are now rejected with `400 Bad Request`.
+
+  Own Id: OTP-20269 Aux Id: [PR-11544]
+
+- A header such as `Content-Length : 6` (whitespace before the colon) was
+    previously silently dropped, causing the content length to default to 0
+    and the body bytes to be misinterpreted as a pipelined request (CL.0
+    smuggling). Per RFC 7230 Section 3.2.4, such headers are now rejected with
+    `400 Bad Request`.
+
+  Own Id: OTP-20270 Aux Id: [PR-11545]
+
+- A new httpd option `request_timeout` (default 60 seconds, renamed from the
+    interim `max_body_read_timeout`) bounds the idle time between reads of a
+    request body/message. The server now also sends `408 Request Timeout` when
+    the `min_bytes_per_second` floor is hit, and `keep_alive_timeout`
+    measurement was corrected so the timer is cancelled as soon as new data
+    arrives rather than only after full header parsing; `keep_alive_timeout`
+    and `request_timeout` now also accept `infinity` to disable the timeout.
+
+  Own Id: OTP-20271 Aux Id: [PR-11543]
+
+- `mod_auth`, `mod_security`, and `mod_get` compared resolved filesystem
+    paths against configured protected-directory patterns without normalizing
+    repeated slashes or filesystem case. On case-insensitive filesystems
+    (macOS, Windows) or with repeated slashes, a request could resolve to a
+    protected resource while evading the directory match. Paths are now
+    canonicalized (slash-collapsed, and case-normalized when the filesystem is
+    case-insensitive) before the authorization decision.
+
+  Own Id: OTP-20279 Aux Id: [PR-11542]
+
+- A request with an invalid chunked transfer-encoding chunk size previously
+    caused the httpd connection handler to hang indefinitely without
+    requiring further input from the client. This leaked a process per
+    request and could be used to exhaust server resources (denial of
+    service). Invalid chunk sizes are now rejected immediately with an error
+    response, and the connection is closed.
+
+  Own Id: OTP-20306 Aux Id: [PR-11539]
+
+- `max_body_size` was previously enforced only after a complete chunk had
+    been received, allowing a single oversized chunk to be buffered in full
+    before the limit was checked — undermining the memory-exhaustion
+    protection the option is meant to provide. The limit is now enforced
+    incrementally as chunk data arrives, rejecting the request as soon as the
+    configured size is exceeded.
+
+  Own Id: OTP-20307 Aux Id: [PR-11540]
+
+- The documented default of 150 for the `max_clients` option was not
+    applied by the implementation, allowing an unbounded number of concurrent
+    clients to connect regardless of configuration. The default is now
+    correctly enforced.
+
+  Own Id: OTP-20308 Aux Id: [PR-11541]
+
+- Fixed a bug where httpd failed to start when configured with
+    {socket_type, {ip_comm, SockOpts}} and a fixed (non-zero) port.
+
+  Own Id: OTP-20342 Aux Id: [PR-11548]
+
+- `httpc` now enforces a limit on the total size of response headers and response body, preventing unbounded memory allocation when connecting to a malicious or malfunctioning server. The new max_header_size and max_body_size request options can be used
+    to override the default limit (10240 bytes for headers). Additionally, httpc now validates that the Content-Length header contains only digits before use, avoiding a crash on malformed responses.
+
+  Own Id: OTP-20343 Aux Id: [PR-11538]
+
+[PR-11546]: https://github.com/erlang/otp/pull/11546
+[PR-11547]: https://github.com/erlang/otp/pull/11547
+[PR-11544]: https://github.com/erlang/otp/pull/11544
+[PR-11545]: https://github.com/erlang/otp/pull/11545
+[PR-11543]: https://github.com/erlang/otp/pull/11543
+[PR-11542]: https://github.com/erlang/otp/pull/11542
+[PR-11539]: https://github.com/erlang/otp/pull/11539
+[PR-11540]: https://github.com/erlang/otp/pull/11540
+[PR-11541]: https://github.com/erlang/otp/pull/11541
+[PR-11548]: https://github.com/erlang/otp/pull/11548
+[PR-11538]: https://github.com/erlang/otp/pull/11538
+
+## Inets 9.6.2.2
+
+### Fixed Bugs and Malfunctions
+
+- The HTTP client (httpc) now removes Authorization, Proxy-Authorization, Cookie, Referer, and Origin headers when following a redirect to a different host or port. Previously these headers were forwarded verbatim, potentially leaking credentials to
+  unintended targets.
+  
+  This follows the requirements of RFC 9110 §15.4.
+
+  Own Id: OTP-20155 Aux Id: [CVE-2026-48856], GHSA-m75x-4vwg-ggjh, [PR-11212]
+
+[CVE-2026-48856]: https://nvd.nist.gov/vuln/detail/2026-48856
+[PR-11212]: https://github.com/erlang/otp/pull/11212
+
+## Inets 9.6.2.1
+
+### Fixed Bugs and Malfunctions
+
+- A call to httpd:reload_config/2 now validates the new configuration before removing the old one, leaving the server running in case of faulty config, instead of putting it in an unrecoverable state.
+
+  Own Id: OTP-20128 Aux Id: [PR-11079], ERIERL-1314
+
+[PR-11079]: https://github.com/erlang/otp/pull/11079
+
 ## Inets 9.6.2
 
 ### Fixed Bugs and Malfunctions
@@ -192,6 +623,184 @@ limitations under the License.
 [PR-9670]: https://github.com/erlang/otp/pull/9670
 [PR-9101]: https://github.com/erlang/otp/pull/9101
 
+## Inets 9.3.2.9
+
+### Fixed Bugs and Malfunctions
+
+- Fixed a vulnerability in the inets HTTP server (httpd) where a request
+  header name could create a new atom in the atom table. Since atoms are
+  never reclaimed, an unauthenticated client able to reach an Erlang Server
+  Interface (ESI) URL prefix could grow the atom table with ordinary HTTP
+  requests until the runtime system aborted when the atom limit was reached,
+  taking down all applications on the node.
+  Only servers with at least one `erl_script_alias` configured are affected.
+  Servers without ESI, CGI scripts served by `mod_cgi`, and the `httpc`
+  client are unaffected.
+  When building the environment passed to an ESI callback, `httpd` now
+  derives the `{http_<header-name>, string()}` keys from a fixed set of
+  standard request header names instead of constructing an atom from the
+  header name received. The documented `mod_esi` contract is unchanged for
+  those headers. A header outside that set is now reported under
+  `http_other`, which is already where a header whose name is not an
+  existing atom has always been placed.
+
+  Own Id: OTP-20458 Aux Id: GHSA-7fjc-wcvc-vp96, [CVE-2026-116382], [PR-12262]
+
+- CR, LF and NUL characters in HTTP header field names and values are now replaced with a space before the header is sent. This applies to request headers sent by httpc, including when the headers_as_is option is used, to response headers sent by httpd, and to chunked trailers.
+  
+  Previously, an application that placed untrusted data in an httpc request header could allow injection of additional header lines or of a second request.
+
+  Own Id: OTP-20571 Aux Id: GHSA-84cc-vh37-jqpf, [CVE-2026-116295], [PR-12263]
+
+- Fixed a memory leak in the process calling httpc:request/4,5. Every asynchronous request, and every request given an explicit receiver option, left an active process alias behind in the calling process, so a long-lived process making many such requests would grow without bound. An alias is now only created for synchronous requests, and it is always deactivated when the request completes or fails.
+
+  Own Id: OTP-20580 Aux Id: [GH-11829], [PR-11687]
+
+[CVE-2026-116382]: https://nvd.nist.gov/vuln/detail/2026-116382
+[PR-12262]: https://github.com/erlang/otp/pull/12262
+[CVE-2026-116295]: https://nvd.nist.gov/vuln/detail/2026-116295
+[PR-12263]: https://github.com/erlang/otp/pull/12263
+[GH-11829]: https://github.com/erlang/otp/issues/11829
+[PR-11687]: https://github.com/erlang/otp/pull/11687
+
+## Inets 9.3.2.8
+
+### Fixed Bugs and Malfunctions
+
+- Credentials supplied in the userinfo component of a request URI (`http://user:password@host/path`) were still sent to the redirect target when `httpc` followed a cross-origin redirect. The userinfo component is now cleared together with the sensitive headers whenever the redirect target differs in host or port from the original request. Redirects that stay within the same origin are unaffected and still carry the credentials.
+
+  Own Id: OTP-20456 Aux Id: [PR-11825], GHSA-m75x-4vwg-ggjh, OTP-20155, [CVE-2026-48856]
+
+[PR-11825]: https://github.com/erlang/otp/pull/11825
+[CVE-2026-48856]: https://nvd.nist.gov/vuln/detail/2026-48856
+
+## Inets 9.3.2.7
+
+### Fixed Bugs and Malfunctions
+
+- The `dets` and `mnesia` `mod_auth` backends used a key that did not include
+    the directory path, so all `require_user`/`require_group` records collapsed
+    into one per-listener namespace. A user authorized for one protected
+    directory could authenticate against any other protected directory served
+    by the same listener. `{path, Directory}` is now included in the auth
+    backend key, scoping records per directory as documented.
+
+  Own Id: OTP-20264 Aux Id: [PR-11546]
+
+- Requests specifying both `Transfer-Encoding` and `Content-Length` headers
+    are now rejected with `400 Bad Request`, per RFC 9112 Section 6.3.
+    Previously such requests could be used for CL.TE request-smuggling/desync
+    attacks against reverse proxies in front of `httpd`.
+
+  Own Id: OTP-20268 Aux Id: [PR-11547]
+
+- `httpd` accepted the obsolete header line-folding syntax (RFC 9112
+    Section 5.2, a continuation line beginning with space/tab), silently
+    treating the folded continuation as a separate header. This allowed
+    CL.TE-style request smuggling when `httpd` was placed behind a
+    folding-aware proxy. Such requests are now rejected with `400 Bad Request`.
+
+  Own Id: OTP-20269 Aux Id: [PR-11544]
+
+- A header such as `Content-Length : 6` (whitespace before the colon) was
+    previously silently dropped, causing the content length to default to 0
+    and the body bytes to be misinterpreted as a pipelined request (CL.0
+    smuggling). Per RFC 7230 Section 3.2.4, such headers are now rejected with
+    `400 Bad Request`.
+
+  Own Id: OTP-20270 Aux Id: [PR-11545]
+
+- A new httpd option `request_timeout` (default 60 seconds, renamed from the
+    interim `max_body_read_timeout`) bounds the idle time between reads of a
+    request body/message. The server now also sends `408 Request Timeout` when
+    the `min_bytes_per_second` floor is hit, and `keep_alive_timeout`
+    measurement was corrected so the timer is cancelled as soon as new data
+    arrives rather than only after full header parsing; `keep_alive_timeout`
+    and `request_timeout` now also accept `infinity` to disable the timeout.
+
+  Own Id: OTP-20271 Aux Id: [PR-11543]
+
+- `mod_auth`, `mod_security`, and `mod_get` compared resolved filesystem
+    paths against configured protected-directory patterns without normalizing
+    repeated slashes or filesystem case. On case-insensitive filesystems
+    (macOS, Windows) or with repeated slashes, a request could resolve to a
+    protected resource while evading the directory match. Paths are now
+    canonicalized (slash-collapsed, and case-normalized when the filesystem is
+    case-insensitive) before the authorization decision.
+
+  Own Id: OTP-20279 Aux Id: [PR-11542]
+
+- A request with an invalid chunked transfer-encoding chunk size previously
+    caused the httpd connection handler to hang indefinitely without
+    requiring further input from the client. This leaked a process per
+    request and could be used to exhaust server resources (denial of
+    service). Invalid chunk sizes are now rejected immediately with an error
+    response, and the connection is closed.
+
+  Own Id: OTP-20306 Aux Id: [PR-11539]
+
+- `max_body_size` was previously enforced only after a complete chunk had
+    been received, allowing a single oversized chunk to be buffered in full
+    before the limit was checked — undermining the memory-exhaustion
+    protection the option is meant to provide. The limit is now enforced
+    incrementally as chunk data arrives, rejecting the request as soon as the
+    configured size is exceeded.
+
+  Own Id: OTP-20307 Aux Id: [PR-11540]
+
+- The documented default of 150 for the `max_clients` option was not
+    applied by the implementation, allowing an unbounded number of concurrent
+    clients to connect regardless of configuration. The default is now
+    correctly enforced.
+
+  Own Id: OTP-20308 Aux Id: [PR-11541]
+
+- Fixed a bug where httpd failed to start when configured with
+    {socket_type, {ip_comm, SockOpts}} and a fixed (non-zero) port.
+
+  Own Id: OTP-20342 Aux Id: [PR-11548]
+
+- `httpc` now enforces a limit on the total size of response headers and response body, preventing unbounded memory allocation when connecting to a malicious or malfunctioning server. The new max_header_size and max_body_size request options can be used
+    to override the default limit (10240 bytes for headers). Additionally, httpc now validates that the Content-Length header contains only digits before use, avoiding a crash on malformed responses.
+
+  Own Id: OTP-20343 Aux Id: [PR-11538]
+
+[PR-11546]: https://github.com/erlang/otp/pull/11546
+[PR-11547]: https://github.com/erlang/otp/pull/11547
+[PR-11544]: https://github.com/erlang/otp/pull/11544
+[PR-11545]: https://github.com/erlang/otp/pull/11545
+[PR-11543]: https://github.com/erlang/otp/pull/11543
+[PR-11542]: https://github.com/erlang/otp/pull/11542
+[PR-11539]: https://github.com/erlang/otp/pull/11539
+[PR-11540]: https://github.com/erlang/otp/pull/11540
+[PR-11541]: https://github.com/erlang/otp/pull/11541
+[PR-11548]: https://github.com/erlang/otp/pull/11548
+[PR-11538]: https://github.com/erlang/otp/pull/11538
+
+## Inets 9.3.2.6
+
+### Fixed Bugs and Malfunctions
+
+- The HTTP client (httpc) now removes Authorization, Proxy-Authorization, Cookie, Referer, and Origin headers when following a redirect to a different host or port. Previously these headers were forwarded verbatim, potentially leaking credentials to
+  unintended targets.
+  
+  This follows the requirements of RFC 9110 §15.4.
+
+  Own Id: OTP-20155 Aux Id: [CVE-2026-48856], GHSA-m75x-4vwg-ggjh, [PR-11212]
+
+[CVE-2026-48856]: https://nvd.nist.gov/vuln/detail/2026-48856
+[PR-11212]: https://github.com/erlang/otp/pull/11212
+
+## Inets 9.3.2.5
+
+### Fixed Bugs and Malfunctions
+
+- A call to httpd:reload_config/2 now validates the new configuration before removing the old one, leaving the server running in case of faulty config, instead of putting it in an unrecoverable state.
+
+  Own Id: OTP-20128 Aux Id: [PR-11079], ERIERL-1314
+
+[PR-11079]: https://github.com/erlang/otp/pull/11079
+
 ## Inets 9.3.2.4
 
 ### Fixed Bugs and Malfunctions
@@ -351,6 +960,14 @@ limitations under the License.
 [PR-7678]: https://github.com/erlang/otp/pull/7678
 [PR-8029]: https://github.com/erlang/otp/pull/8029
 [PR-8026]: https://github.com/erlang/otp/pull/8026
+
+## Inets 9.1.0.7
+
+### Fixed Bugs and Malfunctions
+
+* A call to httpd:reload_config/2 now validates the new configuration before removing the old one, leaving the server running in case of faulty config, instead of putting it in an unrecoverable state.
+
+  Own Id: OTP-20128 Aux Id: PR-11079, ERIERL-1314
 
 ## Inets 9.1.0.6
 

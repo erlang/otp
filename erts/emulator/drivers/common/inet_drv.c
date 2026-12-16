@@ -3,7 +3,7 @@
  *
  * SPDX-License-Identifier: Apache-2.0
  *
- * Copyright Ericsson AB 1997-2025. All Rights Reserved.
+ * Copyright Ericsson AB 1997-2026. All Rights Reserved.
  *
  * Licensed under the Apache License, Version 2.0 (the "License");
  * you may not use this file except in compliance with the License.
@@ -3436,50 +3436,69 @@ static int sctp_parse_ancillary_data
 ** concerns the protocol implementation), so we omit it:
 */
 static int sctp_parse_error_chunk
-       (ErlDrvTermData * spec, int i, char * chunk, int chlen)
+      (ErlDrvTermData * spec, int i, int spec_size, char * chunk, int chlen)
 {
     /* The "chunk" itself contains its length, which must not be greater than
        the "chlen" derived from the over-all msg size:
     */
-    char *causes, *cause;
-    int coff,  /* Cause offset */
-	ccode, /* Cause code */
-	clen,  /* cause length */
-	s;
-    int len = sock_ntohs (*((uint16_t*)(chunk+2)));
-    ASSERT(len >= 4 && len <= chlen);
+    char *cause; /* Current cause pointer */
+    int   len;   /* Remaining chunk length, chlen - (cause - chunk) */
+    int   s;     /* List length */
 
-    causes = chunk + 4;
-    coff   = 0;
-    len -= 4;  /* Total length of the "causes" fields */
-    cause  = causes;
-    s      = 0;
+    s = 0;
+    len = sock_ntohs (*((uint16_t*)(chunk+2)));
+    len = MIN(len, chlen);
+    cause = chunk;
 
-    while (coff < len)
-    {
+    /* There should be at least chunk header + one error code */
+    if (len < 4+4) goto truncate;
+    /* Step over chunk header */
+    len   -= 4;
+    cause += 4;
+
+    /* When len == 0 we have a clean end of Error causes */
+    while (len > 0) {
+        int ccode, clen;  /* Cause code, cause length */
+
+        if (len < 4) goto truncate;
 	ccode = sock_ntohs (*((uint16_t*)(cause)));
 	clen  = sock_ntohs (*((uint16_t*)(cause + 2)));
-	if (clen <= 0)
-	    /* Strange, but must guard against that!  */
-	    break;
-
-	/* Install the corresp atom for this "ccode": */
-	i = LOAD_INT (spec, i, ccode);
-	cause += clen;
-	coff  += clen;
-	s ++;
+        if (clen < 4) goto truncate;
+        /* Install the corresp atom for this "ccode": */
+	i = LOAD_INT (spec, i, ccode); s++;
+        if (i + 2*LOAD_INT_CNT+LOAD_NIL_CNT+LOAD_LIST_CNT > spec_size) {
+            /* We do not have room for two INT:s which is
+             * the worst case for the next iteration, so truncate now.
+             *
+             * We should have room for the truncation marker since
+             * we have added at most one INT after the previous check.
+             */
+            goto truncate;
+        }
+        if (len < clen) goto truncate;
+        /* Step over Error cause */
+        len   -= clen;
+        cause += clen;
     }
-    i = LOAD_NIL (spec, i);
-    i = LOAD_LIST(spec, i, s+1);
+    goto done;
+
+ truncate:
+    /* Truncation marker - there is no error 0 */
+    i = LOAD_INT (spec, i, 0); s++;
+ done:
+    /* Finalize the list */
+    i = LOAD_NIL (spec, i); s++;
+    i = LOAD_LIST(spec, i, s);
     return i;
 }
+
 
 /*
 ** Parsing of SCTP notification events. NB: they are NOT ancillary data: they
 ** are sent IN PLACE OF, not in conjunction with, the normal data:
 */
 static int sctp_parse_async_event
-      (ErlDrvTermData * spec, int i,    int ok_pos,
+      (ErlDrvTermData * spec, int i,    int spec_size,         int ok_pos,
        ErlDrvTermData   error_atom,     inet_descriptor* desc,
        ErlDrvBinary   * bin,  int offs, int sz)
 {
@@ -3613,7 +3632,7 @@ static int sctp_parse_async_event
 		+ sizeof(sptr->sre_assoc_id);
 #	    endif
 	    chlen = sptr->sre_length  - (chunk - (char *)sptr);
-	    i = sctp_parse_error_chunk(spec, i, chunk, chlen);
+	    i = sctp_parse_error_chunk(spec, i, spec_size, chunk, chlen);
 
 	    i = LOAD_TUPLE (spec, i, 4);
 	    /* The {error, {...}} will be closed by the caller */
@@ -3853,6 +3872,7 @@ inet_async_binary_data
 	 ErlDrvBinary   * bin,  int offs, int len, void *mp)
 {
     unsigned int hsz = desc->hsz + phsz;
+    const int spec_size = PACKET_ERL_DRV_TERM_DATA_LEN;
     ErlDrvTermData spec [PACKET_ERL_DRV_TERM_DATA_LEN];
     ErlDrvTermData caller;
     int aid;
@@ -3903,7 +3923,8 @@ inet_async_binary_data
 	       condition; in the latter case,   the 'ok' above is overridden by
 	       an 'error', and the Event we receive contains the error term: */
 	    i = sctp_parse_async_event
-		(spec, i, ok_pos, am_error, desc, bin, offs+hsz, sz);
+		(spec, i, spec_size - 3*LOAD_TUPLE_CNT,
+                 ok_pos, am_error, desc, bin, offs+hsz, sz);
         else
     	    /* This is SCTP data, not a notification event.   The data can be
 	       returned as a List or as a Binary, similar to the generic case:
@@ -4087,6 +4108,7 @@ static int packet_binary_message(inet_descriptor* desc,
                                  void *mp)
 {
     unsigned int hsz = desc->hsz;
+    const int spec_size = PACKET_ERL_DRV_TERM_DATA_LEN;
     ErlDrvTermData spec [PACKET_ERL_DRV_TERM_DATA_LEN];
     int i = 0;
     int alen;
@@ -4149,14 +4171,16 @@ static int packet_binary_message(inet_descriptor* desc,
 	i = sctp_parse_ancillary_data (spec, i, mptr);
 
 	/* Then: Data or Event (Notification)? */
-	if (mptr->msg_flags & MSG_NOTIFICATION)
+	if (mptr->msg_flags & MSG_NOTIFICATION) {
 	    /* This is an Event, parse it. It may indicate a normal or an error
 	       condition; in the latter case,  the initial 'sctp' atom is over-
 	       ridden by 'sctp_error',   and the Event we receive contains the
 	       error term: */
 	    i = sctp_parse_async_event
-		(spec, i, 0, am_sctp_error, desc, bin, offs, len);
-        else
+		(spec, i, spec_size - 2*LOAD_TUPLE_CNT,
+                 0, am_sctp_error, desc, bin, offs, len);
+        }
+        else {
     	    /* This is SCTP data, not a notification event.   The data can be
 	       returned as a List or as a Binary, similar to the generic case:
 	    */
@@ -4168,6 +4192,7 @@ static int packet_binary_message(inet_descriptor* desc,
 	    else
 	    	/* INET_MODE_BINARY => Binary */
 		i = LOAD_BINARY(spec, i, bin, offs, len);
+        }
 
 	/* Close up the {[AncilData], Event_OR_Data} tuple: */
 	i = LOAD_TUPLE (spec, i, 2);
@@ -9783,8 +9808,8 @@ static ErlDrvSSizeT sctp_fill_opts(inet_descriptor* desc,
     int i      = 0;
     int length = 0; /* Number of result list entries */
     
-    int spec_allocated = PACKET_ERL_DRV_TERM_DATA_LEN;
-    spec = ALLOC(sizeof(* spec) * spec_allocated);
+    int spec_size = PACKET_ERL_DRV_TERM_DATA_LEN;
+    spec = ALLOC(sizeof(* spec) * spec_size);
     
 #   define RETURN_ERROR(Spec, Errno) \
     do {                    \
@@ -9796,7 +9821,7 @@ static ErlDrvSSizeT sctp_fill_opts(inet_descriptor* desc,
 #   define PLACE_FOR(Spec, Index, N)                            \
     do {                                                        \
 	int need;                                               \
-	if ((Index) > spec_allocated) {                         \
+	if ((Index) > spec_size) {                              \
 	    erts_exit(ERTS_ERROR_EXIT,"Internal error in inet_drv, "           \
 		     "miscalculated buffer size");              \
 	}                                                       \
@@ -9804,10 +9829,10 @@ static ErlDrvSSizeT sctp_fill_opts(inet_descriptor* desc,
 	if (need > INET_MAX_OPT_BUFFER/sizeof(ErlDrvTermData)) {\
 	    RETURN_ERROR((Spec), -ENOMEM);                      \
 	}                                                       \
-	if (need > spec_allocated) {                            \
+	if (need > spec_size) {                                 \
 	    (Spec) = REALLOC((Spec),                            \
 			     sizeof(* (Spec))                   \
-			     * (spec_allocated = need + 20));   \
+			     * (spec_size = need + 20));        \
 	}                                                       \
     } while (0)
     
@@ -10823,8 +10848,8 @@ static void inet_stop(inet_descriptor* desc)
 {
     DDBG(desc,
          ("INET-DRV-DBG[%d][" SOCKET_FSTR "] "
-          "inet_stop -> entry\r\n",
-          __LINE__, desc->s) );
+          "%s -> entry\r\n",
+          __LINE__, desc->s, __FUNCTION__) );
 
     erl_inet_close(desc);
 #ifdef HAVE_SETNS
@@ -11609,7 +11634,12 @@ static int tcp_expand_buffer(tcp_descriptor* desc, int len)
     int offs1;
     int offs2;
     int used = desc->i_ptr_start - desc->i_buf->orig_bytes;
-    int ulen = used + len;
+    int ulen;
+
+    if (len > INT_MAX - used) {
+        return -1;
+    }
+    ulen = used + len;
 
     if (desc->i_bufsz >= ulen) /* packet will fit */
 	return 0;
@@ -11867,8 +11897,8 @@ static void tcp_inet_stop(ErlDrvData e)
     tcp_descriptor* desc = (tcp_descriptor*)e;
 
     DDBG(INETP(desc),
-         ("INET-DRV-DBG[%d][" SOCKET_FSTR "] tcp_inet_stop -> entry\r\n",
-          __LINE__, desc->inet.s) );
+         ("INET-DRV-DBG[%d][" SOCKET_FSTR "] %s -> entry\r\n",
+          __LINE__, desc->inet.s, __FUNCTION__) );
 
     tcp_close_check(desc);
     tcp_clear_input(desc);
@@ -11880,8 +11910,9 @@ static void tcp_inet_stop(ErlDrvData e)
 
         DDBG(INETP(desc),
              ("INET-DRV-DBG[%d][" SOCKET_FSTR "] "
-              "tcp_inet_stop -> SENDFILE dup closed %d\r\n",
-              __LINE__, desc->inet.s, desc->sendfile.dup_file_fd) );
+              "%s -> SENDFILE dup closed %d\r\n",
+              __LINE__, desc->inet.s,
+              __FUNCTION__, desc->sendfile.dup_file_fd) );
 
     }
 #endif
@@ -12426,17 +12457,75 @@ static ErlDrvSSizeT tcp_inet_ctl(ErlDrvData e, unsigned int cmd,
 
 static int tcp_inet_send_timeout(ErlDrvData e, ErlDrvTermData dummy)
 {
-    tcp_descriptor* desc = (tcp_descriptor*)e;
+    tcp_descriptor* desc   = (tcp_descriptor*)e;
+    SOCKET          sock   = desc->inet.s;
+    int             result = 1;
+
     ASSERT(IS_BUSY(INETP(desc)));
     ASSERT(desc->busy_on_send);
+
+    DDBG(INETP(desc),
+         ("INET-DRV-DBG[%d][" SOCKET_FSTR "] "
+          "%s ->"
+          "\r\n   Send Timeout Close: %s"
+          "\r\n   Active:             %s"
+          "\r\n",
+          __LINE__, sock, __FUNCTION__,
+          B2S(desc->send_timeout_close),
+          A2S(desc->inet.active)) );
+
     desc->inet.state &= ~INET_F_BUSY;
     desc->busy_on_send = 0;
     set_busy_port(desc->inet.port, 0);
     inet_reply_error_am(INETP(desc), am_timeout);
+
     if (desc->send_timeout_close) {
-        tcp_desc_close(desc);
+
+        if (desc->inet.active) {
+
+            DDBG(INETP(desc),
+                 ("INET-DRV-DBG[%d][" SOCKET_FSTR "] "
+                  "%s -> send 'closed' message\r\n",
+                  __LINE__, sock, __FUNCTION__) );
+
+            tcp_closed_message(desc);
+
+            if (desc->inet.exitf) {
+
+                DDBG(INETP(desc),
+                     ("INET-DRV-DBG[%d][" SOCKET_FSTR "] "
+                      "%s -> driver exit\r\n",
+                      __LINE__, sock, __FUNCTION__) );
+
+                driver_exit(desc->inet.port, 0);
+
+                result = -1;
+
+            } else {
+
+                DDBG(INETP(desc),
+                     ("INET-DRV-DBG[%d][" SOCKET_FSTR "] "
+                      "%s -> close descriptor\r\n",
+                      __LINE__, sock, __FUNCTION__) );
+
+                tcp_desc_close(desc);
+            }
+
+        } else {
+
+            DDBG(INETP(desc),
+                 ("INET-DRV-DBG[%d][" SOCKET_FSTR "] "
+                  "%s -> close descriptor\r\n",
+                  __LINE__, sock, __FUNCTION__) );
+
+            tcp_desc_close(desc);
+
+        }
+
     }
-    return 1;
+
+    return result;
+
     /* Q: Why not keep port busy as send queue may still be full (ERL-1390)?
      *
      * A: If kept busy, a following send call would hang without a timeout
@@ -12457,21 +12546,37 @@ static int tcp_inet_send_timeout(ErlDrvData e, ErlDrvTermData dummy)
 
 static void tcp_inet_timeout(ErlDrvData e)
 {
-    tcp_descriptor* desc = (tcp_descriptor*)e;
-    int state = desc->inet.state;
+    tcp_descriptor* desc  = (tcp_descriptor*)e;
+    SOCKET          sock  = desc->inet.s;
+    int             state = desc->inet.state;
 
-    DEBUGF(("tcp_inet_timeout(%p) {s=%d\r\n", 
-	    desc->inet.port, desc->inet.s)); 
+    DDBG(INETP(desc),
+         ("INET-DRV-DBG[%d][" SOCKET_FSTR "] "
+          "%s ->"
+          "\r\n   State: 0x%X"
+          "\r\n",
+          __LINE__, sock, __FUNCTION__, state));
+
     if ((state & INET_F_MULTI_CLIENT)) { /* Multi-client always means multi-timers */
 	fire_multi_timers(desc, desc->inet.port, e);
     } else if ((state & INET_STATE_CONNECTED) == INET_STATE_CONNECTED) {
         fire_multi_timers(desc, desc->inet.port, e);
     }
+    /* fire_multi_timers may call tcp_inet_send_timeout
+     * that may free the descriptor, so INETP(desc)
+     * shall not be touched afterwards.
+     */
     else if ((state & INET_STATE_CONNECTING) == INET_STATE_CONNECTING) {
 	/* assume connect timeout */
 	/* close the socket since it's not usable (see man pages) */
 	tcp_desc_close(desc);
 	async_error_am(INETP(desc), am_timeout);
+
+        DDBG(INETP(desc),
+             ("INET-DRV-DBG[%d][" SOCKET_FSTR "] "
+              "%s -> async timeout message when connecting"
+              "\r\n",
+              __LINE__, sock, __FUNCTION__));
     }
     else if ((state & INET_STATE_ACCEPTING) == INET_STATE_ACCEPTING) {
 	inet_async_op *this_op = desc->inet.opt;
@@ -12482,8 +12587,14 @@ static void tcp_inet_timeout(ErlDrvData e)
 	}
 	desc->inet.state = INET_STATE_LISTENING;
 	async_error_am(INETP(desc), am_timeout);
+
+        DDBG(INETP(desc),
+             ("INET-DRV-DBG[%d][" SOCKET_FSTR "] "
+              "%s -> async timeout message when accepting"
+              "\r\n",
+              __LINE__, sock, __FUNCTION__));
     }
-    DEBUGF(("tcp_inet_timeout(%p) }\r\n", desc->inet.port)); 
+
 }
 
 static int tcp_inet_multi_timeout(ErlDrvData e, ErlDrvTermData caller)
@@ -12823,8 +12934,9 @@ static int packet_header_length(tcp_descriptor *desc) {
          */
         return 1;
     }
+    ASSERT( desc->i_ptr >= desc->i_ptr_start );
+    ASSERT( INT_MAX >= desc->i_ptr - desc->i_ptr_start );
     n = desc->i_ptr - desc->i_ptr_start;
-    ASSERT(n >= 0);
 
     if (hlen > n)
         return hlen - n;
@@ -12836,6 +12948,45 @@ static int packet_header_length(tcp_descriptor *desc) {
         return 1;
 }
 
+
+/* Come up with a packet buffer size.
+ * n:     number of bytes we have so far
+ * nread: number of bytes we intend to read now,
+ *        from packet_header_length(); it is [1..12], or 0
+ */
+static int tcp_guess_psize(tcp_descriptor *desc, int n, int nread)
+{
+    int psize;
+
+    ASSERT( nread >= 0 );
+
+    /* Try to use the set max packet size */
+    psize = desc->inet.psize;
+    if (psize > 0 && psize >= n && psize - n >= nread) {
+        /* We have a set max packet size, and it is larger than
+         * the needed packet size (so far known)
+         * - use that buffer size
+         */
+        return psize;
+    }
+
+    /* Try to add one read buffer size */
+    psize = desc->i_bufsz;
+    if (psize < INET_BUFFER_TCP_DEFAULT) { /* min buffer size */
+        psize = INET_BUFFER_TCP_DEFAULT;
+    }
+    if (INT_MAX - psize >= n && INT_MAX - psize - n >= nread) {
+        /* INT_MAX >= read buffer size + n + nread */
+        return psize + n + nread;
+    }
+
+    /* Try exactly what is known to be needed */
+    if (INT_MAX - nread >= n) {
+        return n + nread;
+    }
+    /* The packet size overflows an int */
+    return -1;
+}
 
 /*
 ** Calculate number of bytes that remain to read before deliver
@@ -12855,11 +13006,20 @@ static int packet_header_length(tcp_descriptor *desc) {
 */
 static int tcp_remain(tcp_descriptor* desc, int* len)
 {
-    char* ptr = desc->i_ptr_start;
-    int nfill = (desc->i_ptr - desc->i_buf->orig_bytes); /* filled */
-    int nsz   = desc->i_bufsz - nfill;                   /* remain */
-    int n = desc->i_ptr - ptr;  /* number of bytes read */
-    int tlen;
+    char* ptr;
+    int nfill, nsz, n, tlen;
+
+    ASSERT( desc->i_ptr >= desc->i_buf->orig_bytes );
+    ASSERT( INT_MAX >= desc->i_ptr - desc->i_buf->orig_bytes );
+    nfill = desc->i_ptr - desc->i_buf->orig_bytes;              /* filled */
+
+    ASSERT( desc->i_bufsz >= nfill );
+    nsz   = desc->i_bufsz - nfill;                              /* remain */
+
+    ptr   = desc->i_ptr_start;
+    ASSERT( desc->i_ptr >= ptr );
+    ASSERT( INT_MAX >= desc->i_ptr - ptr );
+    n     = desc->i_ptr - ptr;                    /* number of bytes read */
 
     tlen = packet_get_length(desc->inet.htype, ptr, n,
                              desc->inet.psize, desc->i_bufsz,
@@ -12870,7 +13030,7 @@ static int tcp_remain(tcp_descriptor* desc, int* len)
 
     if (tlen > 0) {
         *len = tlen;
-        if (tlen <= n) { /* got a packet */
+        if (n >= tlen) { /* got a packet */
             DEBUGF((" => nothing remain packet=%d\r\n", tlen));
             return 0;
         }
@@ -12888,38 +13048,50 @@ static int tcp_remain(tcp_descriptor* desc, int* len)
 
         *len = 0;
         nread = packet_header_length(desc);
-        if (nread != 0) {
-            tcp_restart_input(desc); /* Move the data to buffer start */
+        if (nread != 0) { /* We should read another nread bytes */
+            if (nsz >= nread) { /* Enough headroom */
+            }
+            else if (desc->i_bufsz - n >= nread) { /* Enough buffer space */
+                tcp_restart_input(desc); /* Move the data to buffer start */
+                DEBUGF((" => restart more=%d\r\n", nread));
+            }
+            else {
+                int psize;
+                if ((psize = tcp_guess_psize(desc, n, nread)) < 0)
+                    goto error;
+                if (tcp_expand_buffer(desc, psize) < 0)
+                    return -1;
+                DEBUGF((" => remain=%d\r\n", nread));
+            }
             return nread;
         }
 
-        if (nsz == 0) { /* No remaining space - buffer is full */
-            if (nfill == n) {   /* The current packet itself fills the buffer */
-                if (desc->inet.psize != 0 && desc->inet.psize > nfill) {
-                    /* There is a max packet size that is larger than
-                     * the current buffer - expand the buffer
-                     * to max packet size
-                     */
-                    if (tcp_expand_buffer(desc, desc->inet.psize) < 0)
-                        return -1;
-                    return desc->inet.psize - n;;
-                }
-                else
-                    goto error;
-            }
-            DEBUGF((" => restart more=%d\r\n", nfill - n));
+        /* nread == 0; read_ahead.
+         * TCP_PB_RAW also sets nread == 0, but tlen > 0,
+         * so it does not end up here.
+         */
+        if (nsz > 0) { /* We have headroom */
+            nread = nsz; /* Return headroom */
+        }
+        else if (nfill > n) {/* We have buffer space */
             tcp_restart_input(desc); /* Move the data to buffer start */
-            /* Return the unused buffer space before desc->i_ptr_start */
-            return nfill - n;
+            /* Return unused buffer space before desc->i_ptr_start */
+            nread = nfill - n;
+            DEBUGF((" => restart more=%d\r\n", nread));
         }
         else {
-            DEBUGF((" => more=%d \r\n", nsz));
-            tcp_restart_input(desc); /* Move the data to buffer start */
-            return nsz; /* Remaining buffer space */
+            int psize;
+            if ((psize = tcp_guess_psize(desc, n, nread)) < 0)
+                goto error;
+            if (tcp_expand_buffer(desc, psize) < 0)
+                return -1;
+            nread = desc->i_bufsz - (desc->i_ptr - desc->i_buf->orig_bytes);
+            DEBUGF((" => remain=%d\r\n", nread));
         }
+        return nread;
     }
 
-error:
+ error:
     DEBUGF((" => packet error\r\n"));
     return -1;
 }
@@ -13028,8 +13200,8 @@ static int tcp_recv(tcp_descriptor* desc, int request_len)
 
 	if ((desc->i_buf = alloc_buffer(sz)) == NULL)
 	    return -1;
-	/* XXX: changing bufsz during recv SHOULD/MAY? affect 
-	 * ongoing operation but is not now 
+	/* XXX: changing bufsz during recv SHOULD/MAY? affect
+	 * ongoing operation but is not now
 	 */
 	desc->i_bufsz = sz; /* use i_bufsz not i_buf->orig_size ! */
 	desc->i_ptr_start = desc->i_buf->orig_bytes;
@@ -13039,13 +13211,27 @@ static int tcp_recv(tcp_descriptor* desc, int request_len)
         }
         else {
             nread = packet_header_length(desc);
-            if (nread == 0)
-                nread = sz; /* Read ahead */
+            if (nread == 0) { /* read_ahead | TCP_PB_RAW */
+                nread = sz;
+            }
+            else if (nread > sz) {
+                int psize;
+                if ((psize = tcp_guess_psize(desc, 0, nread)) < 0) {
+                    return tcp_recv_error(desc, EMSGSIZE);
+                }
+                if (tcp_expand_buffer(desc, psize) < 0) {
+                    return tcp_recv_error(desc, ENOMEM);
+                }
+            }
 	    desc->i_remain = 0;
         }
     }
     else if (request_len > 0) { /* we have data in buffer and a request */
-        int n = desc->i_ptr - desc->i_ptr_start;
+        int n;
+
+        ASSERT( desc->i_ptr >= desc->i_ptr_start );
+        ASSERT( INT_MAX >= desc->i_ptr - desc->i_ptr_start );
+        n = desc->i_ptr - desc->i_ptr_start;
 
 	if (n >= request_len)
 	    return tcp_deliver(desc, request_len);
@@ -13099,8 +13285,12 @@ static int tcp_recv(tcp_descriptor* desc, int request_len)
         ASSERT(nread >= n);
 
         DEBUGF((" => got %d bytes\r\n", n));
+        ASSERT( desc->i_ptr >= desc->i_ptr_start );
+        ASSERT( INT_MAX >= desc->i_ptr - desc->i_ptr_start );
+        ASSERT( INT_MAX - n >= desc->i_ptr - desc->i_ptr_start );
         desc->i_ptr += n;
         if (desc->i_remain > 0) {
+            ASSERT( desc->i_remain >= n );
             desc->i_remain -= n;
             if (desc->i_remain == 0)
                 return tcp_deliver(desc, desc->i_ptr - desc->i_ptr_start);

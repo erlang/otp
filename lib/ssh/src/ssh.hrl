@@ -31,6 +31,9 @@
 
 -define(SSH_DEFAULT_PORT, 22).
 -define(SSH_MAX_PACKET_SIZE, (256*1024)).
+%% Same limit as in openssh
+%% See: https://github.com/openssh/openssh-portable/blob/f433c09931665b1139dc9ef0951d3540242e4a38/sftp-server.c#L55
+-define(SFTP_MAX_READ_SIZE, (?SSH_MAX_PACKET_SIZE - 1024)).
 -define(REKEY_DATA_TIMOUT, 60000).
 -define(DEFAULT_PROFILE, default).
 
@@ -43,7 +46,13 @@
 %% Hybrid KEX limits
 -define(MLKEM768_PUBLICKEY_SIZE, 1184).
 -define(MLKEM768_CIPHERTEXT_SIZE, 1088).
+-define(MLKEM1024_PUBLICKEY_SIZE, 1568).
+-define(MLKEM1024_CIPHERTEXT_SIZE, 1568).
 -define(X25519_PUBLICKEY_SIZE, 32).
+-define(NISTP256_PUBLICKEY_SIZE, 65).
+-define(NISTP256_COMPRESSED_PUBLICKEY_SIZE, 33).
+-define(NISTP384_PUBLICKEY_SIZE, 97).
+-define(NISTP384_COMPRESSED_PUBLICKEY_SIZE, 49).
 -define(MLKEM768_INIT_SIZE, ?MLKEM768_PUBLICKEY_SIZE + ?X25519_PUBLICKEY_SIZE).   % NIST FIPS 203: 1184 + 32
 -define(MLKEM768_REPLY_SIZE, ?MLKEM768_CIPHERTEXT_SIZE + ?X25519_PUBLICKEY_SIZE). % NIST FIPS 203: 1088 + 32
 
@@ -84,13 +93,13 @@
 
 %% Cryptographic limits
 
-%% Accommodates RSA-8192 keys (~1046 bytes, largest supported key type)
-%% and post-quantum algorithms (Dilithium5: 2592 bytes). Other key
+%% Accommodates RSA-8192 keys (~1046 bytes) and post-quantum
+%% algorithms (ML-DSA-87: 2592 bytes). Other key
 %% types are much smaller: DSA-1024 (~431 bytes), ECDSA P-521 (~172
 %% bytes), Ed25519 (~51 bytes)
 -define(MAX_HOST_KEY_SIZE, 4096).
 %% Accommodates RSA-8192 signatures (~1039 bytes) and post-quantum
-%% algorithms (Dilithium5: 4595 bytes). Provides consistent PQ
+%% algorithms (ML-DSA-87: 4627 bytes). Provides consistent PQ
 %% readiness with MAX_HOST_KEY_SIZE.
 -define(MAX_SIGNATURE_SIZE, 5120).
 
@@ -241,6 +250,8 @@ ssh:daemon(Port, [{subsystems, [ssh_sftpd:subsystem_spec([])]} | Options])
         'ecdh-sha2-nistp384' |
         'ecdh-sha2-nistp521' |
         'mlkem768x25519-sha256' |
+        'mlkem768nistp256-sha256' |
+        'mlkem1024nistp384-sha384' |
         legacy_kex_alg().
 
 -doc(#{group => <<"Legacy Algorithms">>}).
@@ -253,6 +264,9 @@ ssh:daemon(Port, [{subsystems, [ssh_sftpd:subsystem_spec([])]} | Options])
 
 -doc(#{group => <<"Common Options">>}).
 -type pubkey_alg()  ::
+        'ssh-mldsa-87' |
+        'ssh-mldsa-65' |
+        'ssh-mldsa-44' |
         'ecdsa-sha2-nistp256' |
         'ecdsa-sha2-nistp384' |
         'ecdsa-sha2-nistp521' |
@@ -317,9 +331,16 @@ ssh:daemon(Port, [{subsystems, [ssh_sftpd:subsystem_spec([])]} | Options])
 
 -doc(#{group => <<"Common Options">>}).
 -type compression_alg()  :: 'none' |
-                            'zlib' |
-                            'zlib@openssh.com'
+                            'zlib@openssh.com' |
+                            legacy_compression_alg()
                             .
+
+-doc """
+Deprecated: the use of `zlib` compression in SSH will be
+removed in OTP 30.0. Use `none` or `zlib@openssh.com` instead.
+""".
+-doc(#{group => <<"Legacy Algorithms">>, deprecated => "use 'none' or 'zlib@openssh.com' instead"}).
+-type legacy_compression_alg() :: 'zlib'.
 
 -doc """
 List of algorithms to use in the algorithm negotiation. The default
@@ -347,7 +368,7 @@ compression in both directions. The kex (key exchange) is implicit but
 public_key is set explicitly.
 
 For background and more examples see the
-[User's Guide](configure_algos.md#introduction).
+[User's Guide](configure_algos.md#algorithm-negotiation-in-ssh).
 
 If an algorithm name occurs more than once in a list, the behaviour is
 undefined. The tags in the property lists are also assumed to occur at most one
@@ -408,7 +429,7 @@ The example specifies that:
   enforced
 
 For background and more examples see the
-[User's Guide](configure_algos.md#introduction).
+[User's Guide](configure_algos.md#algorithm-negotiation-in-ssh).
 """.
 -doc(#{group => <<"Common Options">>}).
 -type modify_algs_list()      :: list( {append,algs_list()} | {prepend,algs_list()} | {rm,algs_list()} ) .
@@ -1063,16 +1084,18 @@ supporting ext-info.
 
   > #### Warning {: .warning }
   >
-  > Note that this is very insecure due to the plain-text passwords; it is
-  > intended for test purposes. Use the [`pwdfun`](`m:ssh#option-pwdfun`) option
-  > to handle the password checking instead.
+  > Note that this is very insecure, as the passwords are provided in plain
+  > text in the options; it is intended for test purposes. It also adds
+  > password-hashing work to every daemon start. Use the
+  > [`pwdfun`](`m:ssh#option-pwdfun`) option to handle the password checking
+  > instead.
 
 - **`pk_check_user`{: #option-pk_check_user }** - Enables checking of the
   [client's user name](`t:authentication_client_options/0`) in the server when
   doing public key authentication. It is disabled by default.
 
   The term "user" is used differently in OpenSSH and SSH in Erlang/OTP: see more
-  in the [User's Guide](terminology.md#the-term-user).
+  in the [User's Guide](terminology.md#the-term-user-in-openssh).
 
   If the option is enabled, and no [`pwdfun`](`m:ssh#option-pwdfun`) is present,
   the user name must present in the
@@ -1244,13 +1267,30 @@ in the User's Guide chapter.
   Notice that if `parallel_login` is `false`, only one client at a time can be
   in the authentication phase.
 
-  By default, this option is not set. This means that the number is not limited.
+  By default 1024 sessions are accepted. The value `infinity` means there is no limit.
+
+  > #### Info {: .info }
+  >
+  > This limits all TCP connections (both authenticated and unauthenticated) to
+  > the daemon, not SSH session channels. Compare with OpenSSH `MaxStartups`
+  > which limits only unauthenticated connections. See the
+  > [Terminology](terminology.md#connection-channel-and-session) guide for
+  > details on connection vs channel vs session.
 
 - **`max_channels`{: #hardening_daemon_options-max_channels }** - The maximum
-  number of channels with active remote subsystem that are accepted for each
-  connection to this daemon
+  number of channels that are accepted for each connection to this daemon. This
+  includes channels that are automatically opened when a port forwarding request
+  is serviced by the server.
 
-  By default, this option is not set. This means that the number is not limited.
+  By default 256 channels are accepted. The value `infinity` means there is no limit.
+
+  > #### Info {: .info }
+  >
+  > This limits all channel types (session, direct-tcpip, forwarded-tcpip) per
+  > connection. Compare with OpenSSH `MaxSessions`, which limits only session
+  > channels. See the
+  > [Terminology](terminology.md#connection-channel-and-session) guide for
+  > details on connection vs channel vs session.
 
 - **`parallel_login`{: #hardening_daemon_options-parallel_login }** - If set to
   false (the default value), only one login is handled at a time. If set to
@@ -1264,20 +1304,36 @@ in the User's Guide chapter.
   > #### Warning {: .warning }
   >
   > Do not enable `parallel_logins` without protecting the server by other
-  > means, for example, by the `max_sessions` option or a firewall
-  > configuration. If set to `true`, there is no protection against DOS attacks.
+  > means, for example, by adjusting `max_sessions` option to your needs or a
+  > firewall configuration. If set to `true` when `max_sessions` is set to
+  > `infinity` there is no protection against DOS attacks.
 
 - **`minimal_remote_max_packet_size`{:
   #hardening_daemon_options-minimal_remote_max_packet_size }** - The least
   maximum packet size that the daemon will accept in channel open requests from
   the client. The default value is 0.
+
+- **`max_auth_request_size`{:
+  #hardening_daemon_options-max_auth_request_size }** - The maximum size allowed
+  in bytes for the SSH_MSG_USERAUTH_REQUEST messages. The default value
+  is the maximum allowed packet size, 262144 bytes,
+  which is the same as no check being made,
+  since maximum allowed packet size check is performed earlier.
+
+- **`max_auth_tries`{: #hardening_daemon_options-max_auth_tries }** - The
+  maximum number of authentication attempts permitted per connection. When a
+  client exceeds this number of failed attempts, the daemon disconnects it.
+  Accepted values are a positive integer or the atom `infinity` to disable the
+  limit. The default value is `6`.
 """.
 -doc(#{group => <<"Daemon Options">>}).
 -type hardening_daemon_options() ::
-        {max_sessions, pos_integer()}
-      | {max_channels, pos_integer()}
+        {max_sessions, pos_integer() | infinity}
+      | {max_channels, pos_integer() | infinity}
       | {parallel_login, boolean()}
-      | {minimal_remote_max_packet_size, pos_integer()}.
+      | {minimal_remote_max_packet_size, pos_integer()}
+      | {max_auth_request_size, pos_integer()}
+      | {max_auth_tries, pos_integer() | infinity}.
 
 -doc """
 - **`connectfun`** - Provides a fun to implement your own logging when a user
@@ -1388,7 +1444,8 @@ Experimental options that should not to be used in products.
 	  userauth_methods,                 %  list( string() )  eg ["keyboard-interactive", "password"]
 	  userauth_supported_methods,       %  string() eg "keyboard-interactive,password"
           userauth_pubkeys,
-	  kb_tries_left = 0,                %  integer(), num tries left for "keyboard-interactive"
+          auth_tries_left = 0,              %  integer()|infinity, auth tries left (max_auth_tries)
+          auth_attempts = 0,                %  non_neg_integer(), userauth requests seen (OpenSSH "attempt")
 	  userauth_preference,
 	  available_host_keys,
 	  pwdfun_user_state,

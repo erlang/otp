@@ -3,7 +3,7 @@
  *
  * SPDX-License-Identifier: Apache-2.0
  *
- * Copyright Ericsson AB 2006-2025. All Rights Reserved.
+ * Copyright Ericsson AB 2006-2026. All Rights Reserved.
  *
  * Licensed under the Apache License, Version 2.0 (the "License");
  * you may not use this file except in compliance with the License.
@@ -689,8 +689,8 @@ aborted_proc2port_data(Port *pp, ErlDrvSizeT size)
 
     bpq = pp->sched.taskq.bpq;
 
-    qsz = (ErlDrvSizeT) erts_atomic_add_read_acqb(&bpq->size,
-						      (erts_aint_t) -size);
+    qsz = (ErlDrvSizeT) erts_atomic_add_read_mb(&bpq->size,
+                                                    (erts_aint_t) -size);
     ASSERT(qsz + size > qsz);
     flags = erts_atomic32_read_nob(&pp->sched.flags);
     ASSERT(pp->sched.taskq.bpq);
@@ -716,8 +716,8 @@ dequeued_proc2port_data(Port *pp, ErlDrvSizeT size)
 
     bpq = pp->sched.taskq.bpq;
 
-    qsz = (ErlDrvSizeT) erts_atomic_add_read_acqb(&bpq->size,
-						      (erts_aint_t) -size);
+    qsz = (ErlDrvSizeT) erts_atomic_add_read_mb(&bpq->size,
+                                                    (erts_aint_t) -size);
     ASSERT(qsz + size > qsz);
     flags = erts_atomic32_read_nob(&pp->sched.flags);
     if (!(flags & ERTS_PTS_FLG_BUSY_PORT_Q))
@@ -742,8 +742,8 @@ enqueue_proc2port_data(Port *pp,
 	    ASSERT(qsz - size < qsz);
 
 	    if (!(flags & ERTS_PTS_FLG_BUSY_PORT_Q) && qsz > bpq->high) {
-		flags = erts_atomic32_read_bor_acqb(&pp->sched.flags,
-							ERTS_PTS_FLG_BUSY_PORT_Q);
+                flags = erts_atomic32_read_bor_mb(&pp->sched.flags,
+                                                      ERTS_PTS_FLG_BUSY_PORT_Q);
 		flags |= ERTS_PTS_FLG_BUSY_PORT_Q;
 		qsz = (ErlDrvSizeT) erts_atomic_read_acqb(&bpq->size);
 		if (qsz < (ErlDrvSizeT) erts_atomic_read_nob(&bpq->low)) {
@@ -1001,7 +1001,13 @@ enqueue_task(Port *pp,
     if (ns_pthlp)
 	fail_flags |= ERTS_PTS_FLG_BUSY_PORT;
     erts_port_task_sched_lock(&pp->sched);
-    flags = erts_atomic32_read_nob(&pp->sched.flags);
+    if (ns_pthlp) {
+        /* set_busy_port() sets BUSY_PORT without the sched lock */
+        flags = erts_atomic32_read_bor_nob(&pp->sched.flags,
+                                           ERTS_PTS_FLG_HAVE_NS_TASKS);
+    }
+    else
+        flags = erts_atomic32_read_nob(&pp->sched.flags);
     if (flags & fail_flags)
 	res = 0;
     else {
@@ -1305,7 +1311,7 @@ erts_port_task_tmp_handle_detach(ErtsPortTaskHandle *pthp)
  */
 
 int
-erts_port_task_abort(ErtsPortTaskHandle *pthp)
+erts_port_task_abort(Port *pp, ErtsPortTaskHandle *pthp)
 {
     int res;
     ErtsPortTask *ptp;
@@ -1333,22 +1339,33 @@ erts_port_task_abort(ErtsPortTaskHandle *pthp)
 	    res = - 1; /* Task already aborted, executing, or executed */
 	else {
 	    reset_port_task_handle(pthp);
+            switch (ptp->type) {
+            case ERTS_PORT_TASK_PROC_SIG: {
+                int abort_type = ((ptp->u.alive.flags
+                                   & (ERTS_PT_FLG_NOSUSPEND
+                                      | ERTS_PT_FLG_ASYNC_NOSUSPEND))
+                                  ? ERTS_PROC2PORT_SIG_ABORT_NOSUSPEND
+                                  : ERTS_PROC2PORT_SIG_ABORT);
+                ASSERT(pp);
+                abort_signal_task(pp, abort_type, ptp->type, &ptp->u.alive.td,
+                                  pp->sched.taskq.bpq != NULL);
+                break;
+            }
+            case ERTS_PORT_TASK_INPUT:
+            case ERTS_PORT_TASK_OUTPUT:
 #if ERTS_POLL_USE_SCHEDULER_POLLING
-            if (erts_sched_poll_enabled()) {
-                switch (ptp->type) {
-                case ERTS_PORT_TASK_INPUT:
-                case ERTS_PORT_TASK_OUTPUT:
+                if (erts_sched_poll_enabled()) {
                     if (ptp->u.alive.td.io.is_scheduler_event) {
                         ASSERT(erts_atomic_read_nob(
                                    &erts_port_task_outstanding_io_tasks) > 0);
                         erts_atomic_dec_relb(&erts_port_task_outstanding_io_tasks);
                     }
-                    break;
-                default:
-                    break;
                 }
-            }
 #endif
+                break;
+            default:
+                break;
+            }
 	    res = 0;
 	}
     }
@@ -1376,7 +1393,6 @@ erts_port_task_abort_nosuspend_tasks(Port *pp)
 	ErtsPortTaskHandle *saved_pthp;
 #endif
 	ErtsPortTaskType type;
-	ErtsPortTaskTypeData td;
 	ErtsPortTaskHandle *pthp;
 	ErtsPortTask *ptp;
 	ErtsPortTaskHandleList *pthlp;
@@ -1420,13 +1436,14 @@ erts_port_task_abort_nosuspend_tasks(Port *pp)
 	reset_port_task_handle(pthp);
 
 	type = ptp->type;
-	td = ptp->u.alive.td;
+
+        abort_nosuspend_task(pp, type, &ptp->u.alive.td,
+                             pp->sched.taskq.bpq != NULL);
 
 	if (dhndl != ERTS_THR_PRGR_DHANDLE_MANAGED)
 	    erts_thr_progress_unmanaged_continue(dhndl);
 	schedule_port_task_handle_list_free(pthlp);
 
-	abort_nosuspend_task(pp, type, &td, pp->sched.taskq.bpq != NULL);
     }
 }
 
@@ -1527,8 +1544,6 @@ erts_port_task_schedule(Eterm id,
     }
 
     add_flags = ERTS_PTS_FLG_HAVE_TASKS;
-    if (ns_pthlp)
-	add_flags |= ERTS_PTS_FLG_HAVE_NS_TASKS;
 
     prof_runnable_ports = erts_system_profile_flags.runnable_ports;
     if (prof_runnable_ports)

@@ -2,7 +2,7 @@
 %%
 %% SPDX-License-Identifier: Apache-2.0
 %%
-%% Copyright Ericsson AB 2016-2025. All Rights Reserved.
+%% Copyright Ericsson AB 2016-2026. All Rights Reserved.
 %%
 %% Licensed under the Apache License, Version 2.0 (the "License");
 %% you may not use this file except in compliance with the License.
@@ -79,6 +79,19 @@
         ?wait_match(Pattern, FunctionCall, Bind, 500, 10)).
 -define(wait_match(Pattern, FunctionCall),
         ?wait_match(Pattern, FunctionCall, ok)).
+
+%% Same result as the deprecated 'catch Expr'.
+%% The fun keeps the macro's variables local to each use.
+-define(OLD_CATCH(Expr),
+        (fun() ->
+                 try Expr
+                 catch
+                     throw:OLD_CATCH_T__ -> OLD_CATCH_T__;
+                     error:OLD_CATCH_R__:OLD_CATCH_St__ ->
+                         {'EXIT', {OLD_CATCH_R__, OLD_CATCH_St__}};
+                     exit:OLD_CATCH_R__ -> {'EXIT', OLD_CATCH_R__}
+                 end
+         end)()).
 
 -define(ct_log_show_file(File),
         (fun(File__) ->

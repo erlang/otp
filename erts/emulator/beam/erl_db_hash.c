@@ -3,7 +3,7 @@
  *
  * SPDX-License-Identifier: Apache-2.0
  *
- * Copyright Ericsson AB 1998-2025. All Rights Reserved.
+ * Copyright Ericsson AB 1998-2026. All Rights Reserved.
  *
  * Licensed under the Apache License, Version 2.0 (the "License");
  * you may not use this file except in compliance with the License.
@@ -276,9 +276,9 @@ static ERTS_INLINE bool is_pseudo_deleted(HashDbTerm* p)
 }
 
 
-/* optimised version of make_hash (normal case? atomic key) */
+/* Same as erts_internal_hash(term) >> 1, with the immediate path inlined */
 #define MAKE_HASH(term) \
-    ((is_atom(term) ? (atom_tab(atom_val(term))->slot.bucket.hvalue) : \
+    ((is_immed(term) ? (erts_ihash_t)erts_ihash_mix64(term) : \
       erts_internal_hash(term)) >> 1)
 
 #  define GET_LOCK_MASK(NUMBER_OF_LOCKS) ((NUMBER_OF_LOCKS)-1)
@@ -1524,8 +1524,8 @@ static int db_member_hash(DbTable *tbl, Eterm key, Eterm *ret)
     erts_rwmtx_t* lck;
 
     hval = MAKE_HASH(key);
-    ix = hash_to_ix(tb, hval);
     lck = RLOCK_HASH(tb, hval);
+    ix = hash_to_ix(tb, hval);
     b1 = BUCKET(tb, ix);
 
     while(b1 != 0) {
@@ -2213,10 +2213,16 @@ static int select_chunk_on_loop_ended(traverse_context_t* ctx_base,
                 Eterm tmp = ctx->match_list;
                 rest = ctx->match_list;
                 while (got-- > ctx->chunk_size + 1) {
+                    if (is_not_list(tmp)) {
+                        goto bad_continuation;
+                    }
                     tmp = CDR(list_val(tmp));
                     ++rest_size;
                 }
                 ++rest_size;
+                if (is_not_list(tmp)) {
+                    goto bad_continuation;
+                }
                 ctx->match_list = CDR(list_val(tmp));
                 CDR(list_val(tmp)) = NIL; /* Destructive, the list has never
                                              been in 'user space' */
@@ -2256,6 +2262,10 @@ static int select_chunk_on_loop_ended(traverse_context_t* ctx_base,
         *ret = ctx->match_list;
         return DB_ERROR_NONE;
     }
+
+bad_continuation:
+    *ret = NIL;
+    return DB_ERROR_BADPARAM;
 }
 
 static int select_chunk_on_trap(traverse_context_t* ctx_base,
@@ -2365,15 +2375,22 @@ int select_chunk_continue_on_loop_ended(traverse_context_t* ctx_base,
     if (ctx->chunk_size) {
         Sint rest_size = 0;
         if (got > ctx->chunk_size) {
+            Eterm* hp_end;
             /* Cannot write destructively here,
                the list may have
                been in user space */
-            hp = HAlloc(ctx->base.p, (got - ctx->chunk_size) * 2);
-            while (got-- > ctx->chunk_size) {
+            rest_size = got - ctx->chunk_size;
+            hp = HAlloc(ctx->base.p, rest_size * 2);
+            hp_end = hp + rest_size * 2;
+            for (Sint i = 0; i < rest_size; i++) {
+                if (is_not_list(ctx->match_list)) {
+                    HRelease(ctx->base.p, hp_end, hp);
+                    *ret = NIL;
+                    return DB_ERROR_BADPARAM;
+                }
                 rest = CONS(hp, CAR(list_val(ctx->match_list)), rest);
                 hp += 2;
                 ctx->match_list = CDR(list_val(ctx->match_list));
-                ++rest_size;
             }
         }
         if (rest != NIL || slot_ix >= 0) {

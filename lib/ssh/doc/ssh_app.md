@@ -46,7 +46,8 @@ The SSH application uses Configuration Parameters. Where to set them are
 described in [config User's Guide](`e:kernel:config.md`) with SSH details in
 [Configuration in SSH](configurations.md).
 
-Some special configuration files from OpenSSH are also used:
+The default key callback recognizes these conventional configuration and key
+file names:
 
 - `known_hosts`
 - `authorized_keys`
@@ -57,12 +58,22 @@ Some special configuration files from OpenSSH are also used:
 - `id_ecdsa`
 - `id_ed25519`
 - `id_ed448`
+- `id_mldsa44`
+- `id_mldsa65`
+- `id_mldsa87`
 - `ssh_host_dsa_key` _(supported but disabled by default)_
 - `ssh_host_rsa_key` _(SHA1 sign/verify are supported but disabled by default
   from OTP-24)_
 - `ssh_host_ecdsa_key`
 - `ssh_host_ed25519_key`
 - `ssh_host_ed448_key`
+- `ssh_host_mldsa44_key`
+- `ssh_host_mldsa65_key`
+- `ssh_host_mldsa87_key`
+
+The ML-DSA algorithms and key files are available only when the cryptographic
+backend used by `crypto` provides the corresponding ML-DSA parameter set.
+The algorithms are disabled by default and must be explicitly enabled.
 
 By default, `ssh` looks for `id_*`, `known_hosts`, and `authorized_keys` in
 `~/.ssh`, and for the ssh\_host\_\*\_key files in `/etc/ssh`. These locations can
@@ -107,9 +118,10 @@ See [ssh_file](`m:ssh_file#FILE-authorized_keys`) for details.
 
 ## Host Keys
 
-RSA, DSA (if enabled), ECDSA, ED25519 and ED448 host keys are supported and are
-expected to be found in files named `ssh_host_rsa_key`, `ssh_host_dsa_key`,
-`ssh_host_ecdsa_key`, `ssh_host_ed25519_key` and `ssh_host_ed448_key`.
+RSA, DSA (if enabled), ECDSA, EdDSA (Ed25519 and Ed448) and ML-DSA
+(ML-DSA-44, ML-DSA-65 and ML-DSA-87; if supported by `crypto` and
+enabled) host keys are supported. ML-DSA host keys are read from
+unencrypted PKCS#8 PEM files.
 
 See [ssh_file](`m:ssh_file#FILE-ssh_host_STAR_key`) for details.
 
@@ -141,6 +153,7 @@ Supported algorithms are (in the default order):
 
 **Key exchange algorithms**
 
+- mlkem768x25519-sha256
 - curve25519-sha256
 - curve25519-sha256@libssh.org
 - curve448-sha512
@@ -151,6 +164,8 @@ Supported algorithms are (in the default order):
 - diffie-hellman-group16-sha512
 - diffie-hellman-group18-sha512
 - diffie-hellman-group14-sha256
+- mlkem768nistp256-sha256
+- mlkem1024nistp384-sha384
 
 The following unsecure `SHA1` algorithms are now disabled by default:
 
@@ -174,6 +189,12 @@ for example the Option value
 - rsa-sha2-512
 - rsa-sha2-256
 
+The following ML-DSA algorithms are supported but disabled by default:
+
+- ssh-mldsa-87
+- ssh-mldsa-65
+- ssh-mldsa-44
+
 The following unsecure `SHA1` algorithms are supported but disabled by
 default:
 
@@ -185,6 +206,12 @@ Disabled public key algorithms can be enabled with the
 [modify_algorithms](`t:ssh:modify_algorithms_common_option/0`) options. See
 [Example 9](configure_algos.md#example-9) in
 [Configuring algorithms in SSH](configure_algos.md) for a description.
+
+For example, append ML-DSA-65 to the default public key algorithms with:
+
+```erlang
+{modify_algorithms, [{append, [{public_key, ['ssh-mldsa-65']}]}]}
+```
 
 **MAC algorithms**
 
@@ -235,7 +262,7 @@ cipher aes256-gcm@openssh.com is negotiated.
   - none
   - zlib@openssh.com
 
-The following compression algorithm is disabled by default:
+The following compression algorithm is deprecated in SSH and disabled by default:
 
 - (zlib)
 
@@ -394,6 +421,19 @@ The following RFCs are supported:
 - [Secure Shell (SSH) Key Exchange Method Using Curve25519 and Curve448](https://tools.ietf.org/html/rfc8731)
 - [RFC 8709](https://tools.ietf.org/html/rfc8709) Ed25519 and Ed448 public key
   algorithms for the Secure Shell (SSH) protocol
+- [RFC 10042](https://www.rfc-editor.org/rfc/rfc10042),
+  Post-Quantum/Traditional Hybrid Key Exchange with the Module-Lattice-Based
+  Key-Encapsulation Mechanism for Use in SSH.
+
+  Comment: Implements mlkem768x25519-sha256, mlkem768nistp256-sha256, and
+  mlkem1024nistp384-sha384. ML-KEM is defined by
+  [NIST FIPS 203](https://csrc.nist.gov/pubs/fips/203/final).
+- [draft-sfluhrer-ssh-mldsa-08](https://datatracker.ietf.org/doc/html/draft-sfluhrer-ssh-mldsa-08),
+  SSH Support of ML-DSA.
+
+  Comment: Implements ssh-mldsa-44, ssh-mldsa-65, and ssh-mldsa-87 as specified
+  in revision -08, when the corresponding ML-DSA parameter set is available
+  from `crypto`. The algorithms are disabled by default.
 
 ## See Also
 

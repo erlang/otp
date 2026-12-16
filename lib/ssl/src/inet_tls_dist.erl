@@ -3,7 +3,7 @@
 %%
 %% SPDX-License-Identifier: Apache-2.0
 %%
-%% Copyright Ericsson AB 2011-2025. All Rights Reserved.
+%% Copyright Ericsson AB 2011-2026. All Rights Reserved.
 %%
 %% Licensed under the Apache License, Version 2.0 (the "License");
 %% you may not use this file except in compliance with the License.
@@ -35,7 +35,7 @@
 -export([fam_select/2, fam_address/1, fam_listen/3, fam_accept/2,
          fam_accept_connection/6, fam_setup/6]).
 
--export([verify_client/3, cert_nodes/1,
+-export([verify_client/3, cert_nodes/1, allowed_hosts/1,
          get_ssl_client_options/0, get_ssl_server_options/1]).
 
 %% kTLS helpers
@@ -720,7 +720,7 @@ check_ip(Socket) ->
                       end,
                 {ok, Ifaddrs} ?= inet:getifaddrs(),
                 {ok, Netmask} ?= find_netmask(IP, Ifaddrs),
-                {ok, {PeerIP, _}} ?= inet:sockname(Socket),
+                {ok, {PeerIP, _}} ?= inet:peername(Socket),
                 ok ?= if is_tuple(PeerIP) -> ok;
                          true -> {error, {no_ip_address, PeerIP}}
                       end,
@@ -861,7 +861,7 @@ get_ssl_options(Type) ->
 dist_defaults(Opts) ->
     case proplists:get_value(versions, Opts, undefined) of
         undefined ->
-            [{versions, ['tlsv1.2']} | Opts];
+            [{versions, ['tlsv1.3', 'tlsv1.2']} | Opts];
         _ ->
             Opts
     end.
@@ -1086,7 +1086,7 @@ ktls_opt_cipher(
         <<TLS_1_3_VERSION:16/native,
           TLS_CIPHER_AES_GCM_256:16/native,
           IV/bytes, Key/bytes,
-          Salt/bytes, CipherSeq:64/native>>,
+          Salt/bytes, CipherSeq:64/big>>,
     %%
     SOL_TLS = 282,
     TLS_TX = 1,

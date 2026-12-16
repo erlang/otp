@@ -32,8 +32,8 @@ static constexpr bool isInt13(T value) {
     typedef typename std::make_unsigned<T>::type U;
     typedef typename std::make_signed<T>::type S;
 
-    return Support::is_uint_n<12>(U(value)) ||
-           Support::is_uint_n<12>(-S(value));
+    return Bitwise::fits_unsigned<12>(U(value)) ||
+           Bitwise::fits_unsigned<12>(-S(value));
 }
 
 /* The `cmp`/`cmn` instructions in AArch64 only accept 12-bit unsigned immediate
@@ -456,6 +456,11 @@ void BeamModuleAssembler::emit_i_jump_on_val(const ArgSource &Src,
 
     ASSERT(Size.get() == args.size());
 
+    if (Fail.isNil()) {
+        /* NIL means fallthrough to the next instruction. */
+        fail = a.new_label();
+    }
+
     if (always_small(Src)) {
         comment("(skipped type test)");
     } else {
@@ -465,10 +470,6 @@ void BeamModuleAssembler::emit_i_jump_on_val(const ArgSource &Src,
         if (Fail.isLabel()) {
             a.b_ne(resolve_beam_label(Fail, disp1MB));
         } else {
-            /* NIL means fallthrough to the next instruction. */
-            ASSERT(Fail.isNil());
-
-            fail = a.new_label();
             a.b_ne(fail);
         }
     }
@@ -476,7 +477,7 @@ void BeamModuleAssembler::emit_i_jump_on_val(const ArgSource &Src,
     a.asr(TMP1, src.reg, imm(_TAG_IMMED1_SIZE));
 
     if (Base.get() != 0) {
-        if (Support::is_uint_n<12>((Sint)Base.get())) {
+        if (Bitwise::fits_unsigned<12>((Sint)Base.get())) {
             a.sub(TMP1, TMP1, imm(Base.get()));
         } else {
             mov_imm(TMP3, Base.get());
@@ -511,7 +512,7 @@ void BeamModuleAssembler::emit_i_jump_on_val(const ArgSource &Src,
         }
     }
 
-    if (Fail.getType() == ArgVal::Type::Immediate) {
+    if (Fail.isNil()) {
         a.bind(fail);
     }
 }

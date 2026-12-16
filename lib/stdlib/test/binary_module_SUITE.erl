@@ -22,12 +22,12 @@
 -module(binary_module_SUITE).
 
 -export([all/0, suite/0,
-	 interesting/1,scope_return/1,random_ref_comp/1,random_ref_sr_comp/1,
+         interesting/1,ac_simd_root_skip/1,scope_return/1,random_ref_comp/1,random_ref_sr_comp/1,
 	 random_ref_fla_comp/1,parts/1, bin_to_list/1, list_to_bin/1,
 	 copy/1, referenced/1,guard/1,encode_decode/1,badargs/1,longest_common_trap/1,
          check_no_invalid_read_bug/1,error_info/1, hex_encoding/1, join/1, doctests/1]).
 
--export([random_number/1, make_unaligned/1]).
+-export([random_number/1, make_unaligned/1, copy_reductions/1]).
 
 -include_lib("common_test/include/ct.hrl").
 
@@ -36,8 +36,9 @@ suite() ->
      {timetrap,{minutes,10}}].
 
 all() ->
-    [scope_return,interesting, random_ref_fla_comp, random_ref_sr_comp,
-     random_ref_comp, parts, bin_to_list, list_to_bin, copy,
+    [scope_return,interesting, ac_simd_root_skip,
+     random_ref_fla_comp, random_ref_sr_comp,
+     random_ref_comp, parts, bin_to_list, list_to_bin, copy, copy_reductions,
      referenced, guard, encode_decode, badargs,
      longest_common_trap, check_no_invalid_read_bug,
      error_info, hex_encoding, join, doctests].
@@ -383,6 +384,59 @@ interesting(Config) when is_list(Config) ->
     X = do_interesting(binary),
     X = do_interesting(binref).
 
+%% Exercise the SIMD filter used to skip 16-byte subject blocks while an
+%% Aho-Corasick search is at its root by covering lengths of 3 and 9.
+ac_simd_root_skip(Config) when is_list(Config) ->
+    ThreeRoots = binary:compile_pattern([<<Byte>> || Byte <- lists:seq(1, 3)]),
+    {31, 1} = binary:match(<<0:248, 3>>, ThreeRoots),
+
+    NineRoots = binary:compile_pattern([<<Byte>> || Byte <- lists:seq(1, 9)]),
+    {31, 1} = binary:match(<<0:248, 9>>, NineRoots),
+
+    Patterns = [<<Byte>> || Byte <- lists:seq(1, 16)],
+    Compiled = binary:compile_pattern(Patterns),
+    {ac, _} = Compiled,
+
+    nomatch = binary:match(<<0, 0, 0>>, Compiled),
+    {3, 1} = binary:match(<<0, 0, 0, 16>>, Compiled),
+    {31, 1} = binary:match(<<0:248, 16>>, Compiled),
+    {2, 1} = binary:match(<<0, 0, 1, 16>>, Compiled,
+                          [{scope, {2, 2}}]),
+    [{1, 1}, {3, 1}] = binary:matches(<<0, 1, 0, 16>>, Compiled),
+    [{15, 1}, {32, 1}] = binary:matches(<<0:120, 1, 0:128, 2>>,
+                                        Compiled),
+    [<<0>>, <<0, 16>>] = binary:split(<<0, 1, 0, 16>>, Compiled),
+    [<<0>>, <<0>>, <<>>] = binary:split(<<0, 1, 0, 16>>, Compiled,
+                                           [global]),
+
+    Duplicate = binary:compile_pattern([<<7>>, <<7>>, <<9>>]),
+    {1, 1} = binary:match(<<0, 9, 7>>, Duplicate),
+    {ac, _} = binary:compile_pattern([<<7>>, <<7>>]),
+
+    UnalignedPatterns = [make_unaligned2(Pattern) || Pattern <- Patterns],
+    {2, 1} = binary:match(make_unaligned(<<0, 0, 8>>),
+                          binary:compile_pattern(UnalignedPatterns)),
+
+    %% The root filter is also used for ordinary multi-byte AC tries. Match
+    %% selection remains AC's leftmost-longest result after the skipped data.
+    Mixed = binary:compile_pattern([<<"ab">>, <<"abc">>, <<"bc">>]),
+    {32, 3} = binary:match(<<0:256, "abc">>, Mixed),
+    [{16, 3}, {36, 2}] = binary:matches(<<0:128, "abc", 0:136, "bc">>,
+                                         Mixed),
+
+    %% Multiple patterns may share a single unique root transition.
+    SingleRoot = binary:compile_pattern([<<"ab">>, <<"abc">>, <<"ad">>]),
+    {32, 3} = binary:match(<<0:256, "abc">>, SingleRoot),
+    [{16, 3}, {36, 2}] = binary:matches(<<0:128, "abc", 0:136, "ad">>,
+                                         SingleRoot),
+
+    %% More unique root bytes than fit in the SIMD filter continue to use
+    %% the scalar Aho-Corasick search loop.
+    Fallback = binary:compile_pattern([<<Byte>> || Byte <- lists:seq(1, 17)]),
+    {ac, _} = Fallback,
+    {2, 1} = binary:match(<<0, 0, 17>>, Fallback),
+    ok.
+
 do_interesting(Module) ->
     {0,4} = Module:match(<<"123456">>,
 			 Module:compile_pattern([<<"12">>,<<"1234">>,
@@ -520,6 +574,10 @@ do_interesting(Module) ->
     [] = binary:split(<<>>, <<",">>, [trim_all]),
     [] = binary:split(<<>>, <<",">>, [global,trim]),
     [] = binary:split(<<>>, <<",">>, [global,trim_all]),
+
+    %% Assert empty binaries are shared
+    [<<"a">>, <<>> = WS1, WS2, <<"b">>] = binary:split(<<"a,,,b">>, <<",">>, [global]),
+    true = erts_debug:same(WS1, WS2),
 
     ReplaceFn = fun(Match) -> << <<(B + 1)>> || <<B>> <= Match >> end,
     badarg = ?MASK_ERROR(
@@ -839,6 +897,59 @@ copy(Config) when is_list(Config) ->
 					     default)]),
     erts_debug:set_internal_state(available_internal_state,false),
     ok.
+
+copy_reductions(Config) when is_list(Config) ->
+    ContextReds = erlang:system_info(context_reductions),
+    OldAvailable = erts_debug:set_internal_state(available_internal_state, true),
+    OldLimit = erts_debug:set_internal_state(binary_loop_limit, default),
+    try
+        Bin = binref:copy(<<1,2,3,4>>, 2048),
+        {<<>>, EmptyReds} = measure_copy(fun() -> binary:copy(<<>>) end),
+        {Bin, SmallReds} = measure_copy(fun() -> binary:copy(Bin) end),
+        CopyReds = SmallReds - EmptyReds,
+        true = CopyReds > 0,
+        Copies = ContextReds * 8 div CopyReds + 1,
+        Expected = binref:copy(Bin, Copies),
+        {Expected, SingleReds} = measure_copy(fun() -> binary:copy(Expected) end),
+        true = SingleReds > ContextReds * 4,
+        lists:foreach(
+          fun(Limit) ->
+                  erts_debug:set_internal_state(binary_loop_limit, Limit),
+                  lists:foreach(
+                    fun(Source) ->
+                            {Expected, Reds} = measure_copy(
+                                                 fun() ->
+                                                         binary:copy(Source, Copies)
+                                                 end),
+                            io:format("Copying ~p bytes consumed ~p reductions~n",
+                                      [byte_size(Expected), Reds]),
+                            true = Reds > ContextReds * 4
+                    end, [Bin, make_unaligned(Bin)])
+          end, [default, byte_size(Bin) * 8])
+    after
+        erts_debug:set_internal_state(binary_loop_limit, OldLimit),
+        erts_debug:set_internal_state(available_internal_state, OldAvailable)
+    end,
+    ok.
+
+measure_copy(Fun) ->
+    Parent = self(),
+    {Pid, Ref} = spawn_opt(
+                   fun() ->
+                           {reductions, Before} = process_info(self(), reductions),
+                           Result = Fun(),
+                           {reductions, After} = process_info(self(), reductions),
+                           Parent ! {self(), Result, After - Before}
+                   end, [monitor, {min_heap_size, 1024}]),
+    receive
+        {Pid, Result, Reds} ->
+            receive
+                {'DOWN', Ref, process, Pid, normal} ->
+                    {Result, Reds}
+            end;
+        {'DOWN', Ref, process, Pid, Reason} ->
+            erlang:error({copy_failed, Reason})
+    end.
 
 kill_copy_loop(0) ->
     ok;

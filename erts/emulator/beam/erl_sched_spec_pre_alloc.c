@@ -3,7 +3,7 @@
  *
  * SPDX-License-Identifier: Apache-2.0
  *
- * Copyright Ericsson AB 2011-2025. All Rights Reserved.
+ * Copyright Ericsson AB 2011-2026. All Rights Reserved.
  *
  * Licensed under the Apache License, Version 2.0 (the "License");
  * you may not use this file except in compliance with the License.
@@ -227,7 +227,7 @@ erts_sspa_remote_free(erts_sspa_chunk_header_t *chdr,
 	um_refc_ix = erts_atomic32_read_acqb(&chdr->tail.data.um_refc_ix);
 	while (1) {
 	    int tmp_um_refc_ix;
-	    erts_atomic_inc_acqb(&chdr->tail.data.um_refc[um_refc_ix]);
+            erts_atomic_inc_mb(&chdr->tail.data.um_refc[um_refc_ix]);
 	    tmp_um_refc_ix = erts_atomic32_read_acqb(&chdr->tail.data.um_refc_ix);
 	    if (tmp_um_refc_ix == um_refc_ix)
 		break;

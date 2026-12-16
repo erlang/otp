@@ -3,7 +3,7 @@
 %%
 %% SPDX-License-Identifier: Apache-2.0
 %%
-%% Copyright Ericsson AB 2015-2025. All Rights Reserved.
+%% Copyright Ericsson AB 2015-2026. All Rights Reserved.
 %%
 %% Licensed under the Apache License, Version 2.0 (the "License");
 %% you may not use this file except in compliance with the License.
@@ -43,6 +43,7 @@
 -include("ssh_transport.hrl").
 -include("ssh_connect.hrl").
 -include("ssh_auth.hrl").
+-include("ssh_test_lib.hrl").
 
 %%%================================================================
 %%%
@@ -66,7 +67,7 @@ all() -> [connect,
 %%% 
 
 init_per_suite(Config) ->
-    catch ssh:stop(),
+    ?OLD_CATCH(ssh:stop()),
     try 
 	ok = ssh:start()
     of
@@ -96,7 +97,7 @@ init_per_suite(Config) ->
     end.
     
 end_per_suite(_Config) ->
-    catch ssh:stop(),
+    ?OLD_CATCH(ssh:stop()),
     ok.
 
 %%%================================================================

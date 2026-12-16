@@ -3,7 +3,7 @@
  *
  * SPDX-License-Identifier: Apache-2.0
  *
- * Copyright Ericsson AB 2011-2025. All Rights Reserved.
+ * Copyright Ericsson AB 2011-2026. All Rights Reserved.
  *
  * Licensed under the Apache License, Version 2.0 (the "License");
  * you may not use this file except in compliance with the License.
@@ -55,6 +55,15 @@ do {							\
 #define ETHR_MEMBAR(B) __mf()
 
 #elif defined(_M_AMD64) || defined(_M_IX86)
+
+/*
+ * The store of an atomic read-modify-write operation is ordered after
+ * its load (x86 locked instructions, TSO memory model). That is, a
+ * memory barrier ordering preceding memory accesses before the load
+ * also orders them before the store...
+ */
+#undef ETHR_RMW_STORE_ORDERED_AFTER_LOAD__
+#define ETHR_RMW_STORE_ORDERED_AFTER_LOAD__ 1
 
 #include <immintrin.h>
 #include <emmintrin.h>

@@ -26,15 +26,16 @@
 -export([default/1,setbag/1,badnew/1,verybadnew/1,named/1,keypos2/1,
 	 privacy/1]).
 -export([empty/1,badinsert/1]).
--export([badlookup/1,lookup_order/1]).
+-export([badlookup/1,lookup_order/1,ordered_set_cached_key/1]).
 -export([delete_elem/1,delete_tab/1,delete_large_tab/1,
 	 delete_large_named_table/1,
 	 evil_delete/1,baddelete/1,match_delete/1,table_leak/1]).
+-export([delete_fixtab_rename_race/1]).
 -export([match_delete3/1]).
 -export([firstnext/1,firstnext_concurrent/1]).
 -export([firstnext_lookup/1,firstnext_lookup_concurrent/1]).
 -export([slot/1]).
--export([hash_clash/1]).
+-export([hash_clash/1, hash_atom_keys/1]).
 -export([match1/1, match2/1, match_object/1, match_object2/1]).
 -export([dups/1, misc1/1, safe_fixtable/1, info/1, tab2list/1]).
 -export([info_binary_stress/1]).
@@ -104,6 +105,7 @@
 	 exit_many_many_tables_owner/1]).
 -export([write_concurrency/1, heir/1, heir_2/1, give_away/1, setopts/1]).
 -export([bad_table/1, types/1]).
+-export([bad_continuation/1]).
 -export([otp_9932/1]).
 -export([otp_9423/1]).
 -export([otp_10182/1]).
@@ -152,7 +154,7 @@ suite() ->
 all() ->
     [{group, new}, {group, insert}, {group, lookup},
      {group, delete}, firstnext, firstnext_concurrent,
-     firstnext_lookup, firstnext_lookup_concurrent, slot, hash_clash,
+     firstnext_lookup, firstnext_lookup_concurrent, slot, hash_clash, hash_atom_keys,
      {group, match}, t_match_spec_run,
      {group, lookup_element}, {group, misc}, {group, files},
      {group, heavy}, {group, insert_list}, ordered, ordered_match,
@@ -187,6 +189,7 @@ all() ->
      exit_many_many_tables_owner, write_concurrency, heir, heir_2,
      give_away, setopts, bad_table, types,
      otp_10182,
+     bad_continuation,
      otp_9932,
      otp_9423,
      compress_magic_ref,
@@ -214,12 +217,13 @@ groups() ->
       [default, setbag, badnew, verybadnew, named, keypos2,
        privacy]},
      {insert, [], [empty, badinsert]},
-     {lookup, [], [badlookup, lookup_order]},
+     {lookup, [], [badlookup, lookup_order, ordered_set_cached_key]},
      {lookup_element, [], [lookup_element_mult, lookup_element_default]},
      {delete, [],
       [delete_elem, delete_tab, delete_large_tab,
        delete_large_named_table, evil_delete, table_leak,
-       baddelete, match_delete, match_delete3]},
+       baddelete, match_delete, match_delete3,
+       delete_fixtab_rename_race]},
      {match, [],
       [match1, match2, match_object, match_object2]},
      {misc, [],
@@ -1088,18 +1092,22 @@ t_delete_all_objects_trap(Config) when is_list(Config) ->
     EtsMem = etsmem(),
     repeat_for_opts_all_set_table_types(
       fun(Opts) ->
-              delete_all_objects_trap(Opts, unfix),
-              delete_all_objects_trap(Opts, exit),
-              delete_all_objects_trap(Opts, rename)
+              delete_all_objects_trap(Config, Opts, unfix),
+              delete_all_objects_trap(Config, Opts, exit),
+              delete_all_objects_trap(Config, Opts, rename)
       end),
     verify_etsmem(EtsMem),
     ok.
 
-delete_all_objects_trap(Opts, Mode) ->
+delete_all_objects_trap(Config, Opts, Mode) ->
     io:format("Opts = ~p\nMode = ~p\n", [Opts, Mode]),
     Tester = self(),
     KeyRange = 50_000,
     TableName = delete_all_objects_trap,
+    SkipTraps = case proplists:get_bool(ets_force_trap, Config) of
+                    true -> 1;
+                    false -> 0
+                end,
     {Tref,T} =
         case Mode of
             rename ->
@@ -1124,8 +1132,9 @@ delete_all_objects_trap(Opts, Mode) ->
                   fun(N) ->
                           case receive_any() of
                               {trace, Tester, out, {ets,internal_delete_all,2}} ->
-                                  %% Wait for second reschedule as on DEBUG we get a forced trap
-                                  {N =:= 2, N+1};
+                                  %% On DEBUG ignore the first forced trap
+                                  io:format("TRACE OUT N=~p\n", [N]),
+                                  {N =< SkipTraps, N+1};
                               "delete_all_objects done" ->
                                   ct:fail("No trap detected");
                               _M ->
@@ -2794,6 +2803,7 @@ update_counter_for(T) ->
     SmallMax64 = (1 bsl (27+32)) - 1,
     Big1Max32 = (1 bsl 32) - 1,
     Big1Max64 = (1 bsl 64) - 1,
+    VeryBig = 1 bsl 200000,
 
     Steps = 100,
     Obj0 = {a,0,0,0,0},
@@ -2866,6 +2876,7 @@ update_counter_for(T) ->
 	   {5,-SmallMax64*4 div 3},
 	   {3,-SmallMax32*4 div 11},
 	   {5,0},
+           {4, VeryBig},
 	   {4,1},
 	   {5,-SmallMax64*4 div 7,-SmallMax64*2,SmallMax64*2},
 	   {2,Big1Max64*4 div 13,Big1Max64*2,-Big1Max64*2}]),
@@ -3932,6 +3943,132 @@ evil_create_fixed_tab() ->
     ets:safe_fixtable(T, true),
     T.
 
+%% OTP-20462: Race between
+%%   - Deleting a named table (ets:delete/1 or exiting owner)
+%%   - Auto unfix of same table by exiting process (not owner).
+%%   - Lock contention of same name-table lock.
+%% Could cause emulator crash.
+delete_fixtab_rename_race(Config) when is_list(Config) ->
+    case erlang:system_info(schedulers_online) of
+        N when N < 3 ->
+            {skip,"Not relevant when schedulers < 3"};
+        _ ->
+            EtsMem = etsmem(),
+            repeat_for_opts(fun delete_fixtab_rename_race_do/1,
+                            [hash_types, [{write_concurrency,true},
+                                          {write_concurrency,false}]]),
+            verify_etsmem(EtsMem)
+    end.
+
+delete_fixtab_rename_race_do(Opts) ->
+    delete_fixtab_rename_race_loop(10, Opts).
+
+delete_fixtab_rename_race_loop(0, _Opts) ->
+    ok;
+delete_fixtab_rename_race_loop(N, Opts) ->
+    Coord = self(),
+    NSched = case erlang:system_info(schedulers_online) of
+                 SO when SO < 12 -> SO;
+                 _ -> 12
+             end,
+    TabName = delete_fixtab_rename_race,
+
+    {Deleter,_} = my_spawn_opt(
+                    fun () ->
+                            TabName = ets_new(TabName, [named_table, public | Opts]),
+                            Tid = ets:whereis(TabName),
+                            Coord ! {deleter_ready, self(), Tid},
+                            receive
+                                delete ->
+                                    true = ets:delete(Tid);
+                                die ->
+                                    %% Delete table by terminating owner
+                                    exit(normal)
+                            end
+                    end,
+                    [link, monitor, {scheduler, 2}]),
+
+    receive {deleter_ready, Deleter, Tid} -> ok end,
+    ets:insert(Tid, {key, value}),
+
+    %% A gang of table readers. Just to keep the table read locked
+    %% and thereby make the deleter wait for write lock.
+    Readers = [my_spawn_opt(
+                 fun F() ->
+                         catch ets:lookup(Tid, key),
+                         receive die -> ok
+                         after 0 -> F() end
+                 end,
+                 [link, monitor, {scheduler,(I rem NSched)+1}])
+               || I <- lists:seq(1,NSched)],
+
+    %% A gang of table fixers:
+    %% Fixates the table then (on 'die') terminates while the fixation is still
+    %% in place, exercising the auto fixation cleanup.
+    Fixers = [my_spawn_opt(
+                fun() ->
+                        true = ets:safe_fixtable(Tid, true),
+                        Coord ! {fixer_ready, self()},
+                        receive die -> ok end,
+                        %% Exit immediately with the fixation held.
+                        exit(normal)
+                end,
+                [link, monitor, {scheduler,(I rem NSched)+1}])
+              || I <- lists:seq(1,NSched*50)],
+
+    %% Renamer:  Tries to rename another table to TabName, just to get contention
+    %% on the same name lookup lock and make deleter fail the trylock
+    %% when removing the name.
+    [OtherName] = colliding_names(TabName, 1),
+    Renamers = [my_spawn_opt(
+                    fun () ->
+                            %% We don't even bother creating the other table
+                            %% as name table lock is seized before table lookup.
+                            %%OtherName = ets:new(OtherName, [named_table]),
+                            Coord ! {renamer_ready, self()},
+                            die = try_rename_loop(OtherName, TabName)
+                    end,
+                    [link, monitor, {scheduler, (I rem NSched)+1}])
+                   || I <- lists:seq(1,NSched)],
+
+
+    [receive {fixer_ready, Pid}   -> ok end || {Pid,_} <- Fixers],
+    [receive {renamer_ready, Pid} -> ok end || {Pid,_} <- Renamers],
+
+    true = is_process_alive(Deleter),
+    [true = is_process_alive(Reader) || {Reader,_} <- Readers],
+    [true = is_process_alive(Fixer) || {Fixer,_} <- Fixers],
+    [true = is_process_alive(Renamer) || {Renamer,_} <- Renamers],
+
+    DeleteOp = case (N rem 2) of
+                   0 -> delete;
+                   1 -> die
+               end,
+
+    %% Race it!
+    [Fixer ! die || {Fixer,_} <- Fixers],
+    Deleter ! DeleteOp,
+
+    receive {'DOWN', _, process, Deleter, normal} -> ok end,
+    [Reader ! die || {Reader,_} <- Readers],
+    [Renamer ! die || {Renamer,_} <- Renamers],
+    [receive {'DOWN', _, process, Renamer, normal} -> ok end || {Renamer,_} <- Renamers],
+    [receive {'DOWN', _, process, Fixer, normal} -> ok end || {Fixer,_} <- Fixers],
+    [receive {'DOWN', _, process, Reader, normal} -> ok end || {Reader,_} <- Readers],
+
+    delete_fixtab_rename_race_loop(N-1, Opts).
+
+try_rename_loop(From, To) ->
+    try ets:rename(From, To) of
+        To -> ok
+    catch
+        error:badarg ->
+            receive die -> die
+            after 0 -> try_rename_loop(From,To)
+            end
+    end.
+
+
 %% Tests that the return values and errors are equal for set's and
 %% ordered_set's where applicable.
 interface_equality(Config) when is_list(Config) ->
@@ -4297,6 +4434,54 @@ badinsert_do(Opts) ->
 
 %% Check proper return values from bad lookups in existing/non existing
 %% ets tables.
+%% Iteration seeds the ordered_set path cache. A subsequent operation can
+%% compare against that cached key without needing a full ordering result.
+ordered_set_cached_key(Config) when is_list(Config) ->
+    Prefix = binary:copy(<<97>>, 4096),
+    Keys = [1, 1.0, {1}, {1.0}, [1], [1.0], #{a => 1}, #{a => 1.0},
+            #{1 => a}, #{1.0 => a}, <<>>, Prefix, <<Prefix/binary, 98>>,
+            <<3:5>>, a, [], [a | b]],
+    lists:foreach(
+      fun(Concurrent) ->
+              Tab = ets:new(cached_key, [ordered_set, private,
+                                        {write_concurrency, Concurrent}]),
+              try
+                  lists:foreach(
+                    fun(Key) ->
+                            true = ets:delete_all_objects(Tab),
+                            true = ets:insert(Tab, {Key, found}),
+                            lists:foreach(
+                              fun(Query) ->
+                                      Equal = Key == Query,
+                                      Expected = case Equal of
+                                                     true -> found;
+                                                     false -> missing
+                                                 end,
+                                      Key = ets:first(Tab),
+                                      Expected = ets:lookup_element(Tab, Query,
+                                                                    2, missing),
+                                      Key = ets:last(Tab),
+                                      Equal = ets:member(Tab, Query),
+                                      Next = case Key > Query of
+                                                 true -> Key;
+                                                 false -> '$end_of_table'
+                                             end,
+                                      Key = ets:first(Tab),
+                                      Next = ets:next(Tab, Query),
+                                      Prev = case Key < Query of
+                                                 true -> Key;
+                                                 false -> '$end_of_table'
+                                             end,
+                                      Key = ets:last(Tab),
+                                      Prev = ets:prev(Tab, Query)
+                              end, Keys)
+                    end, Keys)
+              after
+                  ets:delete(Tab)
+              end
+      end, [false, true]),
+    ok.
+
 badlookup(Config) when is_list(Config) ->
     EtsMem = etsmem(),
     {'EXIT',{badarg,_}} = (catch ets:lookup(foo,key)),
@@ -5124,6 +5309,21 @@ hash_clash(Config) when is_list(Config) ->
     true = ets:insert(Tab, {<<"123">>, "extra"}),
     [] = ets:slot(Tab, Phash).
 
+%% Atom keys that only differ in the middle of the name must spread over
+%% the buckets like any other key.
+hash_atom_keys(Config) when is_list(Config) ->
+    KeySets = [fun(N) -> "m" ++ integer_to_list(N) ++ "_handler_sup" end,
+               fun(N) -> "node" ++ integer_to_list(N) ++ "@host" end,
+               fun(N) -> "key_" ++ integer_to_list(N) end],
+    [begin
+         Tab = ets:new(tab, [set]),
+         [true = ets:insert(Tab, {list_to_atom(Name(N))})
+          || N <- lists:seq(1, 10000)],
+         ok = verify_table_load(Tab),
+         ets:delete(Tab)
+     end || Name <- KeySets],
+    ok.
+
 %%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%
 
 
@@ -5182,7 +5382,7 @@ match2_do(Opts) ->
     end,
     [[value3_1],[value3_2]] = ets:match(Tab, {'$1', key3}),
     [[key1]] = ets:match(Tab, {value1, '$1'}),
-    [[key2_wannabe],[key2]] = ets:match(Tab, {value2_1, '$2'}),
+    [[key2],[key2_wannabe]] = lists:sort(ets:match(Tab, {value2_1, '$2'})),
     [] = ets:match(Tab,{'$1',nosuchkey}),
     [] = ets:match(Tab,{'$1',kgY2}), % same hash as key2
     [] = ets:match(Tab,{nosuchvalue,'$1'}),
@@ -7171,7 +7371,7 @@ meta_wb(Config) when is_list(Config) ->
 
 meta_wb_do(Opts) ->
     %% Do random new/delete/rename of colliding named tables
-    Names0 = [pioneer | colliding_names(pioneer)],
+    Names0 = [pioneer | colliding_names(pioneer, 5)],
 
     %% Remove any names that happen to exist as tables already
     Names = lists:filter(fun(Name) -> ets:info(Name) == undefined end,
@@ -7227,8 +7427,8 @@ meta_wb_rename(Old, New, Tabs, _) ->
     end.
 
 
-colliding_names(Name) ->
-    erts_debug:set_internal_state(colliding_names, {Name,5}).
+colliding_names(Name, N) ->
+    erts_debug:set_internal_state(colliding_names, {Name,N}).
 
 
 %% OTP_6913: Grow and shrink.
@@ -8008,6 +8208,12 @@ types_do(Opts) ->
     ets:delete(T),
     verify_etsmem(EtsMem).
 
+%% Bad continuation with a 'got' value larger than the length of the list.
+%% Expect badarg, not SEGV.
+bad_continuation(Config) when is_list(Config) ->
+    T = ets:new(t, []),
+    MP = ets:match_spec_compile([{'_', [], [true]}]),
+    ?assertError(badarg, ets:select({T, 0, 1, MP, [], 2})).
 
 racy_rename(_Config) ->
     EtsMem = etsmem(),

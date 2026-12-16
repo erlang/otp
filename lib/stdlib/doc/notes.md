@@ -23,6 +23,770 @@ limitations under the License.
 
 This document describes the changes made to the STDLIB application.
 
+## STDLIB 8.1.3
+
+### Fixed Bugs and Malfunctions
+
+- Repeating fields in an external native record update will now be rejected by the linter.
+
+  Own Id: OTP-20369 Aux Id: [PR-11590]
+
+- `erlang:is_record/3` with `no_auto_import` will no longer be rejected when used in guards.
+
+  Own Id: OTP-20372 Aux Id: [GH-11587], [PR-11649]
+
+- Fixed bugs in the `array` module related to the internal
+  element cache and to size pruning:
+  
+  - `array:resize/2` now consistently discards entries outside the new
+     size bounds, regardless of whether the array had previously been
+     shifted. Previously, stale entries beyond the array size could
+     reappear after a resize when the array had not been shifted.
+    
+  - `array:slice/3` and `array:shift/2` now correctly invalidate the
+     internal element cache when the sliced or shifted range no longer
+     covers the cached leaf. Previously, a stale cached value could be
+     returned.
+
+  Own Id: OTP-20378 Aux Id: [PR-11612]
+
+- Parsing of Markdown done by `m:shell_docs_markdown` parsing now runs in linear time, which will make speed up building of the documentation for Erlang/OTP.
+
+  Own Id: OTP-20409 Aux Id: [PR-11685]
+
+- `erl_parse:abstract/1` when given a binary with printable unicode characters will now return the abstract form for a unicode binary instead of a binary with bytes.
+
+  Own Id: OTP-20410 Aux Id: [PR-11536]
+
+- In a few edge cases, `m:erl_tar` could produce incorrect tar files thar could not be read by other tar implementations.
+  
+  With file names encoded in Latin1 (such as "café"), zero padding from the tar header would not be stripped, typically resulting in a file name followed by many zeros.
+
+  Own Id: OTP-20433 Aux Id: [PR-11739], [PR-11740], [PR-11764]
+
+- Added `io_lib:print/2` and `io_lib:bprint/2`, which pretty-prints a term using a map of options. This complements the existing `io_lib:print/4` with a
+  more flexible, extended options interface.
+
+  Own Id: OTP-20463 Aux Id: ERIERL-1373, [PR-11842]
+
+- License and copyright updates for a few files.
+
+  Own Id: OTP-20512 Aux Id: [PR-11914]
+
+- calendar: check offsets and digits
+  
+  The hours of an RFC 3339 time offset may only be within `0..23` and the minutes within 0..59, but this was not checked. As a result, `calendar:rfc3339_to_system_time/1,2` accepted offsets such as `"+24:00"`, `"+99"` or `"-00:60"`.
+  
+  Signs inside the fields were accepted too, since the two characters are converted with `list_to_integer/1: "+-1:00"` was read as `-01:00`, and `"+05:-3"` as `4 hours 57 minutes`. This is the offset counterpart of #11069, which added the same checks for the hour, minute and second of the time.
+  
+  `offset_string_adjustment/3` now reads the two fields with `digits/1`, which only accepts `$0..$9`, and computes the offset through `offset_seconds/2`, which has an `is_integer(Hour, 0, 23), is_integer(Min, 0, 59)` guard, so an offset outside these ranges raises an error, as an out-of-range time does after #11069. `system_time_to_rfc3339/2` uses the same function for an offset string, so `{offset, "+24:00"}` is now rejected there too, instead of being included as is in a string that isn't valid RFC 3339.
+
+  Own Id: OTP-20531 Aux Id: [PR-11964]
+
+- calendar: keep the time and offset consistent in system_time_to_rfc3339
+  
+  An RFC 3339 offset has hours and minutes only. calendar:system_time_to_rfc3339/2 shifted the time by the whole offset, seconds included, but then wrote the offset without its seconds.
+  
+  This doesn't only affect integer offsets that aren't whole minutes. The default offset (local time) has seconds in time zones whose offset was not a whole number of minutes, for example Africa/Monrovia, which was at -00:44:30 until 1972.
+  
+  The seconds are now dropped from the adjustment as well (div 60 * 60, rounding toward zero like the written offset), so the time matches the offset that is written: "2000-01-01T10:02:00+00:02" and "1969-12-31T23:16:00-00:44". Both read back as the original time. String offsets and whole-minute integer offsets give the same results as before.
+
+  Own Id: OTP-20532 Aux Id: [PR-11965]
+
+- Fixed grapheme cluster handling in the `string` module for some rare Unicode sequences:
+  
+  - Grapheme clusters are now split correctly for some emoji and Indic
+    sequences. This affected functions such as
+    `string:length/1`, `string:to_graphemes/1` and
+    `string:next_grapheme/1`.
+  
+  - `string:nth_lexeme/3` could return different results for lists and
+          binaries containing Prepend or non-modern Hangul code points. It now
+          returns the same result for both, consistent with `string:lexemes/2`.
+  
+  The documentation now states that `string:lexemes/2`,
+  `string:nth_lexeme/3` and `string:take/2,3,4` do not handle grapheme
+  clusters containing Prepend or non-modern Hangul code points, the same
+  as the other searching functions in the `string` module.
+
+  Own Id: OTP-20540 Aux Id: [GH-12087], [GH-12088], [PR-12130]
+
+- Fixed `io_lib:bformat/2,3` to escape double quotes inside printable binaries when using `~p`/`~P`, so its output matches `io_lib:format/2,3`.
+
+  Own Id: OTP-20542 Aux Id: [GH-12116], [PR-12142]
+
+- A variable bound before a `case`, `if`, `receive`, or `try` expression was not reported as unused when one of its clauses contained a maybe expression:
+  
+  ```
+  t(Unused, X) ->
+      case X of
+          a -> maybe ok end;
+          _ -> b
+      end.
+  ```
+
+  Own Id: OTP-20549 Aux Id: [PR-11944]
+
+- Several functions in STDLIB handled invalid UTF-8 in `t:unicode:chardata/0` incorrectly.  For example:
+    
+  - `io_lib:format/3` and `io_lib:bformat/3` with option `chars_limit` could crash or return wrong output for `~ts`  arguments containing invalid UTF-8. Invalid bytes are now handled as Latin-1, as when `chars_limit` is not given.
+  - `string:take/3,4` could return an internal error tuple as part of its result when given a list containing a binary with invalid UTF-8. A `badarg` exception is now raised instead.
+
+  Own Id: OTP-20564 Aux Id: [PR-12193]
+
+[PR-11590]: https://github.com/erlang/otp/pull/11590
+[GH-11587]: https://github.com/erlang/otp/issues/11587
+[PR-11649]: https://github.com/erlang/otp/pull/11649
+[PR-11612]: https://github.com/erlang/otp/pull/11612
+[PR-11685]: https://github.com/erlang/otp/pull/11685
+[PR-11536]: https://github.com/erlang/otp/pull/11536
+[PR-11739]: https://github.com/erlang/otp/pull/11739
+[PR-11740]: https://github.com/erlang/otp/pull/11740
+[PR-11764]: https://github.com/erlang/otp/pull/11764
+[PR-11842]: https://github.com/erlang/otp/pull/11842
+[PR-11914]: https://github.com/erlang/otp/pull/11914
+[PR-11964]: https://github.com/erlang/otp/pull/11964
+[PR-11965]: https://github.com/erlang/otp/pull/11965
+[GH-12087]: https://github.com/erlang/otp/issues/12087
+[GH-12088]: https://github.com/erlang/otp/issues/12088
+[PR-12130]: https://github.com/erlang/otp/pull/12130
+[GH-12116]: https://github.com/erlang/otp/issues/12116
+[PR-12142]: https://github.com/erlang/otp/pull/12142
+[PR-11944]: https://github.com/erlang/otp/pull/11944
+[PR-12193]: https://github.com/erlang/otp/pull/12193
+
+## STDLIB 8.1.2
+
+### Fixed Bugs and Malfunctions
+
+- Fix race between `ets:delete/1` and exiting process auto unfixing the table. Could cause emulator crash.
+
+  Own Id: OTP-20462 Aux Id: ERIERL-1338, [PR-11908]
+
+- Fixed Unicode NFC/NFKC normalization leaving a Hangul syllable decomposed when preceded by an L jamo or a prepend character.
+
+  Own Id: OTP-20472 Aux Id: [GH-11889], [PR-11898]
+
+- A bug occurred in the auto-repair when opening dets has been fixed.
+
+  Own Id: OTP-20527 Aux Id: [GH-8513], [PR-11220]
+
+[PR-11908]: https://github.com/erlang/otp/pull/11908
+[GH-11889]: https://github.com/erlang/otp/issues/11889
+[PR-11898]: https://github.com/erlang/otp/pull/11898
+[GH-8513]: https://github.com/erlang/otp/issues/8513
+[PR-11220]: https://github.com/erlang/otp/pull/11220
+
+## STDLIB 8.1.1
+
+### Fixed Bugs and Malfunctions
+
+- A loop with Unreachable Exit Condition ('Infinite Loop') vulnerability in the `m:erl_tar` module allowed an attacker who supplied a tar archive to cause a denial of service via a crafted GNU sparse member. This has been corrected.
+  
+  In addition, when attempting to extract a tar file with a legal GNU sparse member, extraction could fail with a `badarg` exception. That has also been corrected.
+
+  Own Id: OTP-20447 Aux Id: [PR-11791], [CVE-2026-96596]
+
+[PR-11791]: https://github.com/erlang/otp/pull/11791
+[CVE-2026-96596]: https://nvd.nist.gov/vuln/detail/2026-96596
+
+## STDLIB 8.1
+
+### Fixed Bugs and Malfunctions
+
+- When `beam_lib` returns an error tuple, the filename in the information tuple is now a list of characters instead of an atom.
+  
+  Example:
+  
+  ```
+  1> beam_lib:chunks(code:which(lists), ["nope"]).
+  {error,beam_lib,
+         {missing_chunk,".../git/otp/lib/stdlib/ebin/lists.beam",
+                        "nope"}}
+  ```
+  
+  The reason for this change is that a long file name is not guaranteed to fit in an atom. Applications or tools that do deep inspection of the `beam_lib` errors (not recommended) will need to be updated.
+
+  *** POTENTIAL INCOMPATIBILITY ***
+
+  Own Id: OTP-20118 Aux Id: [PR-11167]
+
+- The default seed in the `rand` module has been improved to spread out its entropy over all three seed words.
+  
+  This avoids identical first random numbers from two successive seeds on machines with low system time resolution.
+
+  Own Id: OTP-20158 Aux Id: [PR-11165]
+
+- Fixed `unicode:characters_to_binary/2` to handle incomplete utf-32 sequences without crashing.
+  
+  Also fixed a performance regression in `unicode:characters_to_nfkd_list/1`.
+
+  Own Id: OTP-20169 Aux Id: [PR-11130]
+
+- The `array` module has been improved. `array:slice/3` now raises
+  `badarg` for negative lengths.
+  
+  The performance of `array:mapfoldl/3` and `array:sparse_mapfoldl/3` has been improved.
+  
+  The documentation has been clarified regarding array growth/shrink behavior and how `concat/1,2` handles mixed arrays.
+
+  Own Id: OTP-20177 Aux Id: [PR-11159]
+
+- Added more checks in the linter for badly formed `{Name,Arity}` attributes
+
+  Own Id: OTP-20277 Aux Id: [GH-11397], [PR-11422]
+
+- Fixed return value of `zip:zip_get/2`. When a file was extracted to a directory, the function returned a map instead of a file name.
+
+  Own Id: OTP-20298 Aux Id: [PR-11313]
+
+- When `compr_assign` is enabled, the linter will correctly check for unbounded variables after block expressions in comprehensions.
+
+  Own Id: OTP-20309 Aux Id: [GH-11406], [PR-11567]
+
+- When compiling a module with a triple-quoted string with escape sequences and a chunk boundary happened to fall just after an escape character, that character was not passed to the reentrancy continuation, so the scanner interpreted the following characters as not an escape sequence.
+  
+  This bug has now been fixed.
+
+  Own Id: OTP-20320 Aux Id: [GH-11423], [PR-11505]
+
+- Fixed some errors in examples in the documentation for the `m:string` and `m:uri_string` modules.
+
+  Own Id: OTP-20322 Aux Id: [PR-11446]
+
+- Linter will emit better error messages when a behaviour attribute has a bad module name.
+
+  Own Id: OTP-20354 Aux Id: [GH-11401], [PR-11552]
+
+[PR-11167]: https://github.com/erlang/otp/pull/11167
+[PR-11165]: https://github.com/erlang/otp/pull/11165
+[PR-11130]: https://github.com/erlang/otp/pull/11130
+[PR-11159]: https://github.com/erlang/otp/pull/11159
+[GH-11397]: https://github.com/erlang/otp/issues/11397
+[PR-11422]: https://github.com/erlang/otp/pull/11422
+[PR-11313]: https://github.com/erlang/otp/pull/11313
+[GH-11406]: https://github.com/erlang/otp/issues/11406
+[PR-11567]: https://github.com/erlang/otp/pull/11567
+[GH-11423]: https://github.com/erlang/otp/issues/11423
+[PR-11505]: https://github.com/erlang/otp/pull/11505
+[PR-11446]: https://github.com/erlang/otp/pull/11446
+[GH-11401]: https://github.com/erlang/otp/issues/11401
+[PR-11552]: https://github.com/erlang/otp/pull/11552
+
+### Improvements and New Features
+
+- `uri_string:parse/1` now reports the actual offending character in error tuples instead of reporting a misleading cascade-failure position.
+  
+  Previously, when parsing a URI containing an invalid character (such as `|` or non-ASCII characters like `ö`), the error tuple would point to the `:` character — the position where the parser's final backtracking attempt failed — rather than the character that actually violated the URI grammar. For example, `uri_string:parse("http://localhost/A|B")` returned `{error,invalid_uri,":"}` instead of the more helpful `{error,invalid_uri,"|"}`
+
+  Own Id: OTP-20235 Aux Id: [PR-11129], [GH-7862]
+
+- Fixed a guard precedence bug in `uri_string:compose_query/2` that caused inconsistent error handling depending on the encoding option.
+  
+  When `compose_query/2` was called with invalid input (e.g. an atom instead of a string) and `{encoding, unicode}`, it would crash with `** exception error: bad argument` instead of returning the expected `{error, invalid_input, Term}` tuple. The same call with `{encoding, utf8}` correctly returned the error tuple. Both encoding options now consistently return `{error, invalid_input, Term}` for invalid input.
+
+  Own Id: OTP-20236 Aux Id: [PR-11128]
+
+[PR-11129]: https://github.com/erlang/otp/pull/11129
+[GH-7862]: https://github.com/erlang/otp/issues/7862
+[PR-11128]: https://github.com/erlang/otp/pull/11128
+
+## STDLIB 8.0.4
+
+### Fixed Bugs and Malfunctions
+
+- Fixed a bug in `unicode_util:gc/1` where the grapheme cluster   segmentation of `$\r` (not followed by `$\n`) would decompose binary continuations into mixed chardata. This caused `string:trim/3` (and `string:chomp/1`) to return incorrect results or crash when trimming strings containing binaries followed by another list element.
+
+  Own Id: OTP-20296 Aux Id: [GH-11380], [PR-11464]
+
+- `record_info/2` will now mark tuple records as used.
+
+  Own Id: OTP-20301 Aux Id: ERIERL-1345, [PR-11470]
+
+- `uri_string:parse/1` now rejects URIs with an unreasonably long port component (more than 5 digits) instead of attempting to convert an arbitrarily large digit string to an integer.
+
+  Own Id: OTP-20344 Aux Id: [PR-11538]
+
+[GH-11380]: https://github.com/erlang/otp/issues/11380
+[PR-11464]: https://github.com/erlang/otp/pull/11464
+[PR-11470]: https://github.com/erlang/otp/pull/11470
+[PR-11538]: https://github.com/erlang/otp/pull/11538
+
+## STDLIB 8.0.3
+
+### Fixed Bugs and Malfunctions
+
+- Fixed a bug where zip:unzip/1,2 and zip:extract/1,2 were vulnerable to a relative path traversal attack. A crafted zip archive containing entry names such as ../x/y could have caused files to be written outside the intended extraction directory.
+  
+  Thanks to Jonatan Männchen and Zhang Delong for finding and responsibly disclosing this vulnerability to the Erlang/OTP project.
+
+  Own Id: OTP-20143 Aux Id: [CVE-2026-47078], [PR-11386]
+
+[CVE-2026-47078]: https://nvd.nist.gov/vuln/detail/2026-47078
+[PR-11386]: https://github.com/erlang/otp/pull/11386
+
+## STDLIB 8.0.2
+
+### Fixed Bugs and Malfunctions
+
+- Several compiler bugs that could crash the compiler or generate incorrect code in rare circumstances have been fixed.
+
+  Own Id: OTP-20222 Aux Id: [PR-11219]
+
+[PR-11219]: https://github.com/erlang/otp/pull/11219
+
+## STDLIB 8.0.1
+
+### Fixed Bugs and Malfunctions
+
+- Fix a bug where a tuple record operation within a native record anonymous update can crash.
+
+  Own Id: OTP-20151 Aux Id: [PR-11141]
+
+- Fixed some bugs in `io_lib:bformat/2` and native record printing.
+
+  Own Id: OTP-20170 Aux Id: [PR-11154]
+
+[PR-11141]: https://github.com/erlang/otp/pull/11141
+[PR-11154]: https://github.com/erlang/otp/pull/11154
+
+## STDLIB 8.0
+
+### Fixed Bugs and Malfunctions
+
+- Fixed an issue in `digraph_utils:roots/1` where roots could be missed in some cases.
+
+  Own Id: OTP-19932 Aux Id: [PR-10510]
+
+- `beam_lib:strip/1` will now retain the Beam debug information chunk produced by the `beam_debug_info` option. The chunk will also be retained when combing the `beam_debug_info` option with the undocumented `slim` option.
+  
+  The runtime system will no longer crash when attempting to load modules that have been compiled with `beam_debug_info` but lack the actual Beam debug info chunk.
+
+  Own Id: OTP-19991 Aux Id: [GH-10557], [PR-10735]
+
+- Fixed a crash when `zstd:compress/2` was asked to compress empty data.
+
+  Own Id: OTP-20001 Aux Id: [PR-10653], [GH-10650]
+
+- Replaced a sleep clause in user_drv shutdown with a flush of the output buffer.
+
+  Own Id: OTP-20124 Aux Id: [PR-10808]
+
+- The `calendar:seconds_to_time/1` function now checks the range for each of the components of a time tuple (`{Hours,Minutes,Seconds}`) and fail with an exception if a component is out of range.
+
+  Own Id: OTP-20125 Aux Id: [PR-11069]
+
+[PR-10510]: https://github.com/erlang/otp/pull/10510
+[GH-10557]: https://github.com/erlang/otp/issues/10557
+[PR-10735]: https://github.com/erlang/otp/pull/10735
+[PR-10653]: https://github.com/erlang/otp/pull/10653
+[GH-10650]: https://github.com/erlang/otp/issues/10650
+[PR-10808]: https://github.com/erlang/otp/pull/10808
+[PR-11069]: https://github.com/erlang/otp/pull/11069
+
+### Improvements and New Features
+
+- Error return values from functions in `m:zip` now also specify which file in the archive the error belongs to.
+
+  Own Id: OTP-19663 Aux Id: [PR-9899]
+
+- The legacy `and` and `or` operators have been replaced with other language constructs.
+
+  Own Id: OTP-19744 Aux Id: [PR-10114], [PR-10554], [PR-10568], [PR-10579], [PR-10585], [PR-10598], [PR-10710], [PR-10718], [PR-10580], [PR-10730]
+
+- The undocumented and unsupported function `lists:zf/2` is now deprecated.
+
+  Own Id: OTP-19783 Aux Id: [PR-10161]
+
+- Native records as described in [EEP-79](https://www.erlang.org/eeps/eep-0079) has been implemented.
+  
+  A native record is a data structure similar to the traditional tuple-based records, except that is a true data type.
+  
+  Native records are considered experimental in Erlang/OTP 29 and possibly also in Erlang/OTP 30, meaning that their behavior may change, potentially requiring updates to applications that use them.
+
+  Own Id: OTP-19785 Aux Id: [PR-10617]
+
+- The new `supervior:stop/1,2` functions can be used to manage the dynamic parts of a supervisor tree in an application from outside the tree but in the same application.
+
+  Own Id: OTP-19800 Aux Id: [PR-9209]
+
+- Added a new constructor `array:from/2`.
+
+  Own Id: OTP-19815 Aux Id: [PR-10304]
+
+- There are new functions for random permutation of a list: `rand:shuffle/1` and `rand:shuffle_s/2`. They are inspired by a suggestion and discussion on ErlangForums.
+
+  Own Id: OTP-19826 Aux Id: [PR-10281]
+
+- The undocumented functions `erl_eval:extended_parse_exprs/1` and `erl_eval:extended_parse_term/1` will now be faster when called with a long list of tokens. (These functions are used by `m:qlc` and the shell.)
+
+  Own Id: OTP-19838 Aux Id: [PR-10338]
+
+- The `m:unicode` module now supports the Unicode 17 standard.
+
+  Own Id: OTP-19853 Aux Id: [PR-10382]
+
+- Added functions to `m:unicode` for recognizing whitespaces and identifiers.
+
+  Own Id: OTP-19858 Aux Id: [PR-10387]
+
+- The `rand:bytes/1` and `rand:bytes_s/2` functions have been optimized by implementing a new internal callback function that `crypto:rand_seed_alg/1` and `crypto:alg_seed_alg_s/1` have been updated to use.
+  
+  A new algorithm `crypto_prng1`, which also takes advantage of this new internal callback, has been added to `crypto:rand_seed_alg/2` and `crypto:rand_seed_alg_s/2`.  It is much faster then the existing `crypto_aes`, in particular for generating bytes.
+
+  Own Id: OTP-19882 Aux Id: OTP-19827, [PR-10453]
+
+- There will now be a warning when exporting variables out of a subexpression. For example:
+  
+  ```
+  case file:open(File, AllOpts = [write,{encoding,utf8}]) of
+      {ok,Fd} ->
+          {Fd,AllOpts}
+  end
+  ```
+  
+  To avoid the warning, this can be rewritten to:
+  
+  ```
+  AllOpts = [write,{encoding,utf8}],
+  case file:open(File, AllOpts) of
+      {ok,Fd} ->
+          {Fd,AllOpts}
+  end
+  ```
+  
+  The warning can be suppressed by giving option `nowarn_export_var_subexpr` to the compiler.
+
+  Own Id: OTP-19898 Aux Id: [PR-9134]
+
+- There are new functions in the shell for returning process information.
+  
+  The `pi/1` function is shortcut for `erlang:process_info/1`. The `pi/3` function takes the three numbers from a pid, constructs a pid, and calls `process_info/1`.
+  
+  Examples:
+  
+  ```
+  1> pi(<0.90.0>).
+  [{current_function,{c,pinfo,1}},
+  {initial_call,{erlang,apply,2}},
+  {status,running},
+  ...
+  2> pi(0, 90, 0).
+  [{current_function,{c,pinfo,1}},
+  {initial_call,{erlang,apply,2}},
+  {status,running},
+  ...
+  ```
+
+  Own Id: OTP-19903 Aux Id: [PR-10422]
+
+- Tools such as the debugger, `m:beam_lib`, and `m:xref` no longer support BEAM files created before OTP 13B.
+
+  Own Id: OTP-19906 Aux Id: [PR-10519]
+
+- The `m:calendar` module has been updated to use the much faster than before Neri-Schneider algorithm for Gregorian calendar calculations, and been extended to handle negative years.
+
+  Own Id: OTP-19912 Aux Id: [PR-10449]
+
+- `graph` is a new module that is a functional equivalent of the `m:digraph` and `m:digraph_utils` modules.
+
+  Own Id: OTP-19922 Aux Id: [PR-10532]
+
+- Before Erlang/OTP 29, attempting to bind variables in a comprehension would compile successfully but fail at runtime. Example:
+  
+  ```
+  1> fh(List) -> [H || E <- List, H = erlang:phash2(E), H rem 10 =:= 0].
+  ok
+  2> fh(lists:seq(1, 10)).
+  * exception error: bad filter 2614250
+  ```
+  
+  In Erlang/OTP 29, attempting to bind a variable in a comprehension will fail by default:
+  
+  ```
+  1> fh(List) -> [H || E <- List, H = erlang:phash2(E), H rem 10 =:= 0].
+  * 5:14: matches using '=' are not allowed in comprehension qualifiers
+  unless the experimental 'compr_assign' language feature is enabled.
+  With 'compr_assign' enabled, a match 'P = E' will behave as a
+  strict generator 'P <-:- [E]'."
+  ```
+  
+  However, this example will work as expected if the `compr_assign` feature is enabled when starting the runtime system:
+  
+  ```
+  $ erl -enable-feature compr_assign
+  . . .
+  1> fh(List) -> [H || E <- List, H = erlang:phash2(E), H rem 10 =:= 0].
+  ok
+  2> fh(lists:seq(1, 10)).
+  [2614250]
+  ```
+  Here is another example how `compr_assign` can be used:
+  
+  ```
+  -module(example).
+  -feature(compr_assign, enable).
+  -export([cat/1]).
+  
+  cat(Files) ->
+      [Char || F <- Files,
+               {ok, Bin} = file:read_file(F),
+               Char <- unicode:characters_to_list(Bin)].
+  ```
+
+  *** POTENTIAL INCOMPATIBILITY ***
+
+  Own Id: OTP-19927 Aux Id: [PR-9153]
+
+- Removed the undocumented `dyn_erl` utility.
+
+  Own Id: OTP-19933 Aux Id: [PR-10573]
+
+- The functions `erl_tar:add/3` and `erl_tar:add/4` now accepts the `{mode,Mode}` option for setting the permission of the file.
+
+  Own Id: OTP-19934 Aux Id: [PR-10524]
+
+- Added `zstd:flush/2` for flushing compressed data without closing the compression context.
+
+  Own Id: OTP-19936 Aux Id: [GH-10345], [PR-10511]
+
+- There will now be a warning when using the `catch` operator, which has been deprecated for a long time.
+  
+  It is recommended to instead use `try`...`catch`...`end` but is also possible to disable the warning by using the `nowarn_deprecated_catch` option.
+
+  Own Id: OTP-19938 Aux Id: [PR-10421]
+
+- Multi-valued comprehensions according to [EEP 78](https://www.erlang.org/eeps/eep-0078) has been implemented.
+  
+  Example:
+  
+  ```erlang
+  > [I, -I || I <- lists:seq(1, 5)].
+  [1,-1,2,-2,3,-3,4,-4,5,-5]
+  ```
+
+  Own Id: OTP-19942 Aux Id: [PR-9374]
+
+- There will now be a warning for matches that unify constructors, such as the following:
+  
+  ```
+  m({a,B} = {Y,Z}) -> . . .
+  ```
+  
+  Such a match can be rewritten to:
+  
+  ```
+  m({a=Y,B=Y}) -> . . .
+  ```
+  
+  The compiler option `nowarn_match_alias_pats` can be used to disable the warning.
+
+  Own Id: OTP-19943 Aux Id: [PR-10433]
+
+- While the iteration order for maps is undefined, it is now guaranteed that all ways of iterating over maps provides the elements in the same order. That is, all of the following ways of iterating will produce the elements in the same order:
+  
+  * `maps:keys/1`
+  * `maps:values/1`
+  * `maps:to_list/1`
+  * `maps:to_list(maps:iterator(M))`
+  * Map comprehension: `[{K,V} || K := V <- M]`
+
+  Own Id: OTP-19963 Aux Id: [PR-10626]
+
+- The `array` module have been extended with several new functions.
+  The internal representation have been changed to allow the new functionality and optimizations.
+  Arrays serialized with `term_to_binary/1` in previous releases are not compatible.
+
+  *** POTENTIAL INCOMPATIBILITY ***
+
+  Own Id: OTP-20004 Aux Id: [PR-10578]
+
+- `m:erl_tar` will use less memory when extracting large tar entries to disk. Instead of reading each tar entry into memory, `m:erl_tar` will now stream data in chunks of 64KB. The chunk size is settable using the new `{chunks,ChunkSize}` option.
+  
+  The new `{max_size,Size}` option will set a limit on the total size of extracted data to protect against filling up the disk.
+  
+  Checking of symlinks has been improved. Some symlinks that were safe (such as `dir/link -> ../file`) used to be rejected.
+
+  Own Id: OTP-20023 Aux Id: [PR-10814], [PR-10818], [PR-10821]
+
+- Added a new module called `io_ansi` that allows the user to emit Virtual Terminal Sequences (a.k.a. ANSI sequences) to the terminal in order to add colors/styling to text or create fully-fledged terminal applications.
+  
+  `io_ansi` uses the local terminfo database in order to be as cross-platform compatible as possible.
+  
+  It also works across nodes so that if functions on a remote node call `io_ansi:fwrite/1` it will use the destination terminal's terminfo database to determine which sequences to emit. In practice, this means that you can call functions in a remote shell session that use `io_ansi` and it will properly detect the terminal sequences the target terminal can handle and will print using them correctly.
+
+  Own Id: OTP-20028 Aux Id: [PR-9940], [PR-10905]
+
+- Polished the documentation groups, essentially removed groups that did nothing but obscure the documentation.
+
+  Own Id: OTP-20029 Aux Id: [PR-10755]
+
+- The `gb_sets:from_ordset/1` and `gb_trees:from_orddict/1` functions would trust their inputs. If the input contained duplicates or was not properly sorted, the resulting gb_set or gb_tree would be invalid, and any number of interesting problems could occur.
+  
+  In this release, these functions will raise an exception if their input is not valid. That could mean that incorrect programs that **seemed** to work could now stop working altogether.
+  
+  There is also a new `gb_trees:from_list/1` function for directly creating a gb_tree from a list.
+
+  *** POTENTIAL INCOMPATIBILITY ***
+
+  Own Id: OTP-20061 Aux Id: [PR-10910]
+
+- Added support for `-unsafe` attributes, which is used to mark functions as unsafe to use. 
+  
+  This is similar to but separate from deprecation, and the compiler will by default now generate warnings for calls to functions in Erlang/OTP that are known to be always unsafe.
+  
+  Furthermore, `m:xref` can now be used to find calls to functions in another application that lack a `-doc` attribute (`undocumented_function_calls`), calls to functions in another application marked `-doc false.` (`private_function_calls`), as well as calls to unsafe functions (`unsafe_function_calls`).
+
+  Own Id: OTP-20066 Aux Id: [PR-10839]
+
+- The `m:json` module now encodes and decodes quoted strings faster. Improvements of up to 55 percent has been measured when decoding JSON data with long strings.
+  
+  The `string:length/1`, `string:slice/2`, and `string:slice/3` functions have been optimized. For some strings, they can be up to twice as fast.
+
+  Own Id: OTP-20072 Aux Id: [PR-10938], [PR-10948]
+
+[PR-9899]: https://github.com/erlang/otp/pull/9899
+[PR-10114]: https://github.com/erlang/otp/pull/10114
+[PR-10554]: https://github.com/erlang/otp/pull/10554
+[PR-10568]: https://github.com/erlang/otp/pull/10568
+[PR-10579]: https://github.com/erlang/otp/pull/10579
+[PR-10585]: https://github.com/erlang/otp/pull/10585
+[PR-10598]: https://github.com/erlang/otp/pull/10598
+[PR-10710]: https://github.com/erlang/otp/pull/10710
+[PR-10718]: https://github.com/erlang/otp/pull/10718
+[PR-10580]: https://github.com/erlang/otp/pull/10580
+[PR-10730]: https://github.com/erlang/otp/pull/10730
+[PR-10161]: https://github.com/erlang/otp/pull/10161
+[PR-10617]: https://github.com/erlang/otp/pull/10617
+[PR-9209]: https://github.com/erlang/otp/pull/9209
+[PR-10304]: https://github.com/erlang/otp/pull/10304
+[PR-10281]: https://github.com/erlang/otp/pull/10281
+[PR-10338]: https://github.com/erlang/otp/pull/10338
+[PR-10382]: https://github.com/erlang/otp/pull/10382
+[PR-10387]: https://github.com/erlang/otp/pull/10387
+[PR-10453]: https://github.com/erlang/otp/pull/10453
+[PR-9134]: https://github.com/erlang/otp/pull/9134
+[PR-10422]: https://github.com/erlang/otp/pull/10422
+[PR-10519]: https://github.com/erlang/otp/pull/10519
+[PR-10449]: https://github.com/erlang/otp/pull/10449
+[PR-10532]: https://github.com/erlang/otp/pull/10532
+[PR-9153]: https://github.com/erlang/otp/pull/9153
+[PR-10573]: https://github.com/erlang/otp/pull/10573
+[PR-10524]: https://github.com/erlang/otp/pull/10524
+[GH-10345]: https://github.com/erlang/otp/issues/10345
+[PR-10511]: https://github.com/erlang/otp/pull/10511
+[PR-10421]: https://github.com/erlang/otp/pull/10421
+[PR-9374]: https://github.com/erlang/otp/pull/9374
+[PR-10433]: https://github.com/erlang/otp/pull/10433
+[PR-10626]: https://github.com/erlang/otp/pull/10626
+[PR-10578]: https://github.com/erlang/otp/pull/10578
+[PR-10814]: https://github.com/erlang/otp/pull/10814
+[PR-10818]: https://github.com/erlang/otp/pull/10818
+[PR-10821]: https://github.com/erlang/otp/pull/10821
+[PR-9940]: https://github.com/erlang/otp/pull/9940
+[PR-10905]: https://github.com/erlang/otp/pull/10905
+[PR-10755]: https://github.com/erlang/otp/pull/10755
+[PR-10910]: https://github.com/erlang/otp/pull/10910
+[PR-10839]: https://github.com/erlang/otp/pull/10839
+[PR-10938]: https://github.com/erlang/otp/pull/10938
+[PR-10948]: https://github.com/erlang/otp/pull/10948
+
+## STDLIB 7.3.0.4
+
+### Fixed Bugs and Malfunctions
+
+- Fix race between `ets:delete/1` and exiting process auto unfixing the table. Could cause emulator crash.
+
+  Own Id: OTP-20462 Aux Id: ERIERL-1338, [PR-11908]
+
+- Fixed Unicode NFC/NFKC normalization leaving a Hangul syllable decomposed when preceded by an L jamo or a prepend character.
+
+  Own Id: OTP-20472 Aux Id: [GH-11889], [PR-11898]
+
+- A bug occurred in the auto-repair when opening dets has been fixed.
+
+  Own Id: OTP-20527 Aux Id: [GH-8513], [PR-11220]
+
+- Fixed `io_lib:bformat/2,3` to escape double quotes inside printable binaries when using `~p`/`~P`, so its output matches `io_lib:format/2,3`.
+
+  Own Id: OTP-20542 Aux Id: [GH-12116], [PR-12142]
+
+- Several functions in STDLIB handled invalid UTF-8 in `t:unicode:chardata/0` incorrectly.  For example:
+    
+  - `io_lib:format/3` and `io_lib:bformat/3` with option `chars_limit` could crash or return wrong output for `~ts`  arguments containing invalid UTF-8. Invalid bytes are now handled as Latin-1, as when `chars_limit` is not given.
+  - `string:take/3,4` could return an internal error tuple as part of its result when given a list containing a binary with invalid UTF-8. A `badarg` exception is now raised instead.
+
+  Own Id: OTP-20564 Aux Id: [PR-12193]
+
+[PR-11908]: https://github.com/erlang/otp/pull/11908
+[GH-11889]: https://github.com/erlang/otp/issues/11889
+[PR-11898]: https://github.com/erlang/otp/pull/11898
+[GH-8513]: https://github.com/erlang/otp/issues/8513
+[PR-11220]: https://github.com/erlang/otp/pull/11220
+[GH-12116]: https://github.com/erlang/otp/issues/12116
+[PR-12142]: https://github.com/erlang/otp/pull/12142
+[PR-12193]: https://github.com/erlang/otp/pull/12193
+
+## STDLIB 7.3.0.3
+
+### Fixed Bugs and Malfunctions
+
+- When `beam_lib` returns an error tuple, the filename in the information tuple is now a list of characters instead of an atom.
+  
+  Example:
+  
+  ```
+  1> beam_lib:chunks(code:which(lists), ["nope"]).
+  {error,beam_lib,
+         {missing_chunk,".../git/otp/lib/stdlib/ebin/lists.beam",
+                        "nope"}}
+  ```
+  
+  The reason for this change is that a long file name is not guaranteed to fit in an atom. Applications or tools that do deep inspection of the `beam_lib` errors (not recommended) will need to be updated.
+
+  *** POTENTIAL INCOMPATIBILITY ***
+
+  Own Id: OTP-20118 Aux Id: [PR-11167], ERIERL-1361
+
+[PR-11167]: https://github.com/erlang/otp/pull/11167
+
+## STDLIB 7.3.0.2
+
+### Fixed Bugs and Malfunctions
+
+- Fixed a bug in `unicode_util:gc/1` where the grapheme cluster   segmentation of `$\r` (not followed by `$\n`) would decompose binary continuations into mixed chardata. This caused `string:trim/3` (and `string:chomp/1`) to return incorrect results or crash when trimming strings containing binaries followed by another list element.
+
+  Own Id: OTP-20296 Aux Id: [GH-11380], [PR-11464]
+
+- When compiling a module with a triple-quoted string with escape sequences and a chunk boundary happened to fall just after an escape character, that character was not passed to the reentrancy continuation, so the scanner interpreted the following characters as not an escape sequence.
+  
+  This bug has now been fixed.
+
+  Own Id: OTP-20320 Aux Id: [GH-11423], [PR-11505]
+
+- `uri_string:parse/1` now rejects URIs with an unreasonably long port component (more than 5 digits) instead of attempting to convert an arbitrarily large digit string to an integer.
+
+  Own Id: OTP-20344 Aux Id: [PR-11538]
+
+[GH-11380]: https://github.com/erlang/otp/issues/11380
+[PR-11464]: https://github.com/erlang/otp/pull/11464
+[GH-11423]: https://github.com/erlang/otp/issues/11423
+[PR-11505]: https://github.com/erlang/otp/pull/11505
+[PR-11538]: https://github.com/erlang/otp/pull/11538
+
+## STDLIB 7.3.0.1
+
+### Fixed Bugs and Malfunctions
+
+- Fixed a bug where zip:unzip/1,2 and zip:extract/1,2 were vulnerable to a relative path traversal attack. A crafted zip archive containing entry names such as ../x/y could have caused files to be written outside the intended extraction directory.
+  
+  Thanks to Jonatan Männchen and Zhang Delong for finding and responsibly disclosing this vulnerability to the Erlang/OTP project.
+
+  Own Id: OTP-20143 Aux Id: [CVE-2026-47078], [PR-11386]
+
+[CVE-2026-47078]: https://nvd.nist.gov/vuln/detail/2026-47078
+[PR-11386]: https://github.com/erlang/otp/pull/11386
+
 ## STDLIB 7.3
 
 ### Fixed Bugs and Malfunctions
@@ -779,6 +1543,59 @@ This document describes the changes made to the STDLIB application.
 [PR-9670]: https://github.com/erlang/otp/pull/9670
 [PR-9705]: https://github.com/erlang/otp/pull/9705
 [PR-9680]: https://github.com/erlang/otp/pull/9680
+
+## STDLIB 6.2.2.6
+
+### Fixed Bugs and Malfunctions
+
+- Fix race between `ets:delete/1` and exiting process auto unfixing the table. Could cause emulator crash.
+
+  Own Id: OTP-20462 Aux Id: ERIERL-1338, [PR-11908]
+
+- A bug occurred in the auto-repair when opening dets has been fixed.
+
+  Own Id: OTP-20527 Aux Id: [GH-8513], [PR-11220]
+
+[PR-11908]: https://github.com/erlang/otp/pull/11908
+[GH-8513]: https://github.com/erlang/otp/issues/8513
+[PR-11220]: https://github.com/erlang/otp/pull/11220
+
+## STDLIB 6.2.2.5
+
+### Fixed Bugs and Malfunctions
+
+- Fixed a bug in `unicode_util:gc/1` where the grapheme cluster   segmentation of `$\r` (not followed by `$\n`) would decompose binary continuations into mixed chardata. This caused `string:trim/3` (and `string:chomp/1`) to return incorrect results or crash when trimming strings containing binaries followed by another list element.
+
+  Own Id: OTP-20296 Aux Id: [GH-11380], [PR-11464]
+
+- When compiling a module with a triple-quoted string with escape sequences and a chunk boundary happened to fall just after an escape character, that character was not passed to the reentrancy continuation, so the scanner interpreted the following characters as not an escape sequence.
+  
+  This bug has now been fixed.
+
+  Own Id: OTP-20320 Aux Id: [GH-11423], [PR-11505]
+
+- `uri_string:parse/1` now rejects URIs with an unreasonably long port component (more than 5 digits) instead of attempting to convert an arbitrarily large digit string to an integer.
+
+  Own Id: OTP-20344 Aux Id: [PR-11538]
+
+[GH-11380]: https://github.com/erlang/otp/issues/11380
+[PR-11464]: https://github.com/erlang/otp/pull/11464
+[GH-11423]: https://github.com/erlang/otp/issues/11423
+[PR-11505]: https://github.com/erlang/otp/pull/11505
+[PR-11538]: https://github.com/erlang/otp/pull/11538
+
+## STDLIB 6.2.2.4
+
+### Fixed Bugs and Malfunctions
+
+- Fixed a bug where zip:unzip/1,2 and zip:extract/1,2 were vulnerable to a relative path traversal attack. A crafted zip archive containing entry names such as ../x/y could have caused files to be written outside the intended extraction directory.
+  
+  Thanks to Jonatan Männchen and Zhang Delong for finding and responsibly disclosing this vulnerability to the Erlang/OTP project.
+
+  Own Id: OTP-20143 Aux Id: [CVE-2026-47078], [PR-11386]
+
+[CVE-2026-47078]: https://nvd.nist.gov/vuln/detail/2026-47078
+[PR-11386]: https://github.com/erlang/otp/pull/11386
 
 ## STDLIB 6.2.2.3
 

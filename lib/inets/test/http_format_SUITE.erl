@@ -3,7 +3,7 @@
 %%
 %% SPDX-License-Identifier: Apache-2.0
 %%
-%% Copyright Ericsson AB 2004-2025. All Rights Reserved.
+%% Copyright Ericsson AB 2004-2026. All Rights Reserved.
 %%
 %% Licensed under the Apache License, Version 2.0 (the "License");
 %% you may not use this file except in compliance with the License.
@@ -32,7 +32,8 @@
 all() -> 
     [{group, chunk}, http_response, http_request,
      validate_request_line, {group, script}, is_absolut_uri,
-     convert_netscapecookie_date, check_content_length_encoding].
+     convert_netscapecookie_date, check_content_length_encoding,
+     header_serializer_ctl_sanitation].
 
 groups() -> 
     [{script, [], [esi_parse_headers, cgi_parse_headers]},
@@ -293,7 +294,7 @@ chunk_max_bodysize(Config) when is_list(Config) ->
 			  ?HTTP_MAX_BODY_SIZE, ?HTTP_MAX_HEADER_SIZE),
     
     %% Too long body
-    {error,{body_too_big, {max, 10}}} = 
+    {error,{body_too_long, {max, 10}}} =
 	 (catch http_chunk:decode(list_to_binary(ChunkedBody),
 				  10, ?HTTP_MAX_HEADER_SIZE)).
 
@@ -455,48 +456,80 @@ validate_request_line() ->
      " and protocol version."}].
 validate_request_line(Config) when is_list(Config) ->
 
-    %% HTTP/0.9 not supported
-    {error, {bad_version, "HTTP/0.9"}} = 
-	httpd_request:validate("GET", "http://www.erlang/org", "HTTP/0.9"),
-    {error, {bad_version, "HTTP/0.9"}} =
-	httpd_request:validate("HEAD", "http://www.erlang/org", "HTTP/0.9"),
-    {error, {bad_version, "HTTP/0.9"}} =
-	httpd_request:validate("TRACE", "http://www.erlang/org", "HTTP/0.9"),
-    {error, {bad_version, "HTTP/0.9"}} =
-	httpd_request:validate("POST", "http://www.erlang/org", "HTTP/0.9"),
+    Uri = "http://www.erlang/org",
 
-    %% HTTP/1.* 
-    {ok, "http://www.erlang/org"} = httpd_request:validate("HEAD", "http://www.erlang/org", 
-			       "HTTP/1.1"),
-    {ok, "http://www.erlang/org"} = httpd_request:validate("GET", "http://www.erlang/org", 
-			       "HTTP/1.1"),  
-    {ok, "http://www.erlang/org"} = httpd_request:validate("POST","http://www.erlang/org", 
-			       "HTTP/1.1"),
-    {ok, "http://www.erlang/org"} = httpd_request:validate("TRACE","http://www.erlang/org",
-                                                           "HTTP/1.1"),
-    {error, {not_supported, 
-	     {"FOOBAR", "http://www.erlang/org", "HTTP/1.1"}}} =
-	httpd_request:validate("FOOBAR", "http://www.erlang/org", 
-			       "HTTP/1.1"),
+    %% HTTP/0.9 not supported for any method
+    {error, {bad_version, "HTTP/0.9"}} =
+        httpd_request:validate("GET", Uri, "HTTP/0.9"),
+    {error, {bad_version, "HTTP/0.9"}} =
+        httpd_request:validate("HEAD", Uri, "HTTP/0.9"),
+    {error, {bad_version, "HTTP/0.9"}} =
+        httpd_request:validate("POST", Uri, "HTTP/0.9"),
+    {error, {bad_version, "HTTP/0.9"}} =
+        httpd_request:validate("PUT", Uri, "HTTP/0.9"),
+    {error, {bad_version, "HTTP/0.9"}} =
+        httpd_request:validate("DELETE", Uri, "HTTP/0.9"),
+    {error, {bad_version, "HTTP/0.9"}} =
+        httpd_request:validate("PATCH", Uri, "HTTP/0.9"),
+    {error, {bad_version, "HTTP/0.9"}} =
+        httpd_request:validate("OPTIONS", Uri, "HTTP/0.9"),
+    {error, {bad_version, "HTTP/0.9"}} =
+        httpd_request:validate("TRACE", Uri, "HTTP/0.9"),
+
+    %% All standard methods accepted on HTTP/1.1
+    {ok, Uri} = httpd_request:validate("HEAD", Uri, "HTTP/1.1"),
+    {ok, Uri} = httpd_request:validate("GET", Uri, "HTTP/1.1"),
+    {ok, Uri} = httpd_request:validate("POST", Uri, "HTTP/1.1"),
+    {ok, Uri} = httpd_request:validate("PUT", Uri, "HTTP/1.1"),
+    {ok, Uri} = httpd_request:validate("DELETE", Uri, "HTTP/1.1"),
+    {ok, Uri} = httpd_request:validate("PATCH", Uri, "HTTP/1.1"),
+    {ok, Uri} = httpd_request:validate("OPTIONS", Uri, "HTTP/1.1"),
+    {ok, Uri} = httpd_request:validate("TRACE", Uri, "HTTP/1.1"),
+
+    %% All standard methods (except TRACE) accepted on HTTP/1.0
+    {ok, Uri} = httpd_request:validate("HEAD", Uri, "HTTP/1.0"),
+    {ok, Uri} = httpd_request:validate("GET", Uri, "HTTP/1.0"),
+    {ok, Uri} = httpd_request:validate("POST", Uri, "HTTP/1.0"),
+    {ok, Uri} = httpd_request:validate("PUT", Uri, "HTTP/1.0"),
+    {ok, Uri} = httpd_request:validate("DELETE", Uri, "HTTP/1.0"),
+    {ok, Uri} = httpd_request:validate("PATCH", Uri, "HTTP/1.0"),
+    {ok, Uri} = httpd_request:validate("OPTIONS", Uri, "HTTP/1.0"),
+    %% TRACE requires HTTP/1.1+
+    {error, {not_supported, {"TRACE", Uri, "HTTP/1.0"}}} =
+        httpd_request:validate("TRACE", Uri, "HTTP/1.0"),
+
+    %% OPTIONS with asterisk-form URI (RFC 9110 Section 7.1)
+    {ok, "*"} = httpd_request:validate("OPTIONS", "*", "HTTP/1.1"),
+
+    %% Unknown method rejected
+    {error, {not_supported,
+             {"FOOBAR", Uri, "HTTP/1.1"}}} =
+        httpd_request:validate("FOOBAR", Uri, "HTTP/1.1"),
+
     %%% Will work after normalization
-    Uri = "http://127.0.0.1:8888/../../../../../etc/passwd",
-    {ok, "http://127.0.0.1:8888/etc/passwd"} = httpd_request:validate("GET", Uri, "HTTP/1.1"),
+    TraversalUri = "http://127.0.0.1:8888/../../../../../etc/passwd",
+    {ok, "http://127.0.0.1:8888/etc/passwd"} =
+        httpd_request:validate("GET", TraversalUri, "HTTP/1.1"),
 
-    Uri2 = 
-	"http://127.0.0.1:8888/././././././../../../../../etc/passwd",
-    {ok, "http://127.0.0.1:8888/etc/passwd"} = httpd_request:validate("GET", Uri2, "HTTP/1.1"),
+    TraversalUri2 =
+        "http://127.0.0.1:8888/././././././../../../../../etc/passwd",
+    {ok, "http://127.0.0.1:8888/etc/passwd"} =
+        httpd_request:validate("GET", TraversalUri2, "HTTP/1.1"),
 
-    HexUri = "http://127.0.0.1:8888/%2e%2e/%2e%2e/%2e%2e/" 
-	"home/foobar/test.html",
-    {ok, "http://127.0.0.1:8888/home/foobar/test.html"}  = httpd_request:validate("GET", HexUri, "HTTP/1.1"),
+    HexUri = "http://127.0.0.1:8888/%2e%2e/%2e%2e/%2e%2e/"
+        "home/foobar/test.html",
+    {ok, "http://127.0.0.1:8888/home/foobar/test.html"} =
+        httpd_request:validate("GET", HexUri, "HTTP/1.1"),
 
-    NewUri = 
-	"http://127.0.0.1:8888/foobar/../../../home/foobar/test.html",
-    {ok,"http://127.0.0.1:8888/home/foobar/test.html"} = httpd_request:validate("GET", NewUri, "HTTP/1.1"),
-    
-    Uri1 = 
-	"http://127.0.0.1:8888/../home/foobar/test.html",
-    {ok,"http://127.0.0.1:8888/home/foobar/test.html"}  = httpd_request:validate("GET", Uri1, "HTTP/1.1").
+    NewUri =
+        "http://127.0.0.1:8888/foobar/../../../home/foobar/test.html",
+    {ok, "http://127.0.0.1:8888/home/foobar/test.html"} =
+        httpd_request:validate("GET", NewUri, "HTTP/1.1"),
+
+    Uri1 =
+        "http://127.0.0.1:8888/../home/foobar/test.html",
+    {ok, "http://127.0.0.1:8888/home/foobar/test.html"} =
+        httpd_request:validate("GET", Uri1, "HTTP/1.1").
 
 %%-------------------------------------------------------------------------
 check_content_length_encoding() ->
@@ -511,6 +544,65 @@ check_content_length_encoding(Config) when is_list(Config) ->
     %% Check that content-length=0 is handled correctly.
     Header2 = http_request:http_headers(#http_request_h{'content-length'="0"}),
     true = (string:str(Header2, "content-length: 0\r\n") > 0).
+
+%%-------------------------------------------------------------------------
+header_serializer_ctl_sanitation() ->
+    [{doc, "Test that every header serialization choke point replaces CR, "
+      "LF and NUL in field names and values with SP, so no value can "
+      "inject extra header lines or split the message (RFC 9110 5.5)."}].
+header_serializer_ctl_sanitation(Config) when is_list(Config) ->
+    ct:comment("CR/LF/NUL at every serializer"),
+
+    %% Expect one SP per replaced octet - two for a CRLF pair.
+    Injected = "legit\r\nX-Injected: evil",
+
+    %% Server side: httpd_custom:httpify/1
+    {true, "X-Test: legit  X-Injected: evil\r\n"} =
+        httpd_custom:response_header({"x-test", Injected}),
+    {true, "X-Nul: a b\r\n"} =
+        httpd_custom:response_header({"x-nul", "a\0b"}),
+    {true, "X-Bad  x-Injected: v\r\n"} =
+        httpd_custom:response_header({"x-bad\r\nx-injected", "v"}),
+    %% Clean values are untouched.
+    {true, "Content-Type: text/html\r\n"} =
+        httpd_custom:response_header({"content-type", "text/html"}),
+
+    %% Chunked trailers
+    <<"0\r\nWarning:199 x  X-Injected: evil\r\n\r\n\r\n">> =
+        http_chunk:encode_last([{"Warning", "199 x\r\nX-Injected: evil"}]),
+    <<"0\r\nWarning:a b\r\n\r\n\r\n">> =
+        http_chunk:encode_last([{"Warning", "a\0b"}]),
+
+    %% Client side: http_request:mk_key_value_str/2
+    Bare = #http_request_h{connection = undefined,
+                           'content-length' = undefined},
+    "x-custom: legit  X-Injected: evil\r\n" =
+        http_request:http_headers(Bare#http_request_h{
+                                    other = [{"x-custom", Injected}]}),
+    "referer: http://x  X-Injected: evil\r\n" =
+        http_request:http_headers(
+          Bare#http_request_h{referer = "http://x\r\nX-Injected: evil"}),
+    "x-bad  X-Injected: v\r\n" =
+        http_request:http_headers(Bare#http_request_h{
+                                    other = [{"x-bad\r\nX-Injected", "v"}]}),
+    "x-custom: a b\r\n" =
+        http_request:http_headers(Bare#http_request_h{
+                                    other = [{"x-custom", "a\0b"}]}),
+    "x-custom: a  X-Injected: evil\r\n" =
+        http_request:http_headers(
+          Bare#http_request_h{other = [{"x-custom",
+                                        <<"a\r\nX-Injected: evil">>}]}),
+    "x-custom: plain value\r\n" =
+        http_request:http_headers(Bare#http_request_h{
+                                    other = [{"x-custom", "plain value"}]}),
+
+    %% The helper: same iodata shape out, same length
+    "a   b" = http_util:strip_ctl_chars("a\r\n\0b"),
+    <<"a   b">> = http_util:strip_ctl_chars(<<"a\r\n\0b">>),
+    <<"a   b">> = iolist_to_binary(
+                    http_util:strip_ctl_chars(["a", <<"\r\n">>, [0, $b]])),
+    "   " = http_util:strip_ctl_chars("\r\n\0"),
+    "untouched" = http_util:strip_ctl_chars("untouched").
 
 %%-------------------------------------------------------------------------
 esi_parse_headers() ->

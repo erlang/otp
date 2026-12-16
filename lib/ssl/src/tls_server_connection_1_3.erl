@@ -85,7 +85,7 @@
          callback_mode/0,
          terminate/3,
          code_change/4,
-         format_status/2]).
+         format_status/1]).
 
 %% gen_statem state functions
 -export([config_error/3,
@@ -126,8 +126,8 @@ init([?SERVER_ROLE, Sender, Tab, Host, Port, Socket, Options,  User, CbInfo]) ->
 terminate(Reason, StateName, State) ->
     ssl_gen_statem:terminate(Reason, StateName, State).
 
-format_status(Type, Data) ->
-    ssl_gen_statem:format_status(Type, Data).
+format_status(Data) ->
+    ssl_gen_statem:format_status(Data).
 
 code_change(_OldVsn, StateName, State, _) ->
     {ok, StateName, State}.
@@ -171,7 +171,14 @@ user_hello({call, From}, {handshake_continue, NewOptions, Timeout},
            #state{handshake_env = #handshake_env{continue_status = {pause, ClientVersions}},
                   ssl_options = Options0} = State0) ->
     try ssl_config:update_options(NewOptions, ?SERVER_ROLE, Options0) of
-        Options = #{versions := Versions} ->
+        Options0Resolved = #{versions := Versions} ->
+            %% If the continue step tightens client-auth
+            %% (verify_none -> verify_peer, or fail_if_no_peer_cert
+            %% false -> true), mark the resolved options so a lax-origin
+            %% ticket is declined by session_resumption/2 under the new
+            %% policy (full handshake re-runs the client-cert check).
+            Options = tls_dtls_gen_connection:mark_auth_tightened(
+                        Options0, Options0Resolved, State0),
             State1 = ssl_gen_statem:ssl_config(Options, ?SERVER_ROLE, State0),
             #state{handshake_env = HsEnv0} = State1,
             HsEnv = HsEnv0#handshake_env{continue_status = continue},
@@ -240,6 +247,9 @@ start(internal, #client_hello{} = Hello,
 start(internal, #client_hello{}, State0) -> %% Missing mandantory TLS-1.3 extensions,
     %% so it is a previous version hello.
     ssl_gen_statem:handle_own_alert(?ALERT_REC(?FATAL, ?PROTOCOL_VERSION), ?STATE(start), State0);
+start(internal, {protocol_record, #ssl_tls{type = ?APPLICATION_DATA, early_data = false}}, State) ->
+    Alert = ?ALERT_REC(?FATAL, ?UNEXPECTED_MESSAGE, none_early_application_data_before_handshake),
+    ssl_gen_statem:handle_own_alert(Alert, ?STATE(start), State);
 start(info, Msg, State) ->
     tls_gen_connection:gen_info(Msg, ?STATE(start), State);
 start(Type, Msg, State) ->
@@ -265,6 +275,10 @@ negotiated(internal, {start_handshake, _} = Message, State0) ->
             State = ssl_record:step_encryption_state_write(State2),
             {next_state, NextState, State, []}
     end;
+negotiated(internal, {protocol_record, #ssl_tls{type = ?APPLICATION_DATA, early_data = false}},
+           State) ->
+    Alert = ?ALERT_REC(?FATAL, ?UNEXPECTED_MESSAGE, none_early_application_data_before_handshake),
+    ssl_gen_statem:handle_own_alert(Alert, ?STATE(negotiated), State);
 negotiated(info, Msg, State) ->
     tls_gen_connection:gen_info(Msg, ?STATE(negotiated), State);
 negotiated(Type, Msg, State) ->
@@ -275,6 +289,10 @@ negotiated(Type, Msg, State) ->
                 {start, timeout()} | term(), #state{}) ->
           gen_statem:state_function_result().
 %%--------------------------------------------------------------------
+wait_cert(internal, {protocol_record, #ssl_tls{type = ?APPLICATION_DATA}}, State) ->
+    Alert = ?ALERT_REC(?FATAL, ?UNEXPECTED_MESSAGE,
+                       application_data_before_handshake_or_intervened_in_post_handshake_auth),
+    ssl_gen_statem:handle_own_alert(Alert, ?STATE(wait_cert), State);
 wait_cert(Type, Msg, State) ->
     tls_gen_connection_1_3:wait_cert(Type, Msg, State).
 
@@ -296,6 +314,10 @@ wait_cv(internal,
         {Ref, {#alert{} = Alert, AState}} ->
             ssl_gen_statem:handle_own_alert(Alert, ?STATE(wait_cv), AState)
     end;
+wait_cv(internal, {protocol_record, #ssl_tls{type = ?APPLICATION_DATA}}, State) ->
+    Alert = ?ALERT_REC(?FATAL, ?UNEXPECTED_MESSAGE,
+                       application_data_before_handshake_or_intervened_in_post_handshake_auth),
+    ssl_gen_statem:handle_own_alert(Alert, ?STATE(wait_cv), State);
 wait_cv(Type, Msg, State) ->
     tls_gen_connection_1_3:wait_cv(Type, Msg, State).
 
@@ -331,6 +353,10 @@ wait_finished(internal,
         {Ref, #alert{} = Alert} ->
             ssl_gen_statem:handle_own_alert(Alert, ?STATE(wait_finished), State0)
     end;
+wait_finished(internal, {protocol_record, #ssl_tls{type = ?APPLICATION_DATA}}, State) ->
+    Alert = ?ALERT_REC(?FATAL, ?UNEXPECTED_MESSAGE,
+                       application_data_before_handshake_or_intervened_in_post_handshake_auth),
+    ssl_gen_statem:handle_own_alert(Alert, ?STATE(wait_finished), State);
 wait_finished(info, Msg, State) ->
     tls_gen_connection:gen_info(Msg, ?STATE(wait_finished), State);
 wait_finished(Type, Msg, State) ->
@@ -357,6 +383,9 @@ wait_eoed(internal, #end_of_early_data{}, #state{handshake_env = HsEnv0} = State
             ssl_gen_statem:handle_own_alert(?ALERT_REC(?FATAL, ?INTERNAL_ERROR, Reason),
                                             wait_eoed, State0)
     end;
+wait_eoed(internal, {protocol_record, #ssl_tls{type = ?APPLICATION_DATA, early_data = false}}, State) ->
+    Alert = ?ALERT_REC(?FATAL, ?UNEXPECTED_MESSAGE, none_early_application_data_before_handshake),
+    ssl_gen_statem:handle_own_alert(Alert, ?STATE(wait_eoed), State);
 wait_eoed(info, Msg, State) ->
     tls_gen_connection:gen_info(Msg, ?STATE(wait_eoed), State);
 wait_eoed(Type, Msg, State) ->
@@ -421,8 +450,7 @@ do_handle_client_hello(#client_hello{cipher_suites = ClientCiphers,
         ClientALPN0 = maps:get(alpn, Extensions, undefined),
         ClientALPN = ssl_handshake:decode_alpn(ClientALPN0),
 
-        ClientSignAlgs = tls_handshake_1_3:get_signature_scheme_list(
-                           maps:get(signature_algs, Extensions, undefined)),
+        ClientSignAlgs = Maybe(tls_handshake_1_3:get_client_signatures(Extensions)),
         ClientSignAlgsCert = tls_handshake_1_3:get_signature_scheme_list(
                                maps:get(signature_algs_cert, Extensions, undefined)),
                CertAuths = tls_handshake_1_3:get_certificate_authorities(maps:get(certificate_authorities,
@@ -438,14 +466,15 @@ do_handle_client_hello(#client_hello{cipher_suites = ClientCiphers,
         %% cipher suite, an (EC)DHE group and key share for key establishment,
         %% and a signature algorithm/certificate pair to authenticate itself to
         %% the client.
-        Cipher = Maybe(select_cipher_suite(HonorCipherOrder, ClientCiphers, ServerCiphers)),
+        Cipher = Maybe(select_cipher_suite(HonorCipherOrder, ClientCiphers,
+                                           ServerCiphers, State1)),
         Groups = Maybe(tls_handshake_1_3:select_common_groups(ServerGroups, ClientGroups)),
         Maybe(validate_client_key_share(ClientGroups,
                                         ClientShares#key_share_client_hello.client_shares)),
         CertKeyPairs = ssl_certificate:available_cert_key_pairs(CertKeyAlts, ?TLS_1_3),
         #session{sign_alg = ProtocolSignAlg} = Session =
             Maybe(select_server_cert_key_pair(Session0, CertKeyPairs, ClientSignAlgs,
-                                              ClientSignAlgsCert, CertAuths, State0,
+                                              ClientSignAlgsCert, CertAuths, State1,
                                               undefined)),
 
         %% Select client public key. If no public key found in ClientShares or
@@ -454,8 +483,19 @@ do_handle_client_hello(#client_hello{cipher_suites = ClientCiphers,
         %% contain sufficient information.
         {Group, ClientPubKey} = select_client_public_key(Groups, ClientShares),
 
-        %% Generate server_share
-        KeyShare = generate_server_share(Group, ClientPubKey),
+        %% Generate server_share.  When the client offered the
+        %% selected group in supported_groups but sent no usable
+        %% key_share for it, ClientPubKey is 'no_suitable_key' and a
+        %% HelloRetryRequest is sent below. The HelloRetryRequest only
+        %% needs the selected group, so a minimal key_share carrying
+        %% just the group is sufficient in that case.
+        KeyShare = case ClientPubKey of
+                       no_suitable_key ->
+                           #key_share_server_hello{
+                              server_share = #key_share_entry{group = Group}};
+                       _ ->
+                           generate_server_share(Group, ClientPubKey)
+                   end,
 
         State2 = case maps:get(max_frag_enum, Extensions, undefined) of
                       MaxFragEnum when is_record(MaxFragEnum, max_frag_enum) ->
@@ -586,7 +626,12 @@ send_hello_flight({start_handshake, PSK0},
 
 validate_cookie(_Cookie, #state{ssl_options = #{cookie := false}}) ->
     ok;
+validate_cookie(undefined, #state{ssl_options = #{cookie := true},
+                                  protocol_specific = #{hello_retry := true}}) ->
+    %% Post-HRR: client MUST include cookie (RFC 8446 Section 4.2.2)
+    {error, ?ALERT_REC(?FATAL, ?ILLEGAL_PARAMETER, missing_cookie)};
 validate_cookie(undefined, #state{ssl_options = #{cookie := true}}) ->
+    %% First ClientHello: no cookie expected yet
     ok;
 validate_cookie(#cookie{cookie = Cookie0}, #state{ssl_options = #{cookie := true},
                                                   handshake_env =
@@ -607,6 +652,15 @@ validate_cookie(_,_) ->
 session_resumption({#state{ssl_options = #{session_tickets := disabled}} = State,
                     negotiated}, _) ->
     {ok, {State, negotiated, undefined}}; % Resumption prohibited
+%%  This connection tightened its client-auth policy at runtime
+%% (handshake_continue/3 or an sni_fun/sni_hosts config swap). A PSK
+%% resumption skips the CertificateRequest, so decline it and fall through
+%% to a full handshake that re-runs the client-cert check under the new
+%% policy. Per-connection; steady-state connections never hit this.
+session_resumption({#state{ssl_options =
+                               #{internal_auth_tightened := true}} = State,
+                    negotiated}, _) ->
+    {ok, {State, negotiated, undefined}};
 session_resumption({#state{ssl_options = #{session_tickets := Tickets}} = State,
                     negotiated}, undefined = PSK)
   when Tickets =/= disabled ->
@@ -665,27 +719,50 @@ maybe_send_session_ticket(State, 0) ->
     State;
 maybe_send_session_ticket(#state{connection_states = ConnectionStates,
                                  static_env = #static_env{trackers = Trackers,
-                                                          protocol_cb = Connection}
-                                } = State0, N) ->
+                                                          protocol_cb = Connection}}
+                          = State0, N) ->
     Tracker = proplists:get_value(session_tickets_tracker, Trackers),
     #{security_parameters := SecParamsR} =
         ssl_record:current_connection_state(ConnectionStates, read),
     #security_parameters{prf_algorithm = HKDF,
                          resumption_master_secret = RMS} = SecParamsR,
-    Ticket = new_session_ticket(Tracker, HKDF, RMS, State0),
-    {State, _} = Connection:send_handshake(Ticket, State0),
-    maybe_send_session_ticket(State, N - 1).
+    case new_session_ticket(Tracker, HKDF, RMS, State0) of
+        no_ticket -> %% Continuous restarts of ticket handler (unlikely scenario)
+            State0;
+        Ticket ->
+            {State, _} = Connection:send_handshake(Ticket, State0),
+            maybe_send_session_ticket(State, N - 1)
+    end.
 
 new_session_ticket(Tracker, HKDF, RMS,
                    #state{ssl_options = #{session_tickets := stateful_with_cert},
+                          handshake_env =
+                              #handshake_env{sni_hostname = SNIHostname,
+                                             sni_guided_cert_selection =
+                                                 SNIGuided},
                           session = #session{peer_certificate = PeerCert}}) ->
-    tls_server_session_ticket:new(Tracker, HKDF, RMS, PeerCert);
+    tls_server_session_ticket:new(Tracker, HKDF, RMS, PeerCert, SNIHostname,
+                                  SNIGuided);
 new_session_ticket(Tracker, HKDF, RMS,
                    #state{ssl_options = #{session_tickets := stateless_with_cert},
+                          handshake_env =
+                              #handshake_env{sni_hostname = SNIHostname,
+                                             sni_guided_cert_selection =
+                                                 SNIGuided},
                           session = #session{peer_certificate = PeerCert}}) ->
-    tls_server_session_ticket:new(Tracker, HKDF, RMS, PeerCert);
-new_session_ticket(Tracker, HKDF, RMS, _) ->
-    tls_server_session_ticket:new(Tracker, HKDF, RMS, undefined).
+    tls_server_session_ticket:new(Tracker, HKDF, RMS, PeerCert, SNIHostname,
+                                  SNIGuided);
+new_session_ticket(Tracker, HKDF, RMS,
+                   #state{handshake_env =
+                              #handshake_env{sni_hostname = SNIHostname,
+                                             sni_guided_cert_selection =
+                                                 SNIGuided}}) ->
+    %% Plain stateful/stateless: no peer certificate is stored, but the
+    %% establishing SNI and sni_guided flag are still bound so an
+    %% SNI-guided connection's ticket is gated on SNI (the trust
+    %% boundary is the per-host config, not the stored client cert).
+    tls_server_session_ticket:new(Tracker, HKDF, RMS, undefined, SNIHostname,
+                                  SNIGuided).
 
 select_server_cert_key_pair(_,[], _,_,_,_, #session{}=Session) ->
     %% Conformant Cert-Key pair with advertised signature algorithm is
@@ -867,7 +944,12 @@ send_hello_retry_request(#state{connection_states = ConnectionStates0,
     %% Update handshake history
     State5 = tls_handshake_1_3:replace_ch1_with_message_hash(State4),
 
-    {ok, {State5, start}};
+    %% Mark that HRR was sent so validate_cookie/2 can enforce
+    %% mandatory cookie in the second ClientHello (RFC 8446 Section 4.2.2)
+    PS = State5#state.protocol_specific,
+    State6 = State5#state{protocol_specific = PS#{hello_retry => true}},
+
+    {ok, {State6, start}};
 send_hello_retry_request(State0, _, _, _) ->
     %% Suitable key found.
     {ok, {State0, negotiated}}.
@@ -957,6 +1039,22 @@ validate_client_key_share([Group | ClientGroups],
     validate_client_key_share(ClientGroups, ClientShares);
 validate_client_key_share([_|ClientGroups], [_|_] = ClientShares) ->
     validate_client_key_share(ClientGroups, ClientShares).
+
+%% RFC 8446 4.1.2/4.1.4: on the post-HelloRetryRequest ClientHello the
+%% server MUST keep the cipher suite it selected in the HRR; otherwise it
+%% MUST abort with "illegal_parameter". 
+select_cipher_suite(_HonorOrder, ClientCiphers, _ServerCiphers,
+                    #state{protocol_specific = #{hello_retry := true},
+                           session = #session{cipher_suite = HRRCipher}}) ->
+    case lists:member(HRRCipher, ClientCiphers) of
+        true ->
+            {ok, HRRCipher};
+        false ->
+            {error, ?ALERT_REC(?FATAL, ?ILLEGAL_PARAMETER,
+                               cipher_suite_changed_in_second_client_hello)}
+    end;
+select_cipher_suite(HonorOrder, ClientCiphers, ServerCiphers, _State) ->
+    select_cipher_suite(HonorOrder, ClientCiphers, ServerCiphers).
 
 select_cipher_suite(_, [], _) ->
     {error, ?ALERT_REC(?FATAL, ?INSUFFICIENT_SECURITY, no_suitable_cipher)};

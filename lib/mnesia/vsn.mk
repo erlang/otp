@@ -1,4 +1,4 @@
-MNESIA_VSN = 4.25.2
+MNESIA_VSN = 4.28
 
 # %CopyrightBegin%
 #

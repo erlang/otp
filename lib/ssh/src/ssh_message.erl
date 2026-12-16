@@ -39,6 +39,7 @@
          ssh2_pubkey_encode/1,
          ssh2_privkey_decode2/1,
          oid2ssh_curvename/1,
+         oid2ssh_curve_algo/1,
          ssh_curvename2oid/1,
          %% experimental:
          ssh2_privkey_encode/1
@@ -570,28 +571,35 @@ decode(<<"ecdh",?BYTE(?SSH_MSG_KEX_ECDH_REPLY),
                               {ecdh_point_too_large, QLen, ?MAX_ECDH_POINT_SIZE},
                               {ecdh_signature_too_large, SLen, ?MAX_SIGNATURE_SIZE}])});
 
-decode(<<"mlkem",?BYTE(?SSH_MSG_KEX_HYBRID_INIT), ?DEC_BIN(C_init, CLen)>>)
-  when CLen =:= ?MLKEM768_INIT_SIZE->
-    #ssh_msg_kex_hybrid_init{c_init = C_init};
-%% Reject invalid ML-KEM messages with proper error
-decode(<<"mlkem", ?BYTE(?SSH_MSG_KEX_HYBRID_INIT), ?DEC_BIN(_, CLen)>>) ->
-    throw({error, {mlkem_init_invalid_size, CLen, ?MLKEM768_INIT_SIZE}});
+decode(<<"mlkem768x25519", ?BYTE(?SSH_MSG_KEX_HYBRID_INIT),
+         ?DEC_BIN(C_init, CLen)>>) ->
+    decode_hybrid_init(C_init, CLen, [?MLKEM768_INIT_SIZE]);
+decode(<<"mlkem768x25519", ?BYTE(?SSH_MSG_KEX_HYBRID_REPLY),
+         ?DEC_BIN(Key, KLen), ?DEC_BIN(S_reply, SLen), ?DEC_BIN(Sig, SigLen)>>) ->
+    decode_hybrid_reply(Key, KLen, S_reply, SLen, Sig, SigLen,
+                        [?MLKEM768_REPLY_SIZE]);
 
-decode(<<"mlkem",?BYTE(?SSH_MSG_KEX_HYBRID_REPLY),
-         ?DEC_BIN(Key, KLen), ?DEC_BIN(S_reply, SLen), ?DEC_BIN(Sig, SigLen)>>)
-  when KLen =< ?MAX_HOST_KEY_SIZE,
-       SLen =:= ?MLKEM768_REPLY_SIZE,
-       SigLen =< ?MAX_SIGNATURE_SIZE ->
-    #ssh_msg_kex_hybrid_reply{public_host_key = ssh2_pubkey_decode(Key), s_reply = S_reply,
-                              h_sig = decode_signature(Sig)};
-decode(<<"mlkem",?BYTE(?SSH_MSG_KEX_HYBRID_REPLY),
-         ?DEC_BIN(_, _KLen), ?DEC_BIN(_, SLen), ?DEC_BIN(_, _SigLen)>>)
-  when SLen =/= ?MLKEM768_REPLY_SIZE ->
-    throw({error, {mlkem_reply_invalid_size, SLen, ?MLKEM768_REPLY_SIZE}});
-decode(<<"mlkem",?BYTE(?SSH_MSG_KEX_HYBRID_REPLY),
-         ?DEC_BIN(_, KLen), ?DEC_BIN(_, _SLen), ?DEC_BIN(_, SigLen)>>) ->
-    throw({error, size_error([{mlkem_host_key_too_large, KLen, ?MAX_HOST_KEY_SIZE},
-                              {mlkem_signature_too_large, SigLen, ?MAX_SIGNATURE_SIZE}])});
+decode(<<"mlkem768nistp256", ?BYTE(?SSH_MSG_KEX_HYBRID_INIT),
+         ?DEC_BIN(C_init, CLen)>>) ->
+    decode_hybrid_init(C_init, CLen,
+                       [?MLKEM768_PUBLICKEY_SIZE + ?NISTP256_COMPRESSED_PUBLICKEY_SIZE,
+                        ?MLKEM768_PUBLICKEY_SIZE + ?NISTP256_PUBLICKEY_SIZE]);
+decode(<<"mlkem768nistp256", ?BYTE(?SSH_MSG_KEX_HYBRID_REPLY),
+         ?DEC_BIN(Key, KLen), ?DEC_BIN(S_reply, SLen), ?DEC_BIN(Sig, SigLen)>>) ->
+    decode_hybrid_reply(Key, KLen, S_reply, SLen, Sig, SigLen,
+                        [?MLKEM768_CIPHERTEXT_SIZE + ?NISTP256_COMPRESSED_PUBLICKEY_SIZE,
+                         ?MLKEM768_CIPHERTEXT_SIZE + ?NISTP256_PUBLICKEY_SIZE]);
+
+decode(<<"mlkem1024nistp384", ?BYTE(?SSH_MSG_KEX_HYBRID_INIT),
+         ?DEC_BIN(C_init, CLen)>>) ->
+    decode_hybrid_init(C_init, CLen,
+                       [?MLKEM1024_PUBLICKEY_SIZE + ?NISTP384_COMPRESSED_PUBLICKEY_SIZE,
+                        ?MLKEM1024_PUBLICKEY_SIZE + ?NISTP384_PUBLICKEY_SIZE]);
+decode(<<"mlkem1024nistp384", ?BYTE(?SSH_MSG_KEX_HYBRID_REPLY),
+         ?DEC_BIN(Key, KLen), ?DEC_BIN(S_reply, SLen), ?DEC_BIN(Sig, SigLen)>>) ->
+    decode_hybrid_reply(Key, KLen, S_reply, SLen, Sig, SigLen,
+                        [?MLKEM1024_CIPHERTEXT_SIZE + ?NISTP384_COMPRESSED_PUBLICKEY_SIZE,
+                         ?MLKEM1024_CIPHERTEXT_SIZE + ?NISTP384_PUBLICKEY_SIZE]);
 
 decode(<<?SSH_MSG_SERVICE_REQUEST, ?DEC_BIN(Service, Len)>>)
   when Len =< ?MAX_SERVICE_NAME_SIZE ->
@@ -640,6 +648,25 @@ decode(<<?BYTE(?SSH_MSG_DEBUG), ?BYTE(_), ?DEC_BIN(_, MLen), ?DEC_BIN(_, LLen)>>
     throw({error, size_error([{debug_msg_too_large, MLen, ?MAX_DEBUG_MSG_SIZE},
                               {debug_lang_too_large, LLen, ?MAX_LANG_SIZE}])}).
 
+decode_hybrid_init(C_init, CLen, AllowedSizes) ->
+    case lists:member(CLen, AllowedSizes) of
+        true -> #ssh_msg_kex_hybrid_init{c_init = C_init};
+        false -> throw({error, {mlkem_init_invalid_size, CLen, AllowedSizes}})
+    end.
+
+decode_hybrid_reply(Key, KLen, S_reply, SLen, Sig, SigLen, AllowedSizes) ->
+    case lists:member(SLen, AllowedSizes) of
+        false ->
+            throw({error, {mlkem_reply_invalid_size, SLen, AllowedSizes}});
+        true when KLen =< ?MAX_HOST_KEY_SIZE, SigLen =< ?MAX_SIGNATURE_SIZE ->
+            #ssh_msg_kex_hybrid_reply{public_host_key = ssh2_pubkey_decode(Key),
+                                      s_reply = S_reply,
+                                      h_sig = decode_signature(Sig)};
+        true ->
+            throw({error, size_error([{mlkem_host_key_too_large, KLen, ?MAX_HOST_KEY_SIZE},
+                                      {mlkem_signature_too_large, SigLen, ?MAX_SIGNATURE_SIZE}])})
+    end.
+
 %%%================================================================
 %%%
 %%% Encode/decode ssh public/private keys
@@ -648,6 +675,16 @@ decode(<<?BYTE(?SSH_MSG_DEBUG), ?BYTE(_), ?DEC_BIN(_, MLen), ?DEC_BIN(_, LLen)>>
 %%%-------- public key --------
 ssh2_pubkey_encode(#'RSAPublicKey'{modulus = N, publicExponent = E}) ->
     <<?STRING(<<"ssh-rsa">>), ?Empint(E), ?Empint(N)>>;
+
+ssh2_pubkey_encode(#'ML-DSAPublicKey'{algorithm = mldsa44, key = Key})
+  when byte_size(Key) == 1312 ->
+    <<?STRING(<<"ssh-mldsa-44">>), ?Ebinary(Key)>>;
+ssh2_pubkey_encode(#'ML-DSAPublicKey'{algorithm = mldsa65, key = Key})
+  when byte_size(Key) == 1952 ->
+    <<?STRING(<<"ssh-mldsa-65">>), ?Ebinary(Key)>>;
+ssh2_pubkey_encode(#'ML-DSAPublicKey'{algorithm = mldsa87, key = Key})
+  when byte_size(Key) == 2592 ->
+    <<?STRING(<<"ssh-mldsa-87">>), ?Ebinary(Key)>>;
 
 ssh2_pubkey_encode({Y,  #'Dss-Parms'{p = P, q = Q, g = G}}) ->
     <<?STRING(<<"ssh-dss">>), ?Empint(P), ?Empint(Q), ?Empint(G), ?Empint(Y)>>;
@@ -674,7 +711,7 @@ ssh2_pubkey_encode({#'ECPoint'{point = Q}, {namedCurve,OID}}) ->
 
 %%%--------
 ssh2_pubkey_decode(KeyBlob) ->
-    {Key,_RestBlob} = ssh2_pubkey_decode2(KeyBlob),
+    {Key, <<>>} = ssh2_pubkey_decode2(KeyBlob),
     Key.
     
 ssh2_pubkey_decode2(<<?UINT32(7), "ssh-rsa",
@@ -684,6 +721,18 @@ ssh2_pubkey_decode2(<<?UINT32(7), "ssh-rsa",
     {#'RSAPublicKey'{modulus = N,
                      publicExponent = E
                     }, Rest};
+ssh2_pubkey_decode2(<<?UINT32(12), "ssh-mldsa-44",
+                      ?UINT32(1312), Key:1312/binary,
+                      Rest/binary>>) ->
+    {#'ML-DSAPublicKey'{algorithm = mldsa44, key = Key}, Rest};
+ssh2_pubkey_decode2(<<?UINT32(12), "ssh-mldsa-65",
+                      ?UINT32(1952), Key:1952/binary,
+                      Rest/binary>>) ->
+    {#'ML-DSAPublicKey'{algorithm = mldsa65, key = Key}, Rest};
+ssh2_pubkey_decode2(<<?UINT32(12), "ssh-mldsa-87",
+                      ?UINT32(2592), Key:2592/binary,
+                      Rest/binary>>) ->
+    {#'ML-DSAPublicKey'{algorithm = mldsa87, key = Key}, Rest};
 ssh2_pubkey_decode2(<<?UINT32(7), "ssh-dss",
                       ?DEC_INT(P, _PL),
                       ?DEC_INT(Q, _QL),
@@ -854,6 +903,12 @@ oid2ssh_curvename(?'secp256r1') -> {<<"ecdsa-sha2-nistp256">>, <<"nistp256">>};
 oid2ssh_curvename(?'secp384r1') -> {<<"ecdsa-sha2-nistp384">>, <<"nistp384">>};
 oid2ssh_curvename(?'secp521r1') -> {<<"ecdsa-sha2-nistp521">>, <<"nistp521">>}.
 
+oid2ssh_curve_algo(?'id-Ed25519') -> 'ssh-ed25519';
+oid2ssh_curve_algo(?'id-Ed448')   -> 'ssh-ed448';
+oid2ssh_curve_algo(?'secp256r1')  -> 'ecdsa-sha2-nistp256';
+oid2ssh_curve_algo(?'secp384r1')  -> 'ecdsa-sha2-nistp384';
+oid2ssh_curve_algo(?'secp521r1')  -> 'ecdsa-sha2-nistp521'.
+
 %%%================================================================
 %%%
 %%% Helper functions
@@ -932,13 +987,22 @@ decode_kex_init(<<?DEC_BIN(Data,__0), _Rest/binary>>, _Acc, N) ->
 %%% Signature decode/encode
 %%%
 
-decode_signature(<<?DEC_BIN(Alg,__0), ?UINT32(_), Signature/binary>>) ->
+decode_signature(<<?DEC_BIN(Alg, __0), ?DEC_BIN(Signature, _SignatureLen)>>) ->
     {binary_to_list(Alg), Signature}.
 
 
 encode_signature(#'RSAPublicKey'{}, SigAlg, Signature) ->
     SignName = list_to_binary(atom_to_list(SigAlg)),
     <<?Ebinary(SignName), ?Ebinary(Signature)>>;
+encode_signature(#'ML-DSAPublicKey'{algorithm = mldsa44}, 'ssh-mldsa-44', Signature)
+  when byte_size(Signature) == 2420 ->
+    <<?Ebinary(<<"ssh-mldsa-44">>), ?Ebinary(Signature)>>;
+encode_signature(#'ML-DSAPublicKey'{algorithm = mldsa65}, 'ssh-mldsa-65', Signature)
+  when byte_size(Signature) == 3309 ->
+    <<?Ebinary(<<"ssh-mldsa-65">>), ?Ebinary(Signature)>>;
+encode_signature(#'ML-DSAPublicKey'{algorithm = mldsa87}, 'ssh-mldsa-87', Signature)
+  when byte_size(Signature) == 4627 ->
+    <<?Ebinary(<<"ssh-mldsa-87">>), ?Ebinary(Signature)>>;
 encode_signature({_, #'Dss-Parms'{}}, _SigAlg, Signature) ->
     <<?Ebinary(<<"ssh-dss">>), ?Ebinary(Signature)>>;
 encode_signature({#'ECPoint'{}, {namedCurve,OID}}, _SigAlg, Signature) ->

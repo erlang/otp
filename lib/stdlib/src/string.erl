@@ -80,8 +80,9 @@ The string length of "ß↑e̊" is 3, even though it is represented by the codep
 `[223,8593,101,778]` or the UTF-8 binary `<<195,159,226,134,145,101,204,138>>`.
 
 Grapheme clusters for codepoints of class `prepend` and non-modern (or
-decomposed) Hangul is not handled for performance reasons in `find/3`,
-`replace/3`, `split/2`, `split/3` and `trim/3`.
+decomposed) Hangul are not handled for performance reasons in the searching
+functions `find/3`, `replace/3`, `split/2`, `split/3`, `trim/3`,
+`lexemes/2`, `nth_lexeme/3`, `take/2`, `take/3` and `take/4`.
 
 Splitting and appending strings is to be done on grapheme clusters borders.
 There is no verification that the results of appending strings are valid or
@@ -156,8 +157,9 @@ functions of both packages have been retained.
 -compile({inline, [btoken/2, rev/1, append/2, stack/2, search_compile/1]}).
 -include("swar_ascii.hrl").
 -define(ASCII_LIST(CP1,CP2),
-        is_integer(CP1), 0 =< CP1, CP1 < 256,
-        is_integer(CP2), 0 =< CP2, CP2 < 256, CP1 =/= $\r).
+        is_integer(CP1, 0, 255),
+        is_integer(CP2, 0, 255),
+        CP1 =/= $\r).
 
 -export_type([grapheme_cluster/0]).
 
@@ -165,7 +167,7 @@ functions of both packages have been retained.
 -type grapheme_cluster() :: char() | [char()].
 -type direction() :: 'leading' | 'trailing'.
 
--dialyzer({no_improper_lists, [stack/2, length_b/3, str_to_map/2]}).
+-dialyzer({no_improper_lists, [stack/2, length_b/4, str_to_map/2]}).
 %%% BIFs internal (not documented) should not to be used outside of this module
 %%% May be removed
 -export([list_to_float/1, list_to_integer/1]).
@@ -211,7 +213,7 @@ split_string([C|Cs]) when C =:= $+; C =:= $- ->
 split_string(Cs) ->
     split_string(Cs, []).
 
-split_string([C|Cs], Acc) when is_integer(C), $0 =< C, C =< $9 ->
+split_string([C|Cs], Acc) when is_integer(C, $0, $9) ->
     split_string(Cs, [C|Acc]);
 split_string(Cs, Acc) ->
     {list_to_binary(lists:reverse(Acc)),Cs}.
@@ -254,7 +256,7 @@ _Example:_
 -doc(#{group => <<"Functions">>,since => <<"OTP 20.0">>}).
 -spec length(String::unicode:chardata()) -> non_neg_integer().
 length(<<CP1/utf8, Bin/binary>>) ->
-    length_b(Bin, CP1, 0);
+    length_b(Bin, CP1, [], 0);
 length(CD) ->
     length_1(CD, 0).
 
@@ -282,7 +284,7 @@ to_graphemes(CD0) ->
 
 %% Compare two strings return boolean, assumes that the input are
 %% normalized to same form, see unicode:characters_to_nfX_xxx(..)
--doc(#{equiv => equal(A, B, true)}).
+-doc(#{equiv => equal(A, B, false)}).
 -doc(#{group => <<"Functions">>}).
 -spec equal(A, B) -> boolean() when
       A::unicode:chardata(),
@@ -354,8 +356,8 @@ _Example:_
 ```erlang
 1> Reverse = string:reverse(unicode:characters_to_nfd_binary("ÅÄÖ")).
 [[79,776],[65,776],[65,778]]
-2> io:format("~ts~n",[Reverse]).
-ÖÄÅ
+2> io:format("%% ~ts~n",[Reverse]).
+%% ÖÄÅ
 ```
 """.
 -doc(#{group => <<"Functions">>,since => <<"OTP 20.0">>}).
@@ -444,10 +446,10 @@ _Example:_
 ```erlang
 1> string:pad(<<"He̊llö"/utf8>>, 8).
 [<<72,101,204,138,108,108,195,182>>,32,32,32]
-2> io:format("'~ts'~n",[string:pad("He̊llö", 8, leading)]).
-'   He̊llö'
-3> io:format("'~ts'~n",[string:pad("He̊llö", 8, both)]).
-' He̊llö  '
+2> io:format("%% '~ts'~n",[string:pad("He̊llö", 8, leading)]).
+%% '   He̊llö'
+3> io:format("%% '~ts'~n",[string:pad("He̊llö", 8, both)]).
+%% ' He̊llö  '
 ```
 """.
 -doc(#{group => <<"Functions">>,since => <<"OTP 20.0">>}).
@@ -521,12 +523,12 @@ _Example:_
       Characters :: [grapheme_cluster()].
 trim(Str, _, []) -> Str;
 trim(Str, leading, [Sep])
-  when is_list(Str), is_integer(Sep), 0 =< Sep, Sep < 256 ->
+  when is_list(Str), is_integer(Sep, 0, 255) ->
     trim_ls(Str, Sep);
 trim(Str, leading, Sep) when is_list(Sep) ->
     trim_l(Str, Sep);
 trim(Str, trailing, [Sep])
-  when is_list(Str), is_integer(Sep), 0 =< Sep, Sep < 256 ->
+  when is_list(Str), is_integer(Sep, 0, 255) ->
     trim_ts(Str, Sep);
 trim(Str, trailing, Seps0) when is_list(Seps0) ->
     Seps = search_pattern(Seps0),
@@ -542,9 +544,9 @@ Returns a string where any trailing `\n` or `\r\n` have been removed from
 _Example:_
 
 ```erlang
-182> string:chomp(<<"\nHello\n\n">>).
+1> string:chomp(<<"\nHello\n\n">>).
 <<"\nHello">>
-183> string:chomp("\nHello\r\r\n").
+2> string:chomp("\nHello\r\r\n").
 "\nHello\r"
 ```
 """.
@@ -582,13 +584,13 @@ taken.
 _Example:_
 
 ```erlang
-5> string:take("abc0z123", lists:seq($a,$z)).
+1> string:take("abc0z123", lists:seq($a,$z)).
 {"abc","0z123"}
-6> string:take(<<"abc0z123">>, lists:seq($0,$9), true, leading).
+2> string:take(<<"abc0z123">>, lists:seq($0,$9), true, leading).
 {<<"abc">>,<<"0z123">>}
-7> string:take("abc0z123", lists:seq($0,$9), false, trailing).
+3> string:take("abc0z123", lists:seq($0,$9), false, trailing).
 {"abc0z","123"}
-8> string:take(<<"abc0z123">>, lists:seq($a,$z), true, trailing).
+4> string:take(<<"abc0z123">>, lists:seq($a,$z), true, trailing).
 {<<"abc0z">>,<<"123">>}
 ```
 """.
@@ -641,7 +643,7 @@ uppercase(CD) when is_list(CD) ->
     end;
 uppercase(<<CP1/utf8, Rest/binary>>=Orig) ->
     try uppercase_bin(CP1, Rest, false) of
-        List -> unicode:characters_to_binary(List)
+        List -> cs_to_utf8(List)
     catch unchanged -> Orig
     end;
 uppercase(<<>>) ->
@@ -660,7 +662,7 @@ tested for equality.
 _Example:_
 
 ```erlang
-2> string:lowercase(string:uppercase("Michał")).
+1> string:lowercase(string:uppercase("Michał")).
 "michał"
 ```
 """.
@@ -672,7 +674,7 @@ lowercase(CD) when is_list(CD) ->
     end;
 lowercase(<<CP1/utf8, Rest/binary>>=Orig) ->
     try lowercase_bin(CP1, Rest, false) of
-        List -> unicode:characters_to_binary(List)
+        List -> cs_to_utf8(List)
     catch unchanged -> Orig
     end;
 lowercase(<<>>) ->
@@ -728,7 +730,7 @@ casefold(CD) when is_list(CD) ->
     end;
 casefold(<<CP1/utf8, Rest/binary>>=Orig) ->
     try casefold_bin(CP1, Rest, false) of
-        List -> unicode:characters_to_binary(List)
+        List -> cs_to_utf8(List)
     catch unchanged -> Orig
     end;
 casefold(<<>>) ->
@@ -745,8 +747,8 @@ _Example:_
 
 ```erlang
 1> {I1,Is} = string:to_integer("33+22"),
-1> {I2,[]} = string:to_integer(Is),
-1> I1-I2.
+   {I2,[]} = string:to_integer(Is),
+   I1-I2.
 11
 2> string:to_integer("0.5").
 {0,".5"}
@@ -786,8 +788,8 @@ _Example:_
 
 ```erlang
 1> {F1,Fs} = string:to_float("1.0-1.0e-1"),
-1> {F2,[]} = string:to_float(Fs),
-1> F1+F2.
+   {F2,[]} = string:to_float(Fs),
+   F1+F2.
 0.9
 2> string:to_float("3/2=1.5").
 {error,no_float}
@@ -870,11 +872,11 @@ parts. `Where`, default `leading`, indicates whether the `leading`, the
 _Example:_
 
 ```erlang
-0> string:split("ab..bc..cd", "..").
+1> string:split("ab..bc..cd", "..").
 ["ab","bc..cd"]
-1> string:split(<<"ab..bc..cd">>, "..", trailing).
+2> string:split(<<"ab..bc..cd">>, "..", trailing).
 [<<"ab..bc">>,<<"cd">>]
-2> string:split(<<"ab..bc....cd">>, "..", all).
+3> string:split(<<"ab..bc....cd">>, "..", all).
 [<<"ab">>,<<"bc">>,<<>>,<<"cd">>]
 ```
 """.
@@ -888,7 +890,7 @@ split(String, SearchPattern, Where) ->
         true -> [String];
         false ->
             SearchPatternCPs = unicode:characters_to_list(SearchPattern),
-            case split_1(String, SearchPatternCPs, 0, Where, [], []) of
+            case split_1(String, SearchPatternCPs, {undefined, undefined}, 0, Where, [], []) of
                 {_Curr, []} -> [String];
                 {_Curr, Acc} when Where =:= trailing -> Acc;
                 {Curr, Acc} when Where =:= all -> lists:reverse([Curr|Acc]);
@@ -982,7 +984,7 @@ _Example:_
 -doc(#{group => <<"Functions">>,since => <<"OTP 20.0">>}).
 -spec nth_lexeme(String, N, SeparatorList) -> unicode:chardata() when
       String::unicode:chardata(),
-      N::non_neg_integer(),
+      N::pos_integer(),
       SeparatorList::[grapheme_cluster()].
 
 nth_lexeme(Str, 1, []) -> Str;
@@ -1027,9 +1029,9 @@ nomatch
 find(String, "", _) -> String;
 find(String, <<>>, _) -> String;
 find(String, SearchPattern, leading) ->
-    find_l(String, unicode:characters_to_list(SearchPattern));
+    find_l(String, unicode:characters_to_list(SearchPattern), {undefined, undefined});
 find(String, SearchPattern, trailing) ->
-    find_r(String, unicode:characters_to_list(SearchPattern), nomatch).
+    find_r(String, unicode:characters_to_list(SearchPattern), {undefined, undefined}, nomatch).
 
 -doc """
 Returns a float between `+0.0` and `1.0` representing the
@@ -1077,8 +1079,9 @@ jaro_similarity(A0, B0) ->
 
 jaro_match([A|As], B0, Min, Max, AM, BM) ->
     case jaro_detect(maps:get(A, B0, []), Min, Max) of
-        false ->
-            jaro_match(As, B0, Min+1, Max+1, AM, BM);
+        {false, Remain} ->
+            B = B0#{A => Remain},
+            jaro_match(As, B, Min+1, Max+1, AM, BM);
         {J, Remain} ->
             B = B0#{A => Remain},
             jaro_match(As, B, Min+1, Max+1, [A|AM], add_rsorted({J,A},BM))
@@ -1090,8 +1093,8 @@ jaro_detect([Idx|Rest], Min, Max) when Min < Idx, Idx < Max ->
     {Idx, Rest};
 jaro_detect([Idx|Rest], Min, Max) when Idx < Max ->
     jaro_detect(Rest, Min, Max);
-jaro_detect(_, _, _) ->
-    false.
+jaro_detect(Remain, _, _) ->
+    {false, Remain}.
 
 jaro_calc_mt([CharA|AM], [{_, CharA}|BM], M, T) ->
     jaro_calc_mt(AM, BM, M+1, T);
@@ -1143,6 +1146,30 @@ next_codepoint(CD) -> unicode_util:cp(CD).
 length_1([CP1|[CP2|_]=Cont], N) when ?ASCII_LIST(CP1,CP2) ->
     length_1(Cont, N+1);
 length_1(Str, N) ->
+    length_disp(Str, N).
+
+%% Dispatch for the non-flat-ASCII cases. Kept in a separate function so the
+%% hot two-clause flat-ASCII-list loop above is not slowed by these clauses
+%% sharing its pattern-match decision tree.
+length_disp([CP1,Bin|Cont], N)
+  when is_integer(CP1, 0, 255), CP1 =/= $\r, is_binary(Bin) ->
+    length_b(Bin, CP1, Cont, N);
+length_disp([Bin|Cont], N) when is_binary(Bin) ->
+    case Bin of
+        <<CP1/utf8, Rest/binary>> -> length_b(Rest, CP1, Cont, N);
+        <<>> -> length_1(Cont, N);
+        _ -> length_gc([Bin|Cont], N)
+    end;
+length_disp(Bin, N) when is_binary(Bin) ->
+    case Bin of
+        <<CP1/utf8, Rest/binary>> -> length_b(Rest, CP1, [], N);
+        <<>> -> N;
+        _ -> length_gc(Bin, N)
+    end;
+length_disp(Str, N) ->
+    length_gc(Str, N).
+
+length_gc(Str, N) ->
     case unicode_util:gc(Str) of
         [] -> N;
         [_|Rest] -> length_1(Rest, N+1);
@@ -1150,19 +1177,25 @@ length_1(Str, N) ->
     end.
 
 %% Binary fast path: 8 single-byte UTF-8 units per step.
-length_b(<<W:56, B, Rest/binary>>, CP1, N)
+length_b(<<W:56, B, Rest/binary>>, CP1, Cont, N)
   when CP1 =/= $\r, B =/= $\r,
        CP1 < 128, B < 128,
        ?are_all_ascii_len_swar(W) ->
-    length_b(Rest, B, N+8);
-length_b(<<CP2/utf8, Rest/binary>>, CP1, N)
+    length_b(Rest, B, Cont, N+8);
+length_b(<<CP2/utf8, Rest/binary>>, CP1, Cont, N)
   when ?ASCII_LIST(CP1,CP2) ->
-    length_b(Rest, CP2, N+1);
-length_b(Bin0, CP1, N) ->
-    [_|Bin1] = unicode_util:gc([CP1|Bin0]),
-    case unicode_util:cp(Bin1) of
+    length_b(Rest, CP2, Cont, N+1);
+length_b(<<>>, CP1, Cont, N) ->
+    case Cont of
         [] -> N+1;
-        [CP3|Bin] -> length_b(Bin, CP3, N+1);
+        _ -> length_gc([CP1|Cont], N)
+    end;
+length_b(Bin0, CP1, Cont, N) ->
+    [_|Cont1] = unicode_util:gc([CP1,Bin0|Cont]),
+    case unicode_util:cp(Cont1) of
+        [] -> N+1;
+        [CP3|Bin] when is_binary(Bin) -> length_b(Bin, CP3, [], N+1);
+        [_|_] = Rest -> length_gc(Rest, N+1);
         {error, Err} -> error({badarg, Err})
     end.
 
@@ -1302,12 +1335,12 @@ slice_bin(CD, CP1, 0) ->
     byte_size(CD)+byte_size(<<CP1/utf8>>).
 
 uppercase_list([CP1|[CP2|_]=Cont], _Changed)
-  when is_integer(CP1), $a =< CP1, CP1 =< $z,
-       is_integer(CP2), 0 =< CP2, CP2 < 256 ->
+  when is_integer(CP1, $a, $z),
+       is_integer(CP2, 0, 255) ->
     [CP1-32|uppercase_list(Cont, true)];
 uppercase_list([CP1|[CP2|_]=Cont], Changed)
-  when is_integer(CP1), 0 =< CP1, CP1 < 128,
-       is_integer(CP2), 0 =< CP2, CP2 < 256 ->
+  when is_integer(CP1, 0, 127),
+       is_integer(CP2, 0, 255) ->
     [CP1|uppercase_list(Cont, Changed)];
 uppercase_list([], true) ->
     [];
@@ -1321,10 +1354,10 @@ uppercase_list(CPs0, Changed) ->
     end.
 
 uppercase_bin(CP1, <<CP2/utf8, Bin/binary>>, _Changed)
-  when is_integer(CP1), $a =< CP1, CP1 =< $z, CP2 < 256 ->
+  when is_integer(CP1, $a, $z), CP2 < 256 ->
     [CP1-32|uppercase_bin(CP2, Bin, true)];
 uppercase_bin(CP1, <<CP2/utf8, Bin/binary>>, Changed)
-  when is_integer(CP1), 0 =< CP1, CP1 < 128, CP2 < 256 ->
+  when is_integer(CP1, 0, 127), CP2 < 256 ->
     [CP1|uppercase_bin(CP2, Bin, Changed)];
 uppercase_bin(CP1, Bin, Changed) ->
     case unicode_util:uppercase([CP1|Bin]) of
@@ -1351,12 +1384,12 @@ uppercase_bin(CP1, Bin, Changed) ->
     end.
 
 lowercase_list([CP1|[CP2|_]=Cont], _Changed)
-  when is_integer(CP1), $A =< CP1, CP1 =< $Z,
-       is_integer(CP2), 0 =< CP2, CP2 < 256 ->
+  when is_integer(CP1, $A, $Z),
+       is_integer(CP2, 0, 255) ->
     [CP1+32|lowercase_list(Cont, true)];
 lowercase_list([CP1|[CP2|_]=Cont], Changed)
-  when is_integer(CP1), 0 =< CP1, CP1 < 128,
-       is_integer(CP2), 0 =< CP2, CP2 < 256 ->
+  when is_integer(CP1, 0, 127),
+       is_integer(CP2, 0, 255) ->
     [CP1|lowercase_list(Cont, Changed)];
 lowercase_list([], true) ->
     [];
@@ -1370,10 +1403,10 @@ lowercase_list(CPs0, Changed) ->
     end.
 
 lowercase_bin(CP1, <<CP2/utf8, Bin/binary>>, _Changed)
-  when is_integer(CP1), $A =< CP1, CP1 =< $Z, CP2 < 256 ->
+  when is_integer(CP1, $A, $Z), CP2 < 256 ->
     [CP1+32|lowercase_bin(CP2, Bin, true)];
 lowercase_bin(CP1, <<CP2/utf8, Bin/binary>>, Changed)
-  when is_integer(CP1), 0 =< CP1, CP1 < 128, CP2 < 256 ->
+  when is_integer(CP1, 0, 127), CP2 < 256 ->
     [CP1|lowercase_bin(CP2, Bin, Changed)];
 lowercase_bin(CP1, Bin, Changed) ->
     case unicode_util:lowercase([CP1|Bin]) of
@@ -1400,12 +1433,12 @@ lowercase_bin(CP1, Bin, Changed) ->
     end.
 
 casefold_list([CP1|[CP2|_]=Cont], _Changed)
-  when is_integer(CP1), $A =< CP1, CP1 =< $Z,
-       is_integer(CP2), 0 =< CP2, CP2 < 256 ->
+  when is_integer(CP1, $A, $Z),
+       is_integer(CP2, 0, 255) ->
     [CP1+32|casefold_list(Cont, true)];
 casefold_list([CP1|[CP2|_]=Cont], Changed)
-  when is_integer(CP1), 0 =< CP1, CP1 < 128,
-       is_integer(CP2), 0 =< CP2, CP2 < 256 ->
+  when is_integer(CP1, 0, 127),
+       is_integer(CP2, 0, 255) ->
     [CP1|casefold_list(Cont, Changed)];
 casefold_list([], true) ->
     [];
@@ -1419,10 +1452,10 @@ casefold_list(CPs0, Changed) ->
     end.
 
 casefold_bin(CP1, <<CP2/utf8, Bin/binary>>, _Changed)
-  when is_integer(CP1), $A =< CP1, CP1 =< $Z, CP2 < 256 ->
+  when is_integer(CP1, $A, $Z), CP2 < 256 ->
     [CP1+32|casefold_bin(CP2, Bin, true)];
 casefold_bin(CP1, <<CP2/utf8, Bin/binary>>, Changed)
-  when is_integer(CP1), 0 =< CP1, CP1 < 128, CP2 < 256 ->
+  when is_integer(CP1, 0, 127), CP2 < 256 ->
     [CP1|casefold_bin(CP2, Bin, Changed)];
 casefold_bin(CP1, Bin, Changed) ->
     case unicode_util:casefold([CP1|Bin]) of
@@ -1586,7 +1619,7 @@ take_l([Bin|Cont0], Seps, Acc) when is_binary(Bin) ->
     case bin_search_inv(Bin, Cont0, Seps) of
         {nomatch, Cont} ->
             Used = cp_prefix(Cont0, Cont),
-            take_l(Cont, Seps, [unicode:characters_to_binary([Bin|Used])|Acc]);
+            take_l(Cont, Seps, [cs_to_utf8([Bin|Used])|Acc]);
         [Bin1|_]=After when is_binary(Bin1) ->
             First = byte_size(Bin) - byte_size(Bin1),
             <<Keep:First/binary, _/binary>> = Bin,
@@ -1628,7 +1661,7 @@ take_lc([Bin|Cont0], Seps0, Acc) when is_binary(Bin) ->
     case bin_search(Bin, Cont0, Seps) of
         {nomatch, Cont} ->
             Used = cp_prefix(Cont0, Cont),
-            take_lc(Cont, Seps, [unicode:characters_to_binary([Bin|Used])|Acc]);
+            take_lc(Cont, Seps, [cs_to_utf8([Bin|Used])|Acc]);
         [Bin1|_]=After when is_binary(Bin1) ->
             First = byte_size(Bin) - byte_size(Bin1),
             <<Keep:First/binary, _/binary>> = Bin,
@@ -1681,7 +1714,7 @@ take_t([Bin|Cont0], N, {GCs,_,_}=Seps0) when is_binary(Bin) ->
         {nomatch,Cont} ->
             Used = cp_prefix(Cont0, Cont),
             {Head, Tail} = take_t(Cont, 0, Seps),
-            {stack(unicode:characters_to_binary([Bin|Used]), Head), Tail};
+            {stack(cs_to_utf8([Bin|Used]), Head), Tail};
         [SepStart|Cont1] ->
             case bin_search_inv(SepStart, Cont1, GCs) of
                 {nomatch, Cont} ->
@@ -1693,7 +1726,7 @@ take_t([Bin|Cont0], N, {GCs,_,_}=Seps0) when is_binary(Bin) ->
                             <<Keep:KeepSz/binary, End/binary>> = Bin,
                             {Keep, stack(stack(End,Used),Tail)};
                         false ->
-                            {stack(unicode:characters_to_binary([Bin|Used]),Head), Tail}
+                            {stack(cs_to_utf8([Bin|Used]),Head), Tail}
                     end;
                 [NonSep|Cont] when is_binary(NonSep) ->
                     KeepSz = byte_size(Bin) - byte_size(NonSep),
@@ -1751,7 +1784,7 @@ take_tc([Bin|Cont0], N, {GCs,_,_}=Seps0) when is_binary(Bin) ->
         {nomatch,Cont} ->
             Used = cp_prefix(Cont0, Cont),
             {Head, Tail} = take_tc(Cont, 0, Seps0),
-            {stack(unicode:characters_to_binary([Bin|Used]), Head), Tail};
+            {stack(cs_to_utf8([Bin|Used]), Head), Tail};
         [SepStart|Cont1] ->
             Seps = search_compile(Seps0),
             case bin_search(SepStart, Cont1, Seps) of
@@ -1764,7 +1797,7 @@ take_tc([Bin|Cont0], N, {GCs,_,_}=Seps0) when is_binary(Bin) ->
                             <<Keep:KeepSz/binary, End/binary>> = Bin,
                             {Keep, stack(stack(End,Used),Tail)};
                         false ->
-                            {stack(unicode:characters_to_binary([Bin|Used]),Head), Tail}
+                            {stack(cs_to_utf8([Bin|Used]),Head), Tail}
                     end;
                 [NonSep|Cont] when is_binary(NonSep) ->
                     KeepSz = byte_size(Bin) - byte_size(NonSep),
@@ -1825,27 +1858,28 @@ prefix_1(Cs0, [Pre|PreR]) ->
         _ -> nomatch
     end.
 
-split_1([CP1|Cs]=Cs0, [C|_]=Needle, _, Where, Curr, Acc) when is_integer(CP1) ->
+split_1([CP1|Cs]=Cs0, [C|_]=Needle, BP, _, Where, Curr, Acc) when is_integer(CP1) ->
     case CP1=:=C of
         true ->
             case prefix_1(Cs0, Needle) of
-                nomatch -> split_1(Cs, Needle, 0, Where, append(C,Curr), Acc);
+                nomatch -> split_1(Cs, Needle, BP, 0, Where, append(C,Curr), Acc);
                 Rest when Where =:= leading ->
                     [rev(Curr), Rest];
                 Rest when Where =:= trailing ->
-                    split_1(Cs, Needle, 0, Where, [C|Curr], [rev(Curr), Rest]);
+                    split_1(Cs, Needle, BP, 0, Where, [C|Curr], [rev(Curr), Rest]);
                 Rest when Where =:= all ->
-                    split_1(Rest, Needle, 0, Where, [], [rev(Curr)|Acc])
+                    split_1(Rest, Needle, BP, 0, Where, [], [rev(Curr)|Acc])
             end;
         false ->
-            split_1(Cs, Needle, 0, Where, append(CP1,Curr), Acc)
+            split_1(Cs, Needle, BP, 0, Where, append(CP1,Curr), Acc)
     end;
-split_1([Bin|Cont0], Needle, Start, Where, Curr0, Acc)
+split_1([Bin|Cont0], Needle, BP0, Start, Where, Curr0, Acc)
   when is_binary(Bin) ->
-    case bin_search_str(Bin, Start, Cont0, Needle) of
+    BP = compile_str_bp(Needle, Cont0, BP0),
+    case bin_search_str(Bin, Start, Cont0, Needle, BP) of
         {nomatch,Sz,Cont} ->
             <<Keep:Sz/binary, _/binary>> = Bin,
-            split_1(Cont, Needle, 0, Where, [Keep|Curr0], Acc);
+            split_1(Cont, Needle, BP, 0, Where, [Keep|Curr0], Acc);
         {Before, [Cs0|Cont], After} ->
             Curr = add_non_empty(Before,Curr0),
             case Where of
@@ -1854,31 +1888,32 @@ split_1([Bin|Cont0], Needle, Start, Where, Curr0, Acc)
                 trailing ->
                     <<_/utf8, Cs/binary>> = Cs0,
                     Next = byte_size(Bin) - byte_size(Cs),
-                    split_1([Bin|Cont], Needle, Next, Where,
+                    split_1([Bin|Cont], Needle, BP, Next, Where,
                             Curr0, [rev(Curr),After]);
                 all ->
-                    split_1(After, Needle, 0, Where, [], [rev(Curr)|Acc])
+                    split_1(After, Needle, BP, 0, Where, [], [rev(Curr)|Acc])
             end
     end;
-split_1(Cs0, [C|_]=Needle, _, Where, Curr, Acc) when is_list(Cs0) ->
+split_1(Cs0, [C|_]=Needle, BP, _, Where, Curr, Acc) when is_list(Cs0) ->
     case unicode_util:cp(Cs0) of
         [C|Cs] ->
             case prefix_1(Cs0, Needle) of
-                nomatch -> split_1(Cs, Needle, 0, Where, append(C,Curr), Acc);
+                nomatch -> split_1(Cs, Needle, BP, 0, Where, append(C,Curr), Acc);
                 Rest when Where =:= leading ->
                     [rev(Curr), Rest];
                 Rest when Where =:= trailing ->
-                    split_1(Cs, Needle, 0, Where, [C|Curr], [rev(Curr), Rest]);
+                    split_1(Cs, Needle, BP, 0, Where, [C|Curr], [rev(Curr), Rest]);
                 Rest when Where =:= all ->
-                    split_1(Rest, Needle, 0, Where, [], [rev(Curr)|Acc])
+                    split_1(Rest, Needle, BP, 0, Where, [], [rev(Curr)|Acc])
             end;
         [Other|Cs] ->
-            split_1(Cs, Needle, 0, Where, append(Other,Curr), Acc);
+            split_1(Cs, Needle, BP, 0, Where, append(Other,Curr), Acc);
         [] ->
             {rev(Curr), Acc}
     end;
-split_1(Bin, [_C|_]=Needle, Start, Where, Curr0, Acc) ->
-    case bin_search_str(Bin, Start, [], Needle) of
+split_1(Bin, [_C|_]=Needle, BP0, Start, Where, Curr0, Acc) ->
+    BP = compile_str_bp(Needle, [], BP0),
+    case bin_search_str(Bin, Start, [], Needle, BP) of
         {nomatch,_,_} ->
             <<_:Start/binary, Keep/binary>> = Bin,
             {rev([Keep|Curr0]), Acc};
@@ -1889,13 +1924,13 @@ split_1(Bin, [_C|_]=Needle, Start, Where, Curr0, Acc) ->
                 trailing ->
                     <<_/utf8, Cs/binary>> = Cs0,
                     Next = byte_size(Bin) - byte_size(Cs),
-                    split_1(Bin, Needle, Next, Where, Curr0,
+                    split_1(Bin, Needle, BP, Next, Where, Curr0,
                             [btoken(Before,Curr0),After]);
                 all ->
                     Next = byte_size(Bin) - byte_size(After),
                     <<_:Start/binary, Keep/binary>> = Before,
                     Curr = [Keep|Curr0],
-                    split_1(Bin, Needle, Next, Where, [], [rev(Curr)|Acc])
+                    split_1(Bin, Needle, BP, Next, Where, [], [rev(Curr)|Acc])
             end
     end.
 
@@ -2013,7 +2048,7 @@ nth_lexeme_m(Cs0, {GCs, _, _}=Seps0, N) when is_list(Cs0) ->
                 true ->
                     nth_lexeme_m(Cs, Seps0, N);
                 false when N > 1 ->
-                    Cs1 = lexeme_skip(Cs, Seps0),
+                    Cs1 = lexeme_skip(Cs0, Seps0),
                     nth_lexeme_m(Cs1, Seps0, N-1);
                 false ->
                     Seps = search_compile(Seps0),
@@ -2076,75 +2111,79 @@ lexeme_skip(Bin, Seps0) when is_binary(Bin) ->
         [Left] -> tl(unicode_util:gc(Left))
     end.
 
-find_l([C1|Cs]=Cs0, [C|_]=Needle) when is_integer(C1) ->
+find_l([C1|Cs]=Cs0, [C|_]=Needle, BP) when is_integer(C1) ->
     case C1 of
         C ->
             case prefix_1(Cs0, Needle) of
-                nomatch -> find_l(Cs, Needle);
+                nomatch -> find_l(Cs, Needle, BP);
                 _ -> Cs0
             end;
         _ ->
-            find_l(Cs, Needle)
+            find_l(Cs, Needle, BP)
     end;
-find_l([Bin|Cont0], Needle) when is_binary(Bin) ->
-    case bin_search_str(Bin, 0, Cont0, Needle) of
+find_l([Bin|Cont0], Needle, BP0) when is_binary(Bin) ->
+    BP = compile_str_bp(Needle, Cont0, BP0),
+    case bin_search_str(Bin, 0, Cont0, Needle, BP) of
         {nomatch, _, Cont} ->
-            find_l(Cont, Needle);
+            find_l(Cont, Needle, BP);
         {_Before, Cs, _After} ->
             Cs
     end;
-find_l(Cs0, [C|_]=Needle) when is_list(Cs0) ->
+find_l(Cs0, [C|_]=Needle, BP) when is_list(Cs0) ->
     case unicode_util:cp(Cs0) of
         [C|Cs] ->
             case prefix_1(Cs0, Needle) of
-                nomatch -> find_l(Cs, Needle);
+                nomatch -> find_l(Cs, Needle, BP);
                 _ -> Cs0
             end;
         [_C|Cs] ->
-            find_l(Cs, Needle);
+            find_l(Cs, Needle, BP);
         [] -> nomatch
     end;
-find_l(Bin, Needle) ->
-    case bin_search_str(Bin, 0, [], Needle) of
+find_l(Bin, Needle, BP0) ->
+    BP = compile_str_bp(Needle, [], BP0),
+    case bin_search_str(Bin, 0, [], Needle, BP) of
         {nomatch,_,_} -> nomatch;
         {_Before, [Cs], _After} -> Cs
     end.
 
-find_r([Cp|Cs]=Cs0, [C|_]=Needle, Res) when is_integer(Cp) ->
+find_r([Cp|Cs]=Cs0, [C|_]=Needle, BP, Res) when is_integer(Cp) ->
     case Cp of
         C ->
             case prefix_1(Cs0, Needle) of
-                nomatch -> find_r(Cs, Needle, Res);
-                _ -> find_r(Cs, Needle, Cs0)
+                nomatch -> find_r(Cs, Needle, BP, Res);
+                _ -> find_r(Cs, Needle, BP, Cs0)
             end;
         _ ->
-            find_r(Cs, Needle, Res)
+            find_r(Cs, Needle, BP, Res)
     end;
-find_r([Bin|Cont0], Needle, Res) when is_binary(Bin) ->
-    case bin_search_str(Bin, 0, Cont0, Needle) of
+find_r([Bin|Cont0], Needle, BP0, Res) when is_binary(Bin) ->
+    BP = compile_str_bp(Needle, Cont0, BP0),
+    case bin_search_str(Bin, 0, Cont0, Needle, BP) of
         {nomatch,_,Cont} ->
-            find_r(Cont, Needle, Res);
+            find_r(Cont, Needle, BP, Res);
         {_, Cs0, _} ->
             [_|Cs] = unicode_util:gc(Cs0),
-            find_r(Cs, Needle, Cs0)
+            find_r(Cs, Needle, BP, Cs0)
     end;
-find_r(Cs0, [C|_]=Needle, Res) when is_list(Cs0) ->
+find_r(Cs0, [C|_]=Needle, BP, Res) when is_list(Cs0) ->
     case unicode_util:cp(Cs0) of
         [C|Cs] ->
             case prefix_1(Cs0, Needle) of
-                nomatch -> find_r(Cs, Needle, Res);
-                _ -> find_r(Cs, Needle, Cs0)
+                nomatch -> find_r(Cs, Needle, BP, Res);
+                _ -> find_r(Cs, Needle, BP, Cs0)
             end;
         [_C|Cs] ->
-            find_r(Cs, Needle, Res);
+            find_r(Cs, Needle, BP, Res);
         [] -> Res
     end;
-find_r(Bin, Needle, Res) ->
-    case bin_search_str(Bin, 0, [], Needle) of
+find_r(Bin, Needle, BP0, Res) ->
+    BP = compile_str_bp(Needle, [], BP0),
+    case bin_search_str(Bin, 0, [], Needle, BP) of
         {nomatch,_,_} -> Res;
         {_Before, [Cs0], _After} ->
             <<_/utf8, Cs/binary>> = Cs0,
-            find_r(Cs, Needle, Cs0)
+            find_r(Cs, Needle, BP, Cs0)
     end.
 
 %% These are used to avoid creating lists around binaries
@@ -2175,7 +2214,8 @@ add_non_empty(Token, L) -> [Token|L].
 cp_prefix(Orig, Cont) ->
     case unicode_util:cp(Cont) of
         [] -> Orig;
-        [Cp|Rest] -> cp_prefix_1(Orig, Cp, Rest)
+        [Cp|Rest] -> cp_prefix_1(Orig, Cp, Rest);
+        {error, _} -> error({badarg, Cont})
     end.
 
 cp_prefix_1(Orig, Until, Cont) ->
@@ -2185,7 +2225,8 @@ cp_prefix_1(Orig, Until, Cont) ->
                 true -> [];
                 false-> [Until|cp_prefix_1(Rest, Until, Cont)]
             end;
-        [CP|Rest] -> [CP|cp_prefix_1(Rest, Until, Cont)]
+        [CP|Rest] -> [CP|cp_prefix_1(Rest, Until, Cont)];
+        {error, _} -> error({badarg, Orig})
     end.
 
 
@@ -2324,12 +2365,29 @@ bin_search_inv_n([], Cont, _Sep) ->
 bin_search_inv_n(Bin, _, _) ->
     error({badarg, Bin}).
 
-bin_search_str(Bin0, Start, [], SearchCPs) ->
-    Compiled = binary:compile_pattern(unicode:characters_to_binary(SearchCPs)),
-    bin_search_str_1(Bin0, Start, Compiled, SearchCPs);
-bin_search_str(Bin0, Start, Cont, [CP|_]=SearchCPs) ->
-    First = binary:compile_pattern(<<CP/utf8>>),
-    bin_search_str_2(Bin0, Start, Cont, First, SearchCPs).
+bin_search_str(Bin0, Start, Cont, SearchCPs, {FullBP, FirstBP}) ->
+    case is_empty(Cont) of
+        true ->
+            bin_search_str_1(Bin0, Start, FullBP, SearchCPs);
+        false ->
+            bin_search_str_2(Bin0, Start, Cont, FirstBP, SearchCPs)
+    end.
+
+%% Lazy per-component compilation. Only compiles the pattern needed
+%% for the current Cont path; caches it for subsequent calls.
+compile_str_bp(_SearchCPs, [], {Full, _} = BP) when Full =/= undefined ->
+    BP;
+compile_str_bp([CP|_] = SearchCPs, Cont, {Full, First} = BP) ->
+    case is_empty(Cont) of
+        true when Full =:= undefined ->
+            FullBP = binary:compile_pattern(unicode:characters_to_binary(SearchCPs)),
+            {FullBP, First};
+        false when First =:= undefined ->
+            FirstBP = binary:compile_pattern(<<CP/utf8>>),
+            {Full, FirstBP};
+        _ ->
+            BP
+    end.
 
 bin_search_str_1(Bin0, Start, First, SearchCPs) ->
     <<_:Start/binary, Bin/binary>> = Bin0,
@@ -2402,6 +2460,12 @@ add_rsorted(A, [H|BM]) ->
     [H|add_rsorted(A,BM)];
 add_rsorted(A, []) ->
     [A].
+
+cs_to_utf8(IoData) ->
+    case unicode:characters_to_binary(IoData) of
+        {_,_,Rest} -> error({badarg, Rest});
+        Bin -> Bin
+    end.
 
 %%---------------------------------------------------------------------------
 %% OLD lists API kept for backwards compability
@@ -2506,13 +2570,6 @@ Returns the position where the first occurrence of `SubString` begins in
 `String`. Returns `0` if `SubString` does not exist in `String`.
 
 This function is [obsolete](`m:string#obsolete-api-functions`). Use `find/2`.
-
-_Example:_
-
-```erlang
-1> string:str(" Hello Hello World World ", "Hello World").
-8
-```
 """.
 -doc(#{group => <<"Obsolete API functions">>}).
 -spec str(String, SubString) -> Index when
@@ -2535,13 +2592,6 @@ Returns the position where the last occurrence of `SubString` begins in
 `String`. Returns `0` if `SubString` does not exist in `String`.
 
 This function is [obsolete](`m:string#obsolete-api-functions`). Use `find/3`.
-
-_Example:_
-
-```erlang
-1> string:rstr(" Hello Hello World World ", "Hello World").
-8
-```
 """.
 -doc(#{group => <<"Obsolete API functions">>}).
 -spec rstr(String, SubString) -> Index when
@@ -2571,13 +2621,6 @@ Returns the length of the maximum initial segment of `String`, which consists
 entirely of characters from `Chars`.
 
 This function is [obsolete](`m:string#obsolete-api-functions`). Use `take/2`.
-
-_Example:_
-
-```erlang
-1> string:span("\t    abcdef", " \t").
-5
-```
 """.
 -doc(#{group => <<"Obsolete API functions">>}).
 -spec span(String, Chars) -> Length when
@@ -2599,13 +2642,6 @@ Returns the length of the maximum initial segment of `String`, which consists
 entirely of characters not from `Chars`.
 
 This function is [obsolete](`m:string#obsolete-api-functions`). Use `take/3`.
-
-_Example:_
-
-```erlang
-1> string:cspan("\t    abcdef", " \t").
-0
-```
 """.
 -doc(#{group => <<"Obsolete API functions">>}).
 -spec cspan(String, Chars) -> Length when
@@ -2626,7 +2662,7 @@ cspan([], _Cs, I) -> I.
 %% substr(String, Start, Length)
 %%  Extract a sub-string from String.
 
--doc(#{equiv => substr(String, Start, string:length(String) - Start)}).
+-doc(#{equiv => substr(String, Start, string:length(String) - Start + 1)}).
 -doc(#{group => <<"Obsolete API functions">>}).
 -spec substr(String, Start) -> SubString when
       String :: string(),
@@ -2643,13 +2679,6 @@ Returns a substring of `String`, starting at position `Start`, and ending at the
 end of the string or at length `Length`.
 
 This function is [obsolete](`m:string#obsolete-api-functions`). Use `slice/3`.
-
-_Example:_
-
-```erlang
-1> substr("Hello World", 4, 5).
-"lo Wo"
-```
 """.
 -doc(#{group => <<"Obsolete API functions">>}).
 -spec substr(String, Start, Length) -> SubString when
@@ -2674,14 +2703,7 @@ substr2([_|String], S) -> substr2(String, S-1).
 Returns a list of tokens in `String`, separated by the characters in
 `SeparatorList`.
 
-_Example:_
-
-```erlang
-1> tokens("abc defxxghix jkl", "x ").
-["abc", "def", "ghi", "jkl"]
-```
-
-Notice that, as shown in this example, two or more adjacent separator characters
+Notice that two or more adjacent separator characters
 in `String` are treated as one. That is, there are no empty strings in the
 resulting list of tokens.
 
@@ -2802,13 +2824,6 @@ words(String) -> words(String, $\s).
 Returns the number of words in `String`, separated by blanks or `Character`.
 
 This function is [obsolete](`m:string#obsolete-api-functions`). Use `lexemes/2`.
-
-_Example:_
-
-```erlang
-1> words(" Hello old boy!", $o).
-4
-```
 """.
 -doc(#{group => <<"Obsolete API functions">>}).
 -spec words(String, Character) -> Count when
@@ -2830,7 +2845,7 @@ w_count([_H|T], Char, Num) -> w_count(T, Char, Num).
 -spec sub_word(String, Number) -> Word when
       String :: string(),
       Word :: string(),
-      Number :: integer().
+      Number :: pos_integer().
 
 sub_word(String, Index) -> sub_word(String, Index, $\s).
 
@@ -2840,19 +2855,12 @@ or `Character`s.
 
 This function is [obsolete](`m:string#obsolete-api-functions`). Use
 `nth_lexeme/3`.
-
-_Example:_
-
-```erlang
-1> string:sub_word(" Hello old boy !",3,$o).
-"ld b"
-```
 """.
 -doc(#{group => <<"Obsolete API functions">>}).
 -spec sub_word(String, Number, Character) -> Word when
       String :: string(),
       Word :: string(),
-      Number :: integer(),
+      Number :: pos_integer(),
       Character :: char().
 
 sub_word(String, Index, Char) when is_integer(Index), is_integer(Char) ->
@@ -2900,13 +2908,6 @@ Returns a string, where leading or trailing, or both, blanks or a number of
 [`strip/1`](`strip/1`) is equivalent to [`strip(String, both)`](`strip/2`).
 
 This function is [obsolete](`m:string#obsolete-api-functions`). Use `trim/3`.
-
-_Example:_
-
-```erlang
-1> string:strip("...Hello.....", both, $.).
-"Hello"
-```
 """.
 -doc(#{group => <<"Obsolete API functions">>}).
 -spec strip(String, Direction, Character) -> Stripped when
@@ -2953,13 +2954,6 @@ padded with blanks or `Character`s.
 
 This function is [obsolete](`m:string#obsolete-api-functions`). Use `pad/2` or
 `pad/3`.
-
-_Example:_
-
-```erlang
-1> string:left("Hello",10,$.).
-"Hello....."
-```
 """.
 -doc(#{group => <<"Obsolete API functions">>}).
 -spec left(String, Number, Character) -> Left when
@@ -2995,13 +2989,6 @@ margin is fixed. If the length of `(String)` < `Number`, then `String` is padded
 with blanks or `Character`s.
 
 This function is [obsolete](`m:string#obsolete-api-functions`). Use `pad/3`.
-
-_Example:_
-
-```erlang
-1> string:right("Hello", 10, $.).
-".....Hello"
-```
 """.
 -doc(#{group => <<"Obsolete API functions">>}).
 -spec right(String, Number, Character) -> Right when
@@ -3072,13 +3059,6 @@ Returns a substring of `String`, starting at position `Start` to the end of the
 string, or to and including position `Stop`.
 
 This function is [obsolete](`m:string#obsolete-api-functions`). Use `slice/3`.
-
-_Example:_
-
-```erlang
-1> sub_string("Hello World", 4, 8).
-"lo Wo"
-```
 """.
 -doc(#{group => <<"Obsolete API functions">>}).
 -spec sub_string(String, Start, Stop) -> SubString when
@@ -3093,20 +3073,20 @@ sub_string(String, Start, Stop) when is_integer(Start), is_integer(Stop) ->
 %% ISO/IEC 8859-1 (latin1) letters are converted, others are ignored
 %%
 
-to_lower_char(C) when is_integer(C), $A =< C, C =< $Z ->
+to_lower_char(C) when is_integer(C, $A, $Z) ->
     C + 32;
-to_lower_char(C) when is_integer(C), 16#C0 =< C, C =< 16#D6 ->
+to_lower_char(C) when is_integer(C, 16#C0, 16#D6) ->
     C + 32;
-to_lower_char(C) when is_integer(C), 16#D8 =< C, C =< 16#DE ->
+to_lower_char(C) when is_integer(C, 16#D8, 16#DE) ->
     C + 32;
 to_lower_char(C) ->
     C.
 
-to_upper_char(C) when is_integer(C), $a =< C, C =< $z ->
+to_upper_char(C) when is_integer(C, $a, $z) ->
     C - 32;
-to_upper_char(C) when is_integer(C), 16#E0 =< C, C =< 16#F6 ->
+to_upper_char(C) when is_integer(C, 16#E0, 16#F6) ->
     C - 32;
-to_upper_char(C) when is_integer(C), 16#F8 =< C, C =< 16#FE ->
+to_upper_char(C) when is_integer(C, 16#F8, 16#FE) ->
     C - 32;
 to_upper_char(C) ->
     C.
@@ -3160,13 +3140,6 @@ Returns a string with the elements of `StringList` separated by the string in
 
 This function is [obsolete](`m:string#obsolete-api-functions`). Use
 `lists:join/2`.
-
-_Example:_
-
-```erlang
-1> join(["one", "two", "three"], ", ").
-"one, two, three"
-```
 """.
 -doc(#{group => <<"Obsolete API functions">>}).
 -spec join(StringList, Separator) -> String when

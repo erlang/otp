@@ -3,7 +3,7 @@
 %%
 %% SPDX-License-Identifier: Apache-2.0
 %%
-%% Copyright Ericsson AB 2006-2025. All Rights Reserved.
+%% Copyright Ericsson AB 2006-2026. All Rights Reserved.
 %%
 %% Licensed under the Apache License, Version 2.0 (the "License");
 %% you may not use this file except in compliance with the License.
@@ -597,7 +597,7 @@ ensure_observer_stopped(_) ->
 	Pid when is_pid(Pid) ->
 	    ?P("~s(~w) -> observer process still running: kill"
 	       "~n   ~p", [?FUNCTION_NAME, ?LINE, erlang:process_info(Pid)]),
-	    exit(kill, Pid),
+            erlang:exit_signal(kill, Pid),
 	    ok
     end.
 

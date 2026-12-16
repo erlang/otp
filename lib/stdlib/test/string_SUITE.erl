@@ -2,9 +2,9 @@
 %% %CopyrightBegin%
 %%
 %% SPDX-License-Identifier: Apache-2.0
-%% 
-%% Copyright Ericsson AB 2004-2025. All Rights Reserved.
-%% 
+%%
+%% Copyright Ericsson AB 2004-2026. All Rights Reserved.
+%%
 %% Licensed under the Apache License, Version 2.0 (the "License");
 %% you may not use this file except in compliance with the License.
 %% You may obtain a copy of the License at
@@ -16,7 +16,7 @@
 %% WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
 %% See the License for the specific language governing permissions and
 %% limitations under the License.
-%% 
+%%
 %% %CopyrightEnd%
 %%
 %%%----------------------------------------------------------------
@@ -41,7 +41,8 @@
          prefix/1, split/1, replace/1, find/1,
          lexemes/1, nth_lexeme/1, cd_gc/1,
          jaro_similarity/1,
-         meas/1
+         meas/1,
+         doctests/1
         ]).
 
 -export([len/1,old_equal/1,old_concat/1,chr_rchr/1,str_rstr/1]).
@@ -60,7 +61,7 @@ suite() ->
      {timetrap,{minutes,1}}].
 
 all() ->
-    [{group, chardata}, {group, list_string}].
+    [{group, chardata}, {group, list_string}, doctests].
 
 groups() ->
     [{chardata,
@@ -343,6 +344,7 @@ trim(_) ->
     ?TEST(["..h", ".e", <<"j..">>], [both, ". "], "h.ej"),
     ?TEST(["..h", <<".ejsa"/utf8>>, "n.."], [both, ". "], "h.ejsan"),
     %% Test that it behaves with graphemes (i.e. nfd tests are the hard part)
+    ?TEST([<<"\r \r">>, []], [trailing, [$\r, [$\r, $\n]]], "\r "),
     ?TEST([1013,101,778,101,101], [trailing, [101]], [1013,101,778]),
     ?TEST("aaåaa", [both, "a"], "å"),
     ?TEST(["aaa",778,"äöoo"], [both, "ao"], "åäö"),
@@ -462,6 +464,15 @@ take(_) ->
     %% ?assertError({badarg, _}, string:take(InvalidUTF8, [$.], true, leading)),
     %% ?assertError({badarg, _}, string:take(InvalidUTF8, [$.], false, trailing)),
     ?assertError({badarg, _}, string:take(InvalidUTF8, [$.], true, trailing)),
+
+    %% Invalid UTF-8 in a binary inside a list
+    [try string:take(Str0, Sep, Compl, Dir) of
+         Res -> error({unexpected, Str0, Res})
+     catch error:{badarg, _} -> ok
+     end ||
+        Str0 <- [[<<128>>], [<<$a,128>>,$z], [<<$a>>,<<128>>]],
+        {Sep, Compl} <- [{"z", true}, {"abc", false}],
+        Dir <- [leading, trailing]],
 
     ok.
 
@@ -690,6 +701,14 @@ cd_gc(_) ->
     [[128021,8205]|<<>>] = string:next_grapheme(<<128021/utf8,8205/utf8>>), %% Dog + ZWJ
     [[128021,8205,129466]|<<>>] = string:next_grapheme(<<128021/utf8,8205/utf8,129466/utf8>>), %% Dog + ZWJ + Service vest == Service dog
 
+    %% Extended_Pictographic followed by invalid UTF-8
+    [169|<<180>>] = string:next_grapheme(<<169/utf8,180>>), %% Copyright sign
+    [128021|<<255>>] = string:next_grapheme(<<128021/utf8,255>>), %% Dog
+    [[128021,8205]|<<255>>] = string:next_grapheme(<<128021/utf8,8205/utf8,255>>), %% Dog + ZWJ
+    [[128021,65039]|<<255>>] = string:next_grapheme(<<128021/utf8,65039/utf8,255>>), %% Dog + VS16
+    [[128021,8205,129466]|<<255>>] = string:next_grapheme(<<128021/utf8,8205/utf8,129466/utf8,255>>),
+    [169|[<<255>>,$a]] = string:next_grapheme([169,<<255>>,$a]),
+
     ok.
 
 
@@ -805,6 +824,28 @@ nth_lexeme(_) ->
     ?TEST([<<"aae">>,778,"äöoo"], [2,[[$e,778]]], "äöoo"),
     ?TEST([<<"aae">>,778,"äöo21"], [2,[[$e,778],$o]], "äö"),
     ?TEST([<<"aae">>,778,"öeeåäö"], [2,"e"], "åäö"),
+
+    %% Prepend and Hangul are not handled (see module doc), but
+    %% nth_lexeme/3 must be consistent with lexemes/2
+    Prepend = 16#11A84, HangulL = 16#1100, HangulV = 16#1161,
+    ?TEST([$,,Prepend,$,,$\r], [2, ","], [$\r]),
+    ?TEST([$x,$,,Prepend,$,,$y], [2, ","], [Prepend]),
+    %% Not normalized, NFC composes L+V
+    test(?LINE, ?FUNCTION_NAME, [HangulL,HangulV,$b,HangulV,$c], [2, [HangulV]], "b", false),
+    [nth_lexeme_consistent(Str, Seps) ||
+        {Str, Seps} <- [{[$,,Prepend,$,,$\r], ","},
+                        {[$a,Prepend,$,,$b,$,,$c], ","},
+                        {[HangulL,HangulV,$b,HangulV,$c], [HangulV]},
+                        {[$,,[Prepend],[[$,,$\r]]], ","}]],
+    ok.
+
+nth_lexeme_consistent(Str, Seps) ->
+    [begin
+         Lexemes = [unicode:characters_to_list(L) || L <- string:lexemes(S, Seps)],
+         Nth = [unicode:characters_to_list(string:nth_lexeme(S, N, Seps)) ||
+                   N <- lists:seq(1, erlang:length(Lexemes))],
+         ?assertEqual(Lexemes, Nth)
+     end || S <- [Str, unicode:characters_to_binary(Str)]],
     ok.
 
 jaro_similarity(_Config) ->
@@ -833,6 +874,13 @@ jaro_similarity(_Config) ->
     ?TEST("caa", ["cab"], ((2/3+2/3+1)/3)),
     %% With one translation
     ?TEST("caabx", ["caba"], ((4/5+4/4+((4-2/2)/4))/3)),
+
+    %% Repeated graphemes (exercises index-map re-use and window trimming)
+    ?TEST("aaabbb", ["ababab"], 0.9444444444444445),
+    ?TEST("aaaa", ["aaaaaa"], 0.8888888888888888),
+    ?TEST("xxxaaa", ["aaa"], 0.6666666666666666),
+    ?TEST("xxxxxxxxaa", ["aaaaaa"], 0.5111111111111111),
+    ?TEST(lists:duplicate(20, $a), [lists:duplicate(10, $a)], 0.8333333333333334),
 
     InvalidUTF8 = <<192,192>>,
     ?assertError({badarg, _}, string:jaro_similarity("foo", InvalidUTF8)),
@@ -1659,3 +1707,11 @@ join(Config) when is_list(Config) ->
     %% invalid arg type
     ?assertError(_, string:join([apa], "")),
     ok.
+
+-include_lib("kernel/include/eep48.hrl").
+
+doctests(_Config) ->
+    {ok, #docs_v1{ docs = Docs }} = code:get_doc(string),
+    ObsoleteFunctions = [{F,A} || {{function,F,A},_,_,#{},#{group := ~"Obsolete API functions"}} <- Docs],
+    ok = ct_doctest:module(string, [{skipped_blocks, 1},
+                                        {missing_tests, [{trim, 2}] ++ ObsoleteFunctions}]).

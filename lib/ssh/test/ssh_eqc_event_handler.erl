@@ -3,7 +3,7 @@
 %%
 %% SPDX-License-Identifier: Apache-2.0
 %%
-%% Copyright Ericsson AB 2008-2025. All Rights Reserved.
+%% Copyright Ericsson AB 2008-2026. All Rights Reserved.
 %%
 %% Licensed under the Apache License, Version 2.0 (the "License");
 %% you may not use this file except in compliance with the License.
@@ -36,14 +36,16 @@
 -behaviour(gen_event).
 
 add_report_handler() ->
-    error_logger:add_report_handler(?MODULE, [self(),Ref=make_ref()]),
+    Ref = make_ref(),
+    error_logger:add_report_handler(?MODULE, [self(),Ref]),
     receive
 	{event_handler_started,HandlerPid,Ref} ->
 	    {ok,HandlerPid}
     end.
 
 get_reports(Pid) ->
-    Pid ! {get_reports,self(),Ref=make_ref()},
+    Ref = make_ref(),
+    Pid ! {get_reports,self(),Ref},
     receive
 	{reports,Reports,Ref} ->
 	    {ok,Reports}

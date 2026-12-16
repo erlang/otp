@@ -26,6 +26,7 @@
 
 -export([all/0, suite/0,groups/0,init_per_suite/1, end_per_suite/1,
 	 init_per_group/2,end_per_group/2,
+         times/1,
 	 gregorian_days/1,
 	 big_gregorian_days/1,
 	 gregorian_days_edge_cases/1,
@@ -51,7 +52,7 @@
 suite() -> [{ct_hooks,[ts_install_cth]}].
 
 all() ->
-    [gregorian_days, gregorian_seconds, day_of_the_week,
+    [times, gregorian_days, gregorian_seconds, day_of_the_week,
      day_of_the_week_calibrate, leap_years,
      last_day_of_the_month, local_time_to_universal_time_dst,
      iso_week_number, system_time, rfc3339, big_gregorian_days,
@@ -73,6 +74,31 @@ init_per_group(_GroupName, Config) ->
 
 end_per_group(_GroupName, Config) ->
     Config.
+
+times(Config) when is_list(Config) ->
+    ?assertError(_, calendar:time_to_seconds({1.0, 0, 0})),
+    ?assertError(_, calendar:time_to_seconds({0, 1.0, 0})),
+    ?assertError(_, calendar:time_to_seconds({0, 0, 1.0})),
+
+    0 = calendar:time_to_seconds({0, 0, 0}),
+    1 = calendar:time_to_seconds({0, 0, 1}),
+    60 = calendar:time_to_seconds({0, 1, 0}),
+    3600 = calendar:time_to_seconds({1, 0, 0}),
+    3661 = calendar:time_to_seconds({1, 1, 1}),
+    86399 = calendar:time_to_seconds({23, 59, 59}),
+
+    59 = calendar:time_to_seconds({0, 0, 59}),
+    ?assertError(_, calendar:time_to_seconds({0, 0, -1})),
+    ?assertError(_, calendar:time_to_seconds({0, 0, 60})),
+
+    3540 = calendar:time_to_seconds({0, 59, 0}),
+    ?assertError(_, calendar:time_to_seconds({0, -1, 0})),
+    ?assertError(_, calendar:time_to_seconds({0, 60, 0})),
+
+    82800 = calendar:time_to_seconds({23, 0, 0}),
+    ?assertError(_, calendar:time_to_seconds({-1, 0, 0})),
+    ?assertError(_, calendar:time_to_seconds({24, 00, 0})),
+    ok.
 
 %% Tests that date_to_gregorian_days and gregorian_days_to_date
 %% are each others inverses from ?START_YEAR-01-01 up to ?END_YEAR-01-01.
@@ -461,6 +487,34 @@ rfc3339(Config) when is_list(Config) ->
     ?assertError(_, do_parse("9999-12-31T23:59:60Z", [])),
     ?assertError(_, do_format_z(253402300799*1_000_000_000+999_999_999+1, Ns)),
     ?assertError(_, do_parse("2010-04-11T22:35:41", [])), % OTP-16514
+    ?assertError(_, do_parse("2026-04-23T-1:19:54", [])),
+    ?assertError(_, do_parse("2026-04-23T01:-9:54", [])),
+    ?assertError(_, do_parse("2026-04-23T01:09:-4", [])),
+    ?assertError(_, do_parse("2026-04-23T24:09:54", [])),
+    ?assertError(_, do_parse("2026-04-23T01:60:54", [])),
+    ?assertError(_, do_parse("2026-04-23T01:09:60", [])),
+    ?assertError(_, do_parse("2026-04-23T01:09:54+24:00", [])),
+    ?assertError(_, do_parse("2026-04-23T01:09:54-24:00", [])),
+    ?assertError(_, do_parse("2026-04-23T01:09:54+00:60", [])),
+    ?assertError(_, do_parse("2026-04-23T01:09:54+99", [])),
+    ?assertError(_, do_parse("2026-04-23T01:09:54+-1:00", [])),
+    ?assertError(_, do_parse("2026-04-23T01:09:54+01:-9", [])),
+    ?assertError(_, do_parse("2026-04-23T01:09:54++0:+0", [])),
+    ?assertError(_, do_parse("2026-04-23T+1:09:54Z", [])),
+    ?assertError(_, do_parse("2026-04-23T01:+9:54Z", [])),
+    ?assertError(_, do_parse("2026-04-23T01:09:+4Z", [])),
+    ?assertError(_, do_parse("2026-+4-23T01:09:54Z", [])),
+    ?assertError(_, do_parse("2026-04-+3T01:09:54Z", [])),
+    ?assertError(_, do_parse("+026-04-23T01:09:54Z", [])),
+    ?assertError(_, do_parse("-+026-04-23T01:09:54Z", [])),
+    ?assertError(_, do_parse(<<"2026-04-23T+1:09:54Z">>, [])),
+    ?assertError(_, do_parse(<<"2026-+4-23T01:09:54Z">>, [])),
+    ?assertError(_, do_parse(<<"-+026-04-23T01:09:54Z">>, [])),
+    ?assertError(_, do_parse("2026-04-23T01:09:54-+1", [])),
+    ?assertError(_, do_parse(<<"2026-04-23T01:09:54+24:00">>, [])),
+    ?assertError(_, do_parse(<<"2026-04-23T01:09:54++0:+0">>, [])),
+    ?assertError(_, do_format(0, [{offset, "+24:00"}])),
+    ?assertError(_, do_format(0, [{offset, "++0:+0"}])),
     253402300799 = do_parse("9999-12-31T23:59:59Z", []),
 
     "0000-01-01T00:00:00Z" = test_parse("0000-01-01T00:00:00.0+00:00"),
@@ -520,6 +574,15 @@ rfc3339(Config) when is_list(Config) ->
                   [{offset, 120_000_000_000}]++Ns),
     "2000-01-01T10:02:00.000+00:02" =
         do_format(TO * NaPerSec, [{offset, 120 * NaPerSec}]++Na),
+
+    %% The seconds of an offset can't be written, so they are left out
+    "2000-01-01T10:02:00+00:02" = do_format(TO, [{offset, 150}]),
+    "2000-01-01T09:58:00-00:02" = do_format(TO, [{offset, -150}]),
+    "2000-01-01T10:00:00+00:00" = do_format(TO, [{offset, 30}]),
+    "2000-01-01T10:00:00+00:00" = do_format(TO, [{offset, -30}]),
+    "2000-01-01T10:02:00.000+00:02" =
+        do_format(TO * 1000, [{offset, 150_500}]++Ms),
+    TO = do_parse(do_format(TO, [{offset, -150}]), []),
 
     1656147840 = do_parse("2022-06-25 11:04:00+02", []),
     1656155040 = do_parse("2022-06-25 11:04:00-00", []),

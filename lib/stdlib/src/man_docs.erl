@@ -3,7 +3,7 @@
 %%
 %% SPDX-License-Identifier: Apache-2.0
 %%
-%% Copyright Ericsson AB 2024-2025. All Rights Reserved.
+%% Copyright Ericsson AB 2024-2026. All Rights Reserved.
 %%
 %% Licensed under the Apache License, Version 2.0 (the "License");
 %% you may not use this file except in compliance with the License.
@@ -161,6 +161,8 @@ format_one({h5,_,Hs}) ->
     format_one({h3,[],Hs});
 format_one({p,_,Ps}) ->
     format_p(Ps);
+format_one({br,_,_}) ->
+    ~".br\n";
 format_one({pre,_,Ps}) ->
     format_pre(Ps);
 format_one({ol,_,Ol}) ->

@@ -3,7 +3,7 @@
 %%
 %% SPDX-License-Identifier: Apache-2.0
 %%
-%% Copyright Ericsson AB 2018-2025. All Rights Reserved.
+%% Copyright Ericsson AB 2018-2026. All Rights Reserved.
 %%
 %% Licensed under the Apache License, Version 2.0 (the "License");
 %% you may not use this file except in compliance with the License.
@@ -31,7 +31,10 @@
          mapfoldl/0,mapfoldl/1,
          grab_bag/1,redundant_br/1,
          coverage/1,normalize/1,
-         trycatch/1,gh_6599/1]).
+         trycatch/1,gh_6599/1,cs_div/1,gh_11494/1,
+         gh_12046/1]).
+
+-import_record(beam_ssa, [b_set, b_var, b_literal]).
 
 suite() -> [{ct_hooks,[ts_install_cth]}].
 
@@ -55,7 +58,10 @@ groups() ->
        coverage,
        normalize,
        trycatch,
-       gh_6599
+       gh_6599,
+       cs_div,
+       gh_11494,
+       gh_12046
       ]}].
 
 init_per_suite(Config) ->
@@ -1345,9 +1351,6 @@ normalize(_Config) ->
 
     ok.
 
--record(b_var, {name}).
--record(b_literal, {val}).
-
 normalize_commutative(Op) ->
     A = #b_var{name=a},
     B = #b_var{name=b},
@@ -1397,11 +1400,15 @@ normalize_same(Op, Args) ->
 normalize_swapped(Op, [#b_literal{}=Lit,#b_var{}=Var]=Args) ->
     EmptyAnno = #{},
     I0 = make_bset(EmptyAnno, Op, Args),
-    {b_set,EmptyAnno,#b_var{name=1000},Op,[Var,Lit]} = beam_ssa:normalize(I0),
+    #b_set{anno=EmptyAnno,
+           dst=#b_var{name=1000},
+           op=Op,args=[Var,Lit]} = beam_ssa:normalize(I0),
 
     EmptyTypes = #{arg_types => #{}},
     I1 = make_bset(EmptyTypes, Op, Args),
-    {b_set,EmptyTypes,#b_var{name=1000},Op,[Var,Lit]} = beam_ssa:normalize(I1),
+    #b_set{anno=EmptyTypes,
+           dst=#b_var{name=1000},
+           op=Op,args=[Var,Lit]} = beam_ssa:normalize(I1),
 
     IntRange = beam_types:make_integer(0, 1023),
     ArgTypes0 = [{1,IntRange}],
@@ -1422,11 +1429,11 @@ normalize_swapped(Op, [#b_literal{}=Lit,#b_var{}=Var]=Args) ->
 
 make_bset(ArgTypes, Op, Args) when is_list(ArgTypes) ->
     Anno = #{arg_types => maps:from_list(ArgTypes)},
-    {b_set,Anno,#b_var{name=1000},Op,Args};
+    #b_set{anno=Anno,dst=#b_var{name=1000},op=Op,args=Args};
 make_bset(Anno, Op, Args) when is_map(Anno) ->
-    {b_set,Anno,#b_var{name=1000},Op,Args}.
+    #b_set{anno=Anno,dst=#b_var{name=1000},op=Op,args=Args}.
 
-unpack_bset({b_set,Anno,{b_var,1000},Op,Args}) ->
+unpack_bset(#b_set{anno=Anno,dst=#b_var{name=1000},op=Op,args=Args}) ->
     ArgTypes = maps:get(arg_types, Anno, #{}),
     {lists:sort(maps:to_list(ArgTypes)),Op,Args}.
 
@@ -1560,6 +1567,81 @@ gh_6599_7(X, Y) ->
         ok
     end.
 
+cs_div(_Config) ->
+    ?assertError(badarith, cs_div_1(id(2.0))),
+    2 = cs_div_2(id(2)),
+    ok.
+
+cs_div_1(X) when is_number(X) ->
+    X div 1.
+
+cs_div_2(X) when is_integer(X) ->
+    X div 1.
+
+gh_11494(_Config) ->
+    100 = inspect([100]),
+    <<>> = inspect(<<>>),
+    ok.
+
+inspect(Value) ->
+    case Value of
+        Res when is_integer(Res);
+                 is_bitstring(Res) -> Res;
+        [Num] -> inspect(Num)
+    end.
+
+%% GH-12046: ssa_opt_try added a new block for each try on every
+%% pass, even when it had nothing to hoist, so the code never stopped
+%% changing and beam_ssa_opt's fixpoint ran until the iteration limit.
+gh_12046(_Config) ->
+    Src = "-module(gh_12046).\n"
+          "-export([f/1]).\n"
+          "f(X) -> try g(X) of R -> R catch error:_ -> error end.\n"
+          "g(X) -> X + 1.\n",
+    {ok,Tokens,_} = erl_scan:string(Src),
+    Forms = gh_12046_forms(Tokens, []),
+
+    %% Count the calls to beam_ssa_opt:fixpoint/6. A process cannot
+    %% trace itself, so a separate process collects the trace messages.
+    {module,beam_ssa_opt} = code:ensure_loaded(beam_ssa_opt),
+    Counter = spawn_link(fun() -> gh_12046_count(0) end),
+    Session = trace:session_create(?FUNCTION_NAME, Counter, []),
+    try
+        1 = trace:function(Session, {beam_ssa_opt,fixpoint,6}, true, [local]),
+        1 = trace:process(Session, self(), true, [call,arity]),
+        {ok,gh_12046,_} = compile:forms(Forms, [binary,report,
+                                                no_spawn_compiler_process])
+    after
+        trace:session_destroy(Session)
+    end,
+    Counter ! {done,self()},
+    Calls = receive {Counter,Count} -> Count end,
+
+    %% Each call is one pass over the repeated passes. 17 calls (the
+    %% first pass and 16 repetitions) means that the fixpoint was never
+    %% reached.
+    {true,Calls} = {Calls < 16,Calls},
+    ok.
+
+gh_12046_forms([{dot,_}=Dot|Ts], Acc) ->
+    {Form,Rest} = gh_12046_form(Ts, [Dot|Acc]),
+    [Form|gh_12046_forms(Rest, [])];
+gh_12046_forms([T|Ts], Acc) ->
+    gh_12046_forms(Ts, [T|Acc]);
+gh_12046_forms([], []) ->
+    [].
+
+gh_12046_form(Rest, Acc) ->
+    {ok,Form} = erl_parse:parse_form(lists:reverse(Acc)),
+    {Form,Rest}.
+
+gh_12046_count(N) ->
+    receive
+        {trace,_,call,{beam_ssa_opt,fixpoint,6}} ->
+            gh_12046_count(N + 1);
+        {done,From} ->
+            From ! {self(),N}
+    end.
 
 %% The identity function.
 id(I) -> I.

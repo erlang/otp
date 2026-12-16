@@ -4,7 +4,7 @@
 %%
 %% SPDX-License-Identifier: Apache-2.0
 %%
-%% Copyright Ericsson AB 1996-2025. All Rights Reserved.
+%% Copyright Ericsson AB 1996-2026. All Rights Reserved.
 %%
 %% Licensed under the Apache License, Version 2.0 (the "License");
 %% you may not use this file except in compliance with the License.
@@ -22,7 +22,7 @@
 %%
 {application, stdlib,
  [{description, "ERTS  CXC 138 10"},
-  {vsn, "7.3"},
+  {vsn, "8.0.4"},
   {modules, [argparse,
 	     array,
 	     base64,
@@ -125,6 +125,6 @@
                dets]},
   {applications, [kernel]},
   {env, []},
-  {runtime_dependencies, ["sasl-3.0","kernel-@OTP-20028@","erts-16.0.3","crypto-4.5",
+  {runtime_dependencies, ["sasl-3.0","kernel-11.0","erts-16.0.3","crypto-4.5",
 			  "compiler-5.0", "syntax_tools-3.2.1"]}
 ]}.

@@ -593,7 +593,7 @@ Encodes a reference term generated with `erlang:make_ref/0`.
 - **`Node`** - The name of the originating node,
   [encoded as an atom](erl_ext_dist.md#utf8_atoms).
 
-- **`Len`** - A 16-bit big endian unsigned integer not larger than 5.
+- **`Len`** - A 16-bit big endian unsigned integer between 1 and 5.
 
 - **`ID`** - A sequence of `Len` big-endian unsigned integers (4 bytes each, so
   `N'` = 4 \* `Len`), but is to be regarded as uninterpreted data.
@@ -787,7 +787,7 @@ This is the encoding of a native record.
 - **`#Fields`** - Number of fields.
 
 - **`Flags`** - The least significant bit is 0 if this record is not
-    exported, and 1 if not exported. The other bits are reserved for
+    exported, and 1 if it is exported. The other bits are reserved for
     future use and must be set to zero.
 
 - **`Module`** - An atom. The module name of the module where the record is defined.

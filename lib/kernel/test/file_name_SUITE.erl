@@ -4,7 +4,7 @@
 %%
 %% SPDX-License-Identifier: Apache-2.0
 %%
-%% Copyright Ericsson AB 1996-2025. All Rights Reserved.
+%% Copyright Ericsson AB 1996-2026. All Rights Reserved.
 %%
 %% Licensed under the Apache License, Version 2.0 (the "License");
 %% you may not use this file except in compliance with the License.
@@ -179,12 +179,26 @@ normalize(Config) when is_list(Config) ->
 		ok
 	end,
 	[ true = (A =:= prim_file:internal_normalize_utf8(B)) ||
-	    {A,B} <- Pairs ]
+            {A,B} <- Pairs ],
+
+        %% A combining symbol first in the string could crash the
+        %% runtime system.
+        [769,$b] = do_normalize(<<204,129,$b>>),           %Crashed
+        [225,98] = "áb" = do_normalize(<<$a,204,129,$b>>)  %Works
 
     catch
 	throw:need_unicode_mode ->
 	    io:format("Sorry, can only run in unicode mode.~n"),
 	    {skipped,"VM needs to be started in Unicode filename mode"}
+    end.
+
+do_normalize(B) ->
+    Res = prim_file:internal_normalize_utf8(B),
+    case os:type() of
+        {unix,darwin} ->
+            Res = prim_file:internal_native2name(B);
+        _ ->
+            Res
     end.
 
 %% Check file operations on normal file names regardless of unicode mode.
@@ -641,7 +655,7 @@ hopeless_darwin() ->
             %% icky file names worked between 10 and 17, but started returning
             %% EILSEQ in 18. The check against 18..21 is exact in case newer
             %% versions of Darwin support them again.
-            Major < 9 orelse (Major >= 18 andalso Major =< 21);
+            Major < 9 orelse (Major >= 18 andalso Major =< 25);
         _ ->
             false
     end.

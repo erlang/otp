@@ -69,6 +69,10 @@
          mldsa_priv_pkcs8/1,
          mldsa_pub_pem/0,
          mldsa_pub_pem/1,
+         ml_kem_priv_pkcs8/0,
+         ml_kem_priv_pkcs8/1,
+         ml_kem_pub_pem/0,
+         ml_kem_pub_pem/1,
          slh_dsa_priv_pkcs8/0,
          slh_dsa_priv_pkcs8/1,
          slh_dsa_pub_pem/0,
@@ -102,6 +106,8 @@
          mldsa_verify/1,
          mldsa_sign/0,
          mldsa_sign/1,
+         sig_alg_label_binding/0,
+         sig_alg_label_binding/1,
          slh_dsa_verify/0,
          slh_dsa_verify/1,
          slh_dsa_sign/0,
@@ -117,6 +123,8 @@
          pkix_countryname/1,
          pkix_emailaddress/0,
          pkix_emailaddress/1,
+         pkix_domaincomponent/0,
+         pkix_domaincomponent/1,
          pkix_long_commonname/0,
          pkix_long_commonname/1,
          pkix_decode_cert/0,
@@ -129,6 +137,10 @@
          pkix_path_validation/1,
          pkix_path_validation_root_expired/0,
          pkix_path_validation_root_expired/1,
+         pkix_path_validation_forged_chain/0,
+         pkix_path_validation_forged_chain/1,
+         pkix_path_validation_v1_intermediate/0,
+         pkix_path_validation_v1_intermediate/1,
          pkix_ext_key_usage/0,
          pkix_ext_key_usage/1,
          pkix_ext_key_usage_any/0,
@@ -137,9 +149,21 @@
          pkix_extensionreq/1,
          pkix_path_validation_bad_date/0,
          pkix_path_validation_bad_date/1,
+         pkix_ip_subject_alt_name_critical/0,
+         pkix_ip_subject_alt_name_critical/1,
+         pkix_ip_name_constraints/0,
+         pkix_ip_name_constraints/1,
+         pkix_name_constraints_intersection/0,
+         pkix_name_constraints_intersection/1,
+         pkix_name_constraints_per_ca/0,
+         pkix_name_constraints_per_ca/1,
+         pkix_empty_subject_dirname_constraints/0,
+         pkix_empty_subject_dirname_constraints/1,
          pkix_verify_hostname_cn/1,
          pkix_verify_hostname_subjAltName/1,
          pkix_verify_hostname_options/1,
+         pkix_verify_hostname_https_wildcard/0,
+         pkix_verify_hostname_https_wildcard/1,
          pkix_verify_hostname_subjAltName_IP/1,
          pkix_dist_point_uri/0,
          pkix_dist_point_uri/1,
@@ -173,14 +197,15 @@
          short_crl_issuer_hash/0,
          short_crl_issuer_hash/1,
          cacerts_load/0, cacerts_load/1,
-         ocsp_extensions/0, ocsp_extensions/1
+         ocsp_extensions/0, ocsp_extensions/1,
+         cert_without_policy_qualifiers/0, cert_without_policy_qualifiers/1
         ]).
 
 %% Explicit parameters for EC are currently not implemented.
 %%-define('EXPLICIT_EC_PARAMS', true).
 
 -ifdef('EXPLICIT_EC_PARAMS').
--export([ec_pem2/0,
+-export([nc_chain_validate/2, ec_pem2/0,
          ec_pem2/1,
          gen_ec_param_prime_field/0,
          gen_ec_param_prime_field/1,
@@ -188,7 +213,7 @@
          gen_ec_param_char_2_field/1]).
 -endif.
 
--export([list_cacerts/0]).  % debug exports
+-export([nc_chain_validate/2, list_cacerts/0]).  % debug exports
 
 
 -define(TIMEOUT, 120000). % 2 min
@@ -214,15 +239,23 @@ all() ->
      pkix_cmp,
      pkix_countryname,
      pkix_emailaddress,
+     pkix_domaincomponent,
      pkix_long_commonname,
      pkix_decode_cert,
      pkix_decode_cert_empty_rdns,
      pkix_encode,
      pkix_path_validation,
      pkix_path_validation_root_expired,
+     pkix_path_validation_forged_chain,
+     pkix_path_validation_v1_intermediate,
      pkix_ext_key_usage,
      pkix_ext_key_usage_any,
      pkix_path_validation_bad_date,
+     pkix_ip_subject_alt_name_critical,
+     pkix_ip_name_constraints,
+     pkix_name_constraints_intersection,
+     pkix_name_constraints_per_ca,
+     pkix_empty_subject_dirname_constraints,
      pkix_iso_rsa_oid,
      pkix_iso_dsa_oid,
      pkix_rsa_md2_oid,
@@ -236,6 +269,7 @@ all() ->
      pkix_verify_hostname_subjAltName,
      pkix_verify_hostname_subjAltName_IP,
      pkix_verify_hostname_options,
+     pkix_verify_hostname_https_wildcard,
      pkix_dist_point_uri,
      pkix_test_data_all_default,
      pkix_test_data,
@@ -245,19 +279,21 @@ all() ->
      short_crl_issuer_hash,
      cacerts_load,
      ocsp_extensions,
-     pkix_ocsp_validate | maybe_more()
+     pkix_ocsp_validate,
+     cert_without_policy_qualifiers | maybe_more()
     ].
 
 groups() ->
     [{pem_decode_encode, [], [dsa_pem, rsa_pem, rsa_pss_pss_pem,
                               rsa_pss_default_pem, ec_pem,
-			      encrypted_pem_pwdstring, encrypted_pem_pwdfun,
-			      dh_pem, cert_pem, pkcs7_pem, pkcs10_pem,
-			      rsa_priv_pkcs8, dsa_priv_pkcs8, ec_priv_pkcs8,
-			      eddsa_priv_pkcs8, eddsa_priv_rfc5958, mldsa_pub_pem,
-                              mldsa_priv_pkcs8, slh_dsa_pub_pem, slh_dsa_priv_pkcs8]},
+                              encrypted_pem_pwdstring, encrypted_pem_pwdfun,
+                              dh_pem, cert_pem, pkcs7_pem, pkcs10_pem,
+                              rsa_priv_pkcs8, dsa_priv_pkcs8, ec_priv_pkcs8,
+                              eddsa_pub, eddsa_priv_pkcs8, eddsa_priv_rfc5958, mldsa_pub_pem,
+                              mldsa_priv_pkcs8, ml_kem_pub_pem, ml_kem_priv_pkcs8,
+                              slh_dsa_pub_pem, slh_dsa_priv_pkcs8]},
      {sign_verify, [], [rsa_sign_verify, rsa_pss_sign_verify, mldsa_verify,
-                        mldsa_sign, slh_dsa_verify, slh_dsa_sign, dsa_sign_verify,
+                        mldsa_sign, sig_alg_label_binding, slh_dsa_verify, slh_dsa_sign, dsa_sign_verify,
                         eddsa_sign_verify_24_compat, custom_sign_fun_verify]},
      {explicit_ec_params,
       [ec_pem2,
@@ -322,6 +358,13 @@ init_per_testcase(rsa_pss_sign_verify, Config) ->
             {skip, not_supported_by_crypto}
     end;
 
+init_per_testcase(dsa_sign_verify, Config) ->
+    case lists:member(dss, crypto:supports(public_keys)) of
+        true ->
+            Config;
+        false ->
+            {skip, dss_not_supported_by_crypto}
+    end;
 init_per_testcase(TestCase, Config) when TestCase == eddsa_sign_verify_24_compat;
                                          TestCase == pkix_crl_verify_eddsa ->
     case lists:member(eddsa, crypto:supports(public_keys)) of
@@ -331,6 +374,7 @@ init_per_testcase(TestCase, Config) when TestCase == eddsa_sign_verify_24_compat
             {skip, eddsa_not_supported_by_crypto}
     end;
 init_per_testcase(TestCase, Config) when TestCase == mldsa_sign;
+                                         TestCase == sig_alg_label_binding;
                                          TestCase == mldsa_verify ->
     PkAlgs = crypto:supports(public_keys),
     case lists:member(mldsa44, PkAlgs) andalso
@@ -601,21 +645,26 @@ eddsa_pub() ->
 eddsa_pub(Config) when is_list(Config) ->
     Datadir = proplists:get_value(data_dir, Config),
     {ok, EDDSAPubPem} = file:read_file(filename:join(Datadir, "public_eddsa.pem")),
-    [{'SubjectPublicKeyInfo', _, not_encrypted}] = PemEntry =
+    [{'SubjectPublicKeyInfo', _, not_encrypted} = PemEntry] =
         public_key:pem_decode(EDDSAPubPem),
     EDDSAPubKey = public_key:pem_entry_decode(PemEntry),
     true = check_entry_type(EDDSAPubKey, 'ECPoint'),
     {_, {namedCurve, ?'id-Ed25519'}} = EDDSAPubKey,
-    PemEntry0 = public_key:pem_entry_encode('SubjectPublicKeyInfo', EDDSAPubKey),
+    EncPemEntry = public_key:pem_entry_encode('SubjectPublicKeyInfo', EDDSAPubKey),
     ECPemNoEndNewLines = strip_licence(strip_superfluous_newlines(EDDSAPubPem)),
-    ECPemNoEndNewLines = strip_superfluous_newlines(public_key:pem_encode([PemEntry0])).
+    ECPemNoEndNewLines = strip_superfluous_newlines(public_key:pem_encode([EncPemEntry])).
 
 mldsa_priv_pkcs8() ->
     [{doc, "ML-DSA PKCS8 private key decode/encode"}].
 mldsa_priv_pkcs8(Config) when is_list(Config) ->
     ml_dsa_priv("mldsa-44.pem", ?'id-ml-dsa-44', Config),
     ml_dsa_priv("mldsa-65.pem", ?'id-ml-dsa-65', Config),
-    ml_dsa_priv("mldsa-87.pem", ?'id-ml-dsa-87', Config).
+    ml_dsa_priv("mldsa-87.pem", ?'id-ml-dsa-87', Config),
+    [ml_dsa_expanded_priv(Alg, Size)
+     || {Alg, Size} <- [{mldsa44, 2560},
+                        {mldsa65, 4032},
+                        {mldsa87, 4896}]],
+    ok.
 
 ml_dsa_priv(File, AlgOid, Config) ->
     Datadir = proplists:get_value(data_dir, Config),
@@ -626,6 +675,14 @@ ml_dsa_priv(File, AlgOid, Config) ->
     PrivEntry0 = public_key:pem_entry_encode('PrivateKeyInfo', MLDSAKey),
     MLDSAPemNoEndNewLines = strip_licence(strip_superfluous_newlines(MLDSAPrivPem)),
     MLDSAPemNoEndNewLines = strip_superfluous_newlines(public_key:pem_encode([PrivEntry0])).
+
+ml_dsa_expanded_priv(Alg, Size) ->
+    ExpandedKey = binary:copy(<<0>>, Size),
+    PrivateKey0 = #'ML-DSAPrivateKey'{algorithm = Alg,
+                                       expandedkey = ExpandedKey},
+    PKCS8Key = public_key:pem_entry_encode('PrivateKeyInfo', PrivateKey0),
+    PrivateKey0 = public_key:pem_entry_decode(PKCS8Key),
+    ok.
 
 mldsa_pub_pem() ->
     [{doc, "ML-DSA public_key decode/encode"}].
@@ -645,6 +702,42 @@ ml_dsa_pub(File, AlgOid, Config) ->
 
     MLDSAPemNoEndNewLines = strip_licence(strip_superfluous_newlines(MLDSAPubPem)),
     MLDSAPemNoEndNewLines = strip_superfluous_newlines(public_key:pem_encode([PubEntry0])).
+
+ml_kem_priv_pkcs8() ->
+    [{doc, "ML-KEM PKCS8 private key decode/encode"}].
+ml_kem_priv_pkcs8(Config) when is_list(Config) ->
+    ml_kem_priv("ml-kem-512.pem", ?'id-alg-ml-kem-512', Config),
+    ml_kem_priv("ml-kem-768.pem", ?'id-alg-ml-kem-768', Config),
+    ml_kem_priv("ml-kem-1024.pem", ?'id-alg-ml-kem-1024', Config).
+
+ml_kem_priv(File, AlgOid, Config) ->
+    Datadir = proplists:get_value(data_dir, Config),
+    {ok, MLKEMPrivPem} = file:read_file(filename:join(Datadir, File)),
+    [{'PrivateKeyInfo', _, not_encrypted} = PKCS8Key] = public_key:pem_decode(MLKEMPrivPem),
+    MLKEMKey = #'ML-KEMPrivateKey'{} = public_key:pem_entry_decode(PKCS8Key),
+    true = check_entry_type(MLKEMKey, AlgOid),
+    PrivEntry0 = public_key:pem_entry_encode('PrivateKeyInfo', MLKEMKey),
+    MLKEMPemNoEndNewLines = strip_licence(strip_superfluous_newlines(MLKEMPrivPem)),
+    MLKEMPemNoEndNewLines = strip_superfluous_newlines(public_key:pem_encode([PrivEntry0])).
+
+ml_kem_pub_pem() ->
+    [{doc, "ML-KEM public_key decode/encode"}].
+ml_kem_pub_pem(Config) when is_list(Config) ->
+    ml_kem_pub("ml-kem-512_pubkey.pem", ?'id-alg-ml-kem-512', Config),
+    ml_kem_pub("ml-kem-768_pubkey.pem", ?'id-alg-ml-kem-768', Config),
+    ml_kem_pub("ml-kem-1024_pubkey.pem", ?'id-alg-ml-kem-1024', Config).
+
+ml_kem_pub(File, AlgOid, Config) ->
+    Datadir = proplists:get_value(data_dir, Config),
+    {ok, MLKEMPubPem} = file:read_file(filename:join(Datadir, File)),
+     [{'SubjectPublicKeyInfo', _, _} = PubEntry0] =
+        public_key:pem_decode(MLKEMPubPem),
+    MLKEMPubKey = #'ML-KEMPublicKey'{} = public_key:pem_entry_decode(PubEntry0),
+    true = check_entry_type(MLKEMPubKey, AlgOid),
+    PubEntry0 = public_key:pem_entry_encode('SubjectPublicKeyInfo', MLKEMPubKey),
+
+    MLKEMPemNoEndNewLines = strip_licence(strip_superfluous_newlines(MLKEMPubPem)),
+    MLKEMPemNoEndNewLines = strip_superfluous_newlines(public_key:pem_encode([PubEntry0])).
 
 slh_dsa_priv_pkcs8() ->
     [{doc, "SLH-DSA PKCS8 private key decode/encode"}].
@@ -1010,7 +1103,120 @@ mldsa_sign(Config) when is_list(Config) ->
         public_key:pem_decode(MLDSAPrivPem),
     MLDSAPrivKey = #'ML-DSAPrivateKey'{} = public_key:pem_entry_decode(PubEntry1),
     Signature = public_key:sign(Msg, none, MLDSAPrivKey),
-    public_key:verify(Msg, none, Signature, MLDSAPubKey).
+    true = public_key:verify(Msg, none, Signature, MLDSAPubKey),
+    [ml_dsa_generated_sign(Alg, Msg) || Alg <- [mldsa44, mldsa65, mldsa87]],
+    ok.
+
+sig_alg_label_binding() ->
+    [{doc, "The unsigned outer signatureAlgorithm must equal the signed "
+      "inner field and must fit the issuer key."}].
+sig_alg_label_binding(Config) when is_list(Config) ->
+    Chain = #{root => [mldsa_key_opt()], peer => [mldsa_key_opt()]},
+    #{server_config := SConf, client_config := CConf} =
+        public_key:pkix_test_data(#{server_chain => Chain,
+                                    client_chain => Chain}),
+    Leaf = proplists:get_value(cert, SConf),
+    [Root | _] = proplists:get_value(cacerts, CConf),
+    #'OTPCertificate'{tbsCertificate = RootTBS} =
+        public_key:pkix_decode_cert(Root, otp),
+    RootKey = (RootTBS#'OTPTBSCertificate'.subjectPublicKeyInfo)
+        #'OTPSubjectPublicKeyInfo'.subjectPublicKey,
+    {ok, _} = public_key:pkix_path_validation(Root, [Leaf], []),
+    true = public_key:pkix_verify(Leaf, RootKey),
+    %% Relabelled certificates must be rejected, whatever the label
+    Labels = [?'id-ml-dsa-65', ?'id-ml-dsa-87', ?sha256WithRSAEncryption,
+              ?sha1WithRSAEncryption, ?md5WithRSAEncryption],
+    lists:foreach(
+      fun(Label) ->
+              Relabelled = relabel_cert(Leaf, Label),
+              false = public_key:pkix_verify(Relabelled, RootKey),
+              {error, {bad_cert, invalid_signature}} =
+                  public_key:pkix_path_validation(Root, [Relabelled], [])
+      end, Labels),
+    %% The label must fit the key
+    Mldsa44 = ?'id-ml-dsa-44',
+    true = pubkey_cert:sig_alg_matches_key(Mldsa44, RootKey, undefined),
+    lists:foreach(
+      fun(Label) ->
+              false = pubkey_cert:sig_alg_matches_key(Label, RootKey, undefined)
+      end, Labels),
+    EdKey = {#'ECPoint'{point = <<>>}, {namedCurve, ?'id-Ed25519'}},
+    true = pubkey_cert:sig_alg_matches_key(?'id-Ed25519', EdKey, undefined),
+    false = pubkey_cert:sig_alg_matches_key(?'id-Ed448', EdKey, undefined),
+    false = pubkey_cert:sig_alg_matches_key(?sha256WithRSAEncryption, EdKey,
+                                           undefined),
+    %% pkix_sign/2 refuses a label that does not fit the key
+    #'OTPCertificate'{tbsCertificate = LeafTBS} =
+        public_key:pkix_decode_cert(Leaf, otp),
+    BadTBS = LeafTBS#'OTPTBSCertificate'{
+               signature = #'SignatureAlgorithm'{
+                              algorithm = ?md5WithRSAEncryption,
+                              parameters = 'NULL'}},
+    {'EXIT', {{badarg, _}, _}} =
+        (catch public_key:pkix_sign(BadTBS, element(2, public_key:generate_key(mldsa44)))),
+    %% CRLs: same rules
+    crl_sig_alg_binding(),
+    ok.
+
+mldsa_key_opt() ->
+    {Pub, Priv} = public_key:generate_key(mldsa44),
+    {key, {both, Pub, Priv}}.
+
+relabel_cert(Der, Label) ->
+    Cert = public_key:pkix_decode_cert(Der, otp),
+    public_key:pkix_encode(
+      'OTPCertificate',
+      Cert#'OTPCertificate'{
+        signatureAlgorithm = #'SignatureAlgorithm'{algorithm = Label,
+                                                   parameters = asn1_NOVALUE}},
+      otp).
+
+crl_sig_alg_binding() ->
+    #{cert := Root, key := RootPriv} =
+        public_key:pkix_test_root_cert("CRL root", [mldsa_key_opt()]),
+    #'OTPCertificate'{tbsCertificate = RootTBS} =
+        public_key:pkix_decode_cert(Root, otp),
+    Mldsa44 = ?'id-ml-dsa-44',
+    TBSCRL = #'TBSCertList'{
+                version = v2,
+                signature = #'TBSCertList_signature'{algorithm = Mldsa44,
+                                                     parameters = asn1_NOVALUE},
+                issuer = RootTBS#'OTPTBSCertificate'.subject,
+                thisUpdate = {utcTime, "261127000000Z"}},
+    DerTBS = public_key:der_encode('TBSCertList', TBSCRL),
+    Signature = public_key:sign(DerTBS, none, RootPriv),
+    Crl = fun(Label) ->
+                  public_key:der_encode(
+                    'CertificateList',
+                    #'CertificateList'{
+                       tbsCertList = TBSCRL,
+                       signatureAlgorithm =
+                           #'CertificateList_algorithmIdentifier'{
+                              algorithm = Label,
+                              parameters = asn1_NOVALUE},
+                       signature = Signature})
+          end,
+    true = public_key:pkix_crl_verify(Crl(Mldsa44), Root),
+    lists:foreach(
+      fun(Label) ->
+              false = public_key:pkix_crl_verify(Crl(Label), Root)
+      end, [?'id-ml-dsa-65', ?'id-ml-dsa-87', ?sha256WithRSAEncryption,
+            ?sha1WithRSAEncryption, ?md5WithRSAEncryption]).
+
+ml_dsa_generated_sign(Alg, Msg) ->
+    {PublicKey, PrivateKey = #'ML-DSAPrivateKey'{seed = <<>>,
+                                                 expandedkey = ExpandedKey}} =
+        public_key:generate_key(Alg),
+    true = byte_size(ExpandedKey) > 0,
+    Signature = public_key:sign(Msg, none, PrivateKey),
+    true = public_key:verify(Msg, none, Signature, PublicKey),
+    PKCS8Key = public_key:pem_entry_encode('PrivateKeyInfo', PrivateKey),
+    ImportedPrivateKey = #'ML-DSAPrivateKey'{seed = <<>>,
+                                                 expandedkey = ExpandedKey} =
+        public_key:pem_entry_decode(PKCS8Key),
+    ImportedSignature = public_key:sign(Msg, none, ImportedPrivateKey),
+    true = public_key:verify(Msg, none, ImportedSignature, PublicKey),
+    ok.
 
 %--------------------------------------------------------------------
 slh_dsa_verify() ->
@@ -1176,18 +1382,29 @@ pkix_emailaddress(Config) when is_list(Config) ->
     check_emailaddress(Subj).
 
 %%--------------------------------------------------------------------
+pkix_domaincomponent() ->
+    [{doc, "Test workaround for certs that code domainComponent as printableString"}].
+pkix_domaincomponent(Config) when is_list(Config) ->
+    Cert = incorrect_domaincomponent_pkix_cert(),
+    OTPCert = public_key:pkix_decode_cert(Cert, otp),
+    TBSCert = OTPCert#'OTPCertificate'.tbsCertificate,
+    Issuer = TBSCert#'OTPTBSCertificate'.issuer,
+    Subj   = TBSCert#'OTPTBSCertificate'.subject,
+    check_domaincomponent(Issuer),
+    check_domaincomponent(Subj).
+
+%%--------------------------------------------------------------------
 pkix_long_commonname() ->
     [{doc, "Test workaround for certs with CommonName longer than 64 characters"}].
 pkix_long_commonname(Config) when is_list(Config) ->
     Cert = long_commonname_pkix_cert(),
     OTPCert = public_key:pkix_decode_cert(Cert, otp),
-    TBSCert = OTPCert#'OTPCertificate'.tbsCertificate,
-    Issuer = TBSCert#'OTPTBSCertificate'.issuer,
-    Subj   = TBSCert#'OTPTBSCertificate'.subject,
+    RelaxedOTPCert = public_key:pkix_decode_cert(Cert, relaxed),
     ExpectedCN = "This-is-a-very-long-common-name-that-exceeds-"
                  "the-64-character-limit-for-testing.example.com",
-    check_commonname(Issuer, ExpectedCN),
-    check_commonname(Subj, ExpectedCN).
+    check_cert_commonname(OTPCert, ExpectedCN),
+    check_cert_commonname(RelaxedOTPCert, ExpectedCN),
+    true = public_key:pkix_verify(Cert, cert_public_key(OTPCert)).
 
 %%--------------------------------------------------------------------
 pkix_decode_cert() ->
@@ -1236,8 +1453,12 @@ pkix_decode_cert_empty_rdns(Config) when is_list(Config) ->
 pkix_path_validation() ->
     [{doc, "Test PKIX path validation"}].
 pkix_path_validation(Config) when is_list(Config) ->
+    KeyType = case lists:member(dss, crypto:supports(public_keys)) of
+                  true -> dsa;
+                  false -> rsa
+              end,
     CaK = {Trusted,_} =
-	erl_make_certs:make_cert([{key, dsa},
+        erl_make_certs:make_cert([{key, KeyType},
 			     {subject, [
 					{name, "Public Key"},
 					{?'id-at-name', {printableString, "public_key"}},
@@ -1355,6 +1576,141 @@ pkix_path_validation_root_expired(Config) when is_list(Config) ->
     Peer = proplists:get_value(cert, Conf),
     {error, {bad_cert, cert_expired}} = public_key:pkix_path_validation(Root, [ICA, Peer], []).
 
+pkix_path_validation_forged_chain() ->
+    [{doc, "Test that end-entity can not be used as intermediate CA"}].
+pkix_path_validation_forged_chain(Config) when is_list(Config) ->
+    #{cert := Root} = SRootSpec = public_key:pkix_test_root_cert("OTP test server ROOT", []),
+     Exts = [#'Extension'{extnID = ?'id-ce-keyUsage',
+                          extnValue = [keyCertSign, digitalSignature]}],
+    #{server_config := ServerOpts0} =
+        public_key:pkix_test_data(#{server_chain =>
+                                        #{root => SRootSpec,
+                                          intermediates => [[]],
+                                          peer => [{extensions, Exts}]},
+                                    client_chain =>
+                                        #{root => [],
+                                          intermediates => [],
+                                          peer => []}}
+                                 ),
+    {ASN1, Key} = proplists:get_value(key, ServerOpts0),
+    ServerKey = public_key:der_decode(ASN1, Key),
+    ServerCert = public_key:pkix_decode_cert(proplists:get_value(cert, ServerOpts0), otp),
+    [ICA] = [I || I <- proplists:get_value(cacerts, ServerOpts0),
+                   not public_key:pkix_is_self_signed(I)],
+    {_, Subject} = public_key:pkix_subject_id(ServerCert),
+    #'ECPrivateKey'{parameters = Params,
+                    publicKey = PubKey} = public_key:generate_key({namedCurve, ?'secp256r1'}),
+    Algo = #'PublicKeyAlgorithm'{algorithm= ?'id-ecPublicKey', parameters = Params},
+    SPKI = #'OTPSubjectPublicKeyInfo'{algorithm = Algo,
+			       subjectPublicKey = #'ECPoint'{point = PubKey}},
+    #'OTPCertificate'{tbsCertificate = ServerTBC} = ServerCert,
+    NewTBC = ServerTBC#'OTPTBSCertificate'{issuer = Subject,
+                                           subject = {rdnSequence,
+                                                      [[{'AttributeTypeAndValue',
+                                                         {2,5,4,3},
+                                                         {printableString,"forged server Peer cert"}}],
+                                                       [{'AttributeTypeAndValue',
+                                                         {2,5,4,7},
+                                                         {printableString,"Stockholm"}}],
+                                                       [{'AttributeTypeAndValue',{2,5,4,6},"SE"}],
+                                                       [{'AttributeTypeAndValue',
+                                                         {2,5,4,10},
+                                                         {printableString,"erlang"}}],
+                                                       [{'AttributeTypeAndValue',
+                                                         {2,5,4,11},
+                                                         {printableString,"automated testing"}}]]},
+                                           subjectPublicKeyInfo = SPKI,
+                                           extensions = []},
+    ForgedCert = public_key:pkix_sign(NewTBC, ServerKey),
+    Fun = fun(_, _, {bad_cert, _} = R, _) ->
+                  {fail, R};
+             (_, _, {extension, _}, UserState) ->
+                  {unknown, UserState};
+             (_, _, valid, UserState) ->
+                  {valid, UserState};
+             (OTPCert, _, valid_peer, UserState) ->
+                  case public_key:pkix_verify_hostname(OTPCert,
+                                                       [{dns_id, net_adm:localhost()}], []) of
+                      true ->
+                          {valid, UserState};
+                      false ->
+                          {fail, {bad_cert, hostname_check_failed}}
+                  end
+          end,
+    {error, _Err} = public_key:pkix_path_validation(Root, [ICA, ServerCert, ForgedCert],
+                                                   [{verify_fun, {Fun, []}}]).
+
+pkix_path_validation_v1_intermediate() ->
+    [{doc, "An X.509 v1 certificate has no basicConstraints and MUST NOT be "
+      "accepted as an intermediate CA (RFC 5280 6.1.4). A v1 end-entity is "
+      "still valid as a leaf. Regression test for the v1 path not covered by "
+      "the CVE-2026-42789 fix (v1 slipped past the version >= 3 gate in "
+      "pubkey_cert:validate_extensions/4)."}].
+pkix_path_validation_v1_intermediate(Config) when is_list(Config) ->
+    #{cert := Root, key := RootKey} = SRootSpec =
+        public_key:pkix_test_root_cert("OTP test v1 ROOT", []),
+    %% A normal chain: root -> peer. Take the peer cert + key and rebuild it as
+    %% a version 1 certificate with no extensions, re-signed by the root.
+    #{server_config := ServerOpts0} =
+        public_key:pkix_test_data(#{server_chain =>
+                                        #{root => SRootSpec,
+                                          intermediates => [],
+                                          peer => []},
+                                    client_chain =>
+                                        #{root => [],
+                                          intermediates => [],
+                                          peer => []}}),
+    RootCert = public_key:pkix_decode_cert(Root, otp),
+    #'OTPCertificate'{tbsCertificate = RootTBS} = RootCert,
+    RootSubject = RootTBS#'OTPTBSCertificate'.subject,
+
+    PeerCert = public_key:pkix_decode_cert(proplists:get_value(cert, ServerOpts0), otp),
+    #'OTPCertificate'{tbsCertificate = PeerTBS} = PeerCert,
+
+    %% Alice's own key pair (the attacker's legitimately issued v1 cert).
+    #'ECPrivateKey'{parameters = AParams, publicKey = APub} = AliceKey =
+        public_key:generate_key({namedCurve, ?'secp256r1'}),
+    AliceAlgo = #'PublicKeyAlgorithm'{algorithm = ?'id-ecPublicKey',
+                                      parameters = AParams},
+    AliceSPKI = #'OTPSubjectPublicKeyInfo'{algorithm = AliceAlgo,
+                                           subjectPublicKey = #'ECPoint'{point = APub}},
+    AliceSubject = {rdnSequence,
+                    [[{'AttributeTypeAndValue', {2,5,4,3},
+                       {printableString, "alice v1 end entity"}}]]},
+    %% Version 1 certificate (v1 = integer 0 in the decoded TBS), no extensions,
+    %% issued (signed) by the trusted root.
+    AliceV1TBS = PeerTBS#'OTPTBSCertificate'{version = v1,
+                                             issuer = RootSubject,
+                                             subject = AliceSubject,
+                                             subjectPublicKeyInfo = AliceSPKI,
+                                             extensions = asn1_NOVALUE},
+    AliceV1 = public_key:pkix_sign(AliceV1TBS, RootKey),
+
+    %% A forged leaf for an arbitrary identity, signed with alice's key -
+    %% this is what alice could mint if her v1 cert were (wrongly) trusted as CA.
+    #'ECPrivateKey'{parameters = LParams, publicKey = LPub} =
+        public_key:generate_key({namedCurve, ?'secp256r1'}),
+    LeafAlgo = #'PublicKeyAlgorithm'{algorithm = ?'id-ecPublicKey',
+                                     parameters = LParams},
+    LeafSPKI = #'OTPSubjectPublicKeyInfo'{algorithm = LeafAlgo,
+                                          subjectPublicKey = #'ECPoint'{point = LPub}},
+    LeafTBS = PeerTBS#'OTPTBSCertificate'{version = v3,
+                                          issuer = AliceSubject,
+                                          subject = {rdnSequence,
+                                                     [[{'AttributeTypeAndValue', {2,5,4,3},
+                                                        {printableString, "forged.example.com"}}]]},
+                                          subjectPublicKeyInfo = LeafSPKI,
+                                          extensions = []},
+    ForgedLeaf = public_key:pkix_sign(LeafTBS, AliceKey),
+
+    %% (1) v1 certificate used as an INTERMEDIATE must be rejected.
+    {error, {bad_cert, missing_basic_constraint}} =
+        public_key:pkix_path_validation(Root, [AliceV1, ForgedLeaf], []),
+
+    %% (2) v1 certificate used as an END ENTITY (leaf) must still be accepted -
+    %% the fix must not break legitimate v1 leaf certificates.
+    {ok, _} = public_key:pkix_path_validation(Root, [AliceV1], []).
+
 pkix_ext_key_usage() ->
     [{doc, "If extended key usage is a critical extension in a CA (usually not included) make sure it is compatible with keyUsage extension"}].
 pkix_ext_key_usage(Config) when is_list(Config) ->
@@ -1459,24 +1815,42 @@ pkix_path_validation_bad_date(Config) when is_list(Config) ->
     CertificateList = public_key:pem_decode(Bin),
     [Root | CertificateChain] = lists:map(fun({'Certificate', Der, _}) -> Der end, CertificateList),
 
-    % First test error `invalid_validity_dates` being returned correctly without `verify_fun` override
-    {error, {bad_cert, invalid_validity_dates}} = public_key:pkix_path_validation(Root, CertificateChain, []),
+    % Test that `invalid_validity_dates` is returned for the leaf cert.
+    % Use a verify_fun that accepts `cert_expired` (the root CA in this
+    % real Android attestation chain expired 2026-05-24) but rejects
+    % `invalid_validity_dates` so we can assert it is properly raised.
+    {error, {bad_cert, invalid_validity_dates}} =
+        public_key:pkix_path_validation(Root, CertificateChain, [
+            {verify_fun,
+                {fun
+                    (_, {bad_cert, cert_expired}, UserState) ->
+                        {valid, UserState};
+                    (_, {bad_cert, invalid_validity_dates} = Reason, _UserState) ->
+                        {fail, Reason};
+                    (_, {extension, _}, UserState) ->
+                        {unknown, UserState};
+                    (_, valid_peer, UserState) ->
+                        {valid, UserState};
+                    (_, valid, UserState) ->
+                        {valid, UserState}
+                end, []}}
+        ]),
 
-    % Then test no exception thrown if verify_fun function traps the date error
+    % Test that no exception is thrown if verify_fun accepts both errors
     {ok, _} = public_key:pkix_path_validation(Root, CertificateChain, [
-       {verify_fun, % This is the same as ?DEFAULT_VERIFYFUN, but it handles `invalid_validity_dates` gracefully.
+        {verify_fun,
             {fun
-                % Test if we can successfully override `invalid_validity_dates`
+                (_, {bad_cert, cert_expired}, UserState) ->
+                    {valid, UserState};
                 (_, {bad_cert, invalid_validity_dates}, UserState) ->
                     {valid, UserState};
-                (_,{extension, _}, UserState) ->
-		            {unknown, UserState};
+                (_, {extension, _}, UserState) ->
+                    {unknown, UserState};
                 (_, valid_peer, UserState) ->
-				    {valid, UserState};
+                    {valid, UserState};
                 (_, valid, UserState) ->
                     {valid, UserState}
-            end, []}
-        }
+            end, []}}
     ]).
 
 pkix_cmp(Config) when is_list(Config) ->
@@ -1530,6 +1904,275 @@ pkix_cmp(Config) when is_list(Config) ->
     ok.
 
 %%--------------------------------------------------------------------
+pkix_ip_subject_alt_name_critical() ->
+    [{doc, "A critical subjectAltName holding an iPAddress is validated "
+      "without crashing"}].
+pkix_ip_subject_alt_name_critical(Config) when is_list(Config) ->
+    %% Well-formed IPv4/IPv6 accepted; a bad length rejected, not crash.
+    {ok, _} = ip_critical_san_validate(<<10,1,2,3>>),
+    {ok, _} = ip_critical_san_validate(<<16#2001:16,16#db8:16,0:88,1>>),
+    {error, {bad_cert, unknown_critical_extension}} =
+        ip_critical_san_validate(<<10,1,2>>),
+    ok.
+
+ip_critical_san_validate(Address) ->
+    Key = [{key, hardcode_rsa_key(1)}],
+    SubjAltName = #'Extension'{extnID = ?'id-ce-subjectAltName', critical = true,
+                               extnValue = [{iPAddress, Address}]},
+    Data = public_key:pkix_test_data(
+             #{root => Key,
+               intermediates => [],
+               peer => [{extensions, [SubjAltName]} | Key]}),
+    Peer = proplists:get_value(cert, Data),
+    [Root | _] = proplists:get_value(cacerts, Data),
+    public_key:pkix_path_validation(Root, [Peer], []).
+
+%%--------------------------------------------------------------------
+pkix_ip_name_constraints() ->
+    [{doc, "iPAddress name constraints of two intermediate CAs are intersected "
+      "(RFC 5280 6.1.4 (g)), not only accepted when identical"}].
+pkix_ip_name_constraints(Config) when is_list(Config) ->
+    Net8 = ip4_range({10,0,0,0}, 8),
+    Net16 = ip4_range({10,1,0,0}, 16),
+    Other16 = ip4_range({10,2,0,0}, 16),
+    V6Net = <<16#2001:16, 16#db8:16, 0:96, ((1 bsl 32 - 1) bsl 96):128>>,
+    Inside = <<10,1,2,3>>,
+    Outside = <<10,2,0,1>>,
+    %% Nested subnets, in both orders
+    ok = ip_constraints_validate(Net8, Net16, Inside),
+    {error, {bad_cert, name_not_permitted}} = ip_constraints_validate(Net8, Net16, Outside),
+    ok = ip_constraints_validate(Net16, Net8, Inside),
+    {error, {bad_cert, name_not_permitted}} = ip_constraints_validate(Net16, Net8, Outside),
+    %% Identical and disjoint subnets
+    ok = ip_constraints_validate(Net16, Net16, Inside),
+    {error, {bad_cert, name_not_permitted}} = ip_constraints_validate(Net16, Other16, Inside),
+    %% IPv4 constraint followed by an IPv6 constraint permits no IPv4 address
+    {error, {bad_cert, name_not_permitted}} = ip_constraints_validate(Net16, V6Net, Inside),
+    ok.
+
+pkix_name_constraints_intersection() ->
+    [{doc, "permittedSubtrees name constraints are intersected across the "
+      "chain (RFC 5280 6.1.4 (g)(1)). When a CA permits several subtrees of a "
+      "name type and a subordinate CA narrows the set, a name only in the "
+      "dropped subtree must be rejected, while a name in the narrowed set is "
+      "still accepted."}].
+pkix_name_constraints_intersection(Config) when is_list(Config) ->
+    %% dNSName: CA1 permits a.example and b.example, CA2 narrows to
+    %% a.example. A leaf under b.example must now be rejected.
+    ok =
+        nc_validate([{dNSName, "a.example"}, {dNSName, "b.example"}],
+                    [{dNSName, "a.example"}],
+                    [{dNSName, "host.a.example"}]),
+    {error, {bad_cert, name_not_permitted}} =
+        nc_validate([{dNSName, "a.example"}, {dNSName, "b.example"}],
+                    [{dNSName, "a.example"}],
+                    [{dNSName, "host.b.example"}]),
+    %% Same, with the constraints in the reverse chain order.
+    {error, {bad_cert, name_not_permitted}} =
+        nc_validate([{dNSName, "a.example"}],
+                    [{dNSName, "a.example"}, {dNSName, "b.example"}],
+                    [{dNSName, "host.b.example"}]),
+    %% A legitimately narrowing chain must still be accepted: CA1 permits
+    %% example, CA2 narrows to a.example, leaf is host.a.example.
+    ok =
+        nc_validate([{dNSName, "example"}],
+                    [{dNSName, "a.example"}],
+                    [{dNSName, "host.a.example"}]),
+    %% uniformResourceIdentifier: a leaf in the subtree the subordinate
+    %% CA dropped must be rejected (the intersection bypass).
+    {error, {bad_cert, name_not_permitted}} =
+        nc_validate([{uniformResourceIdentifier, "a.example"},
+                     {uniformResourceIdentifier, "b.example"}],
+                    [{uniformResourceIdentifier, "a.example"}],
+                    [{uniformResourceIdentifier, "https://host.b.example"}]),
+    %% A three-CA chain narrowing at each level: CA1 {a,b,c}, CA2 {a,b},
+    %% CA3 {a}. Only a leaf under a is accepted; b (dropped by CA3) and
+    %% c (dropped by CA2) must be rejected.
+    ok =
+        nc_validate([[{dNSName, "a.example"}, {dNSName, "b.example"},
+                      {dNSName, "c.example"}],
+                     [{dNSName, "a.example"}, {dNSName, "b.example"}],
+                     [{dNSName, "a.example"}]],
+                    [{dNSName, "host.a.example"}]),
+    {error, {bad_cert, name_not_permitted}} =
+        nc_validate([[{dNSName, "a.example"}, {dNSName, "b.example"},
+                      {dNSName, "c.example"}],
+                     [{dNSName, "a.example"}, {dNSName, "b.example"}],
+                     [{dNSName, "a.example"}]],
+                    [{dNSName, "host.b.example"}]),
+    {error, {bad_cert, name_not_permitted}} =
+        nc_validate([[{dNSName, "a.example"}, {dNSName, "b.example"},
+                      {dNSName, "c.example"}],
+                     [{dNSName, "a.example"}, {dNSName, "b.example"}],
+                     [{dNSName, "a.example"}]],
+                    [{dNSName, "host.c.example"}]),
+    ok.
+
+pkix_name_constraints_per_ca() ->
+    [{doc, "Name constraints of different CAs in a chain are combined as "
+      "RFC 5280 6.1.4 requires: permitted subtrees are intersected per CA, "
+      "excluded subtrees are a union, and a name type that only some CAs "
+      "constrain is only restricted by those CAs"}].
+pkix_name_constraints_per_ca(Config) when is_list(Config) ->
+    Rejected = {error, {bad_cert, name_not_permitted}},
+    Net16 = {iPAddress, ip4_range({10,1,0,0}, 16)},
+    Net192 = {iPAddress, ip4_range({192,168,0,0}, 16)},
+    %% iPAddress, dropped subtree: CA1 permits two networks, CA2 only one
+    %% of them. An address in the dropped network must be rejected.
+    ok = nc_chain_validate([{[Net16, Net192], []}, {[Net16], []}],
+                           [{iPAddress, <<10,1,2,3>>}]),
+    Rejected = nc_chain_validate([{[Net16, Net192], []}, {[Net16], []}],
+                                 [{iPAddress, <<192,168,0,1>>}]),
+    %% Permit at one CA, exclude at another, in both chain orders
+    Permit = {[{dNSName, "a.example"}], []},
+    Exclude = {[], [{dNSName, "bad.a.example"}]},
+    ok = nc_chain_validate([Permit, Exclude], [{dNSName, "host.a.example"}]),
+    Rejected = nc_chain_validate([Permit, Exclude],
+                                 [{dNSName, "host.bad.a.example"}]),
+    ok = nc_chain_validate([Exclude, Permit], [{dNSName, "host.a.example"}]),
+    Rejected = nc_chain_validate([Exclude, Permit],
+                                 [{dNSName, "host.bad.a.example"}]),
+    %% Different name types at different CAs: each CA only restricts the
+    %% type it names. Both types must be inside their own CA's subtree.
+    DnsCA = {[{dNSName, "a.example"}], []},
+    IpCA = {[Net16], []},
+    ok = nc_chain_validate([DnsCA, IpCA],
+                           [{dNSName, "host.a.example"}, {iPAddress, <<10,1,2,3>>}]),
+    Rejected = nc_chain_validate([DnsCA, IpCA],
+                                 [{dNSName, "host.a.example"}, {iPAddress, <<10,2,0,1>>}]),
+    Rejected = nc_chain_validate([DnsCA, IpCA],
+                                 [{dNSName, "host.b.example"}, {iPAddress, <<10,1,2,3>>}]),
+    ok = nc_chain_validate([DnsCA, IpCA], [{dNSName, "host.a.example"}]),
+    %% rfc822Name, dropped subtree: CA2 narrows {a.example, b.example}
+    %% to {a.example}. The subject of the peer made by pkix_test_data/1
+    %% carries an emailAddress in example.org, which is also checked
+    %% against rfc822Name constraints, so both CAs permit example.org.
+    Mail = [{[{rfc822Name, "a.example"}, {rfc822Name, "b.example"},
+              {rfc822Name, "example.org"}], []},
+            {[{rfc822Name, "a.example"}, {rfc822Name, "example.org"}], []}],
+    ok = nc_chain_validate(Mail, [{rfc822Name, "user@a.example"}]),
+    Rejected = nc_chain_validate(Mail, [{rfc822Name, "user@b.example"}]),
+    %% and with the CAs in reverse order
+    Rejected = nc_chain_validate(lists:reverse(Mail),
+                                 [{rfc822Name, "user@b.example"}]),
+    ok.
+
+%% root -> CA permitting Perm1 -> CA permitting Perm2 -> peer with the
+%% given subjectAltName entries. Returns ok or the path-validation error.
+nc_validate(Perm1, Perm2, PeerSan) ->
+    nc_validate([Perm1, Perm2], PeerSan).
+
+%% One intermediate CA per permitted set.
+nc_validate(Perms, PeerSan) ->
+    nc_chain_validate([{P, []} || P <- Perms], PeerSan).
+
+%% root -> one intermediate CA per {Permitted, Excluded} pair, in order
+%% -> peer with the given subjectAltName entries. An empty list leaves
+%% that kind of subtree out of the CA's nameConstraints.
+nc_chain_validate(CAs, PeerSan) ->
+    Key = [{key, hardcode_rsa_key(1)}],
+    Subtrees = fun([]) -> asn1_NOVALUE;
+                  (Bases) -> [#'GeneralSubtree'{base = B} || B <- Bases]
+               end,
+    NC = fun({Permitted, Excluded}) ->
+                 #'Extension'{extnID = ?'id-ce-nameConstraints', critical = true,
+                              extnValue = #'NameConstraints'{
+                                             permittedSubtrees = Subtrees(Permitted),
+                                             excludedSubtrees = Subtrees(Excluded)}}
+         end,
+    San = #'Extension'{extnID = ?'id-ce-subjectAltName', critical = false,
+                       extnValue = PeerSan},
+    Intermediates = [[{extensions, [NC(CA)]} | Key] || CA <- CAs],
+    Data = public_key:pkix_test_data(
+             #{root => Key,
+               intermediates => Intermediates,
+               peer => [{extensions, [San]} | Key]}),
+    Peer = proplists:get_value(cert, Data),
+    [Root | _] = CACerts = proplists:get_value(cacerts, Data),
+    Chain = lists:reverse([C || C <- CACerts, not public_key:pkix_is_self_signed(C)]),
+    case public_key:pkix_path_validation(Root, Chain ++ [Peer], []) of
+        {ok, _} -> ok;
+        Error -> Error
+    end.
+
+%%--------------------------------------------------------------------
+pkix_empty_subject_dirname_constraints() ->
+    [{doc, "An empty subject is not checked against directoryName name "
+      "constraints (RFC 5280 4.2.1.10), but subjectAltName entries and a "
+      "non-empty subject still are"}].
+pkix_empty_subject_dirname_constraints(Config) when is_list(Config) ->
+    Permitted = nc_org_dn("Permitted"),
+    Other = nc_org_dn("Other"),
+    Empty = {rdnSequence, []},
+    ok = nc_dirname_validate(Permitted, Empty, Permitted),
+    {error, {bad_cert, name_not_permitted}} =
+        nc_dirname_validate(Permitted, Empty, Other),
+    {error, {bad_cert, distinguished_name_not_permitted}} =
+        nc_dirname_validate(Permitted, Other, Permitted),
+    ok = nc_dirname_validate(Permitted, Permitted, Permitted),
+    ok.
+
+nc_org_dn(Org) ->
+    {rdnSequence, [[#'AttributeTypeAndValue'{type = ?'id-at-organizationName',
+                                              value = {printableString, Org}}]]}.
+
+%% root -> CA permitting PermittedDN -> peer with Subject and a
+%% directoryName subjectAltName. The generated peer is re-signed with
+%% the replaced subject, as pkix_test_data has no subject option.
+nc_dirname_validate(PermittedDN, Subject, SanDN) ->
+    Key = [{key, hardcode_rsa_key(1)}],
+    NC = #'Extension'{extnID = ?'id-ce-nameConstraints', critical = true,
+                      extnValue = #'NameConstraints'{
+                                     permittedSubtrees =
+                                         [#'GeneralSubtree'{base = {directoryName, PermittedDN}}]}},
+    San = #'Extension'{extnID = ?'id-ce-subjectAltName', critical = false,
+                       extnValue = [{directoryName, SanDN}]},
+    Data = public_key:pkix_test_data(
+             #{root => Key,
+               intermediates => [[{extensions, [NC]} | Key]],
+               peer => [{extensions, [San]} | Key]}),
+    #'OTPCertificate'{tbsCertificate = TBS} =
+        public_key:pkix_decode_cert(proplists:get_value(cert, Data), otp),
+    Peer = public_key:pkix_sign(TBS#'OTPTBSCertificate'{subject = Subject},
+                                hardcode_rsa_key(1)),
+    [Root | _] = CACerts = proplists:get_value(cacerts, Data),
+    Chain = lists:reverse([C || C <- CACerts, not public_key:pkix_is_self_signed(C)]),
+    case public_key:pkix_path_validation(Root, Chain ++ [Peer], []) of
+        {ok, _} -> ok;
+        Error -> Error
+    end.
+
+ip4_range({A,B,C,D}, Prefix) ->
+    Mask = (16#FFFFFFFF bsl (32 - Prefix)) band 16#FFFFFFFF,
+    <<A,B,C,D, Mask:32>>.
+
+%% root -> CA permitting Range1 -> CA permitting Range2 -> peer with IP subjAltName
+ip_constraints_validate(Range1, Range2, Address) ->
+    Key = [{key, hardcode_rsa_key(1)}],
+    NameConstraints =
+        fun(Range) ->
+                #'Extension'{extnID = ?'id-ce-nameConstraints', critical = true,
+                             extnValue = #'NameConstraints'{
+                                            permittedSubtrees =
+                                                [#'GeneralSubtree'{base = {iPAddress, Range}}]}}
+        end,
+    SubjAltName = #'Extension'{extnID = ?'id-ce-subjectAltName', critical = false,
+                               extnValue = [{iPAddress, Address}]},
+    Data = public_key:pkix_test_data(
+             #{root => Key,
+               intermediates => [[{extensions, [NameConstraints(Range1)]} | Key],
+                                 [{extensions, [NameConstraints(Range2)]} | Key]],
+               peer => [{extensions, [SubjAltName]} | Key]}),
+    Peer = proplists:get_value(cert, Data),
+    [Root | _] = CACerts = proplists:get_value(cacerts, Data),
+    %% cacerts holds the root and the intermediates, peer issuer first
+    Chain = lists:reverse([C || C <- CACerts, not public_key:pkix_is_self_signed(C)]),
+    case public_key:pkix_path_validation(Root, Chain ++ [Peer], []) of
+        {ok, _} -> ok;
+        Error -> Error
+    end.
+
+%%--------------------------------------------------------------------
 %% To generate the PEM file contents:
 %%
 %% openssl req -x509 -nodes -newkey rsa:1024 -keyout /dev/null -subj '/C=SE/CN=example.com/CN=*.foo.example.com/CN=a*b.bar.example.com/O=erlang.org' > public_key_SUITE_data/pkix_verify_hostname_cn.pem
@@ -1543,25 +2186,14 @@ pkix_verify_hostname_cn(Config) ->
     DataDir = proplists:get_value(data_dir, Config),
     {ok,Bin} = file:read_file(filename:join(DataDir,"pkix_verify_hostname_cn.pem")),
     Cert = public_key:pkix_decode_cert(element(2,hd(public_key:pem_decode(Bin))), otp),
-
-    %% Check that 1) only CNs are checked,
-    %%            2) an empty label does not match a wildcard and
-    %%            3) a wildcard does not match more than one label
+    %% Fallback hostname check against CommonName is no longer allowed
     false = public_key:pkix_verify_hostname(Cert, [{dns_id,"erlang.org"},
 						   {dns_id,"foo.EXAMPLE.com"},
 						   {dns_id,"b.a.foo.EXAMPLE.com"}]),
-
-    %% Check that a hostname is extracted from a https-uri and used for checking:
-    true =  public_key:pkix_verify_hostname(Cert, [{uri_id,"HTTPS://EXAMPLE.com"}]),
-
-    %% Check wildcard matching one label:
-    true =  public_key:pkix_verify_hostname(Cert, [{dns_id,"a.foo.EXAMPLE.com"}]),
-
-    %% Check wildcard with surrounding chars matches one label:
-    true =  public_key:pkix_verify_hostname(Cert, [{dns_id,"accb.bar.EXAMPLE.com"}]),
-
-    %% Check that a wildcard with surrounding chars matches an empty string:
-    true =  public_key:pkix_verify_hostname(Cert, [{uri_id,"https://ab.bar.EXAMPLE.com"}]).
+    false =  public_key:pkix_verify_hostname(Cert, [{uri_id,"HTTPS://EXAMPLE.com"}]),
+    false =  public_key:pkix_verify_hostname(Cert, [{dns_id,"a.foo.EXAMPLE.com"}]),
+    false =  public_key:pkix_verify_hostname(Cert, [{dns_id,"accb.bar.EXAMPLE.com"}]),
+    false =  public_key:pkix_verify_hostname(Cert, [{uri_id,"https://ab.bar.EXAMPLE.com"}]).
 
 %%--------------------------------------------------------------------
 %% To generate the PEM file contents:
@@ -1611,63 +2243,103 @@ pkix_verify_hostname_subjAltName(Config) ->
     ok.
 
 %%--------------------------------------------------------------------
-%% Uses the pem-file for pkix_verify_hostname_cn
-%% Subject: C=SE, CN=example.com, CN=*.foo.example.com, CN=a*b.bar.example.com, O=erlang.org
+%% Uses the pem-file for pkix_verify_hostname_subjAltName.pem
+%% Subject: Subject Alt Names: 
+%%              [{dNSName,"kb.example.org"},
+%%              {uniformResourceIdentifier,"http://www.example.org"},
+%%              {uniformResourceIdentifier,"https://wws.example.org"}]}]
 pkix_verify_hostname_options(Config) ->
     DataDir = proplists:get_value(data_dir, Config),
-    {ok,Bin} = file:read_file(filename:join(DataDir,"pkix_verify_hostname_cn.pem")),
+    {ok,Bin} = file:read_file(filename:join(DataDir,"pkix_verify_hostname_subjAltName.pem")),
     Cert = public_key:pkix_decode_cert(element(2,hd(public_key:pem_decode(Bin))), otp),
 
     %% Check that the fail_callback is called and is presented the correct certificate:
-    true = public_key:pkix_verify_hostname(Cert, [{dns_id,"erlang.org"}],
+    true = public_key:pkix_verify_hostname(Cert, [{dns_id,"kb.example.org"}],
 					   [{fail_callback,
 					     fun(#'OTPCertificate'{}=C) when C==Cert ->
 						     true; % To test the return value matters
 						(#'OTPCertificate'{}=C) ->
 						     ct:log("~p:~p: Wrong cert:~n~p~nExpect~n~p",
 							    [?MODULE, ?LINE, C, Cert]),
-						     ct:fail("Wrong cert, see log");
+                                                     ct:fail("Wrong cert, see log");
 						(C) ->
 						     ct:log("~p:~p: Bad cert: ~p",[?MODULE,?LINE,C]),
-						     ct:fail("Bad cert, see log")
+                                                     ct:fail("Bad cert, see log")
 					     end}]),
 
-    %% Check the callback for user-provided match functions:
-    true =  public_key:pkix_verify_hostname(Cert, [{dns_id,"very.wrong.domain"}],
-					    [{match_fun,
-					      fun("very.wrong.domain", {cn,"example.com"}) ->
-						      true;
-						 (_, _) ->
-						      false
-					      end}]),
-    false = public_key:pkix_verify_hostname(Cert, [{dns_id,"not.example.com"}],
+    false = public_key:pkix_verify_hostname(Cert, [{dns_id,"not.example.org"}],
 					    [{match_fun, fun(_, _) -> default end}]),
-    true =  public_key:pkix_verify_hostname(Cert, [{dns_id,"example.com"}],
+    true =  public_key:pkix_verify_hostname(Cert, [{dns_id,"kb.example.org"}],
 					    [{match_fun, fun(_, _) -> default end}]),
 
     %% Check the callback for user-provided fqdn extraction:
     true =  public_key:pkix_verify_hostname(Cert, [{uri_id,"some://very.wrong.domain"}],
-					    [{fqdn_fun,
-					      fun({uri_id, "some://very.wrong.domain"}) ->
-						      "example.com";
-						 (_) ->
-						      ""
-					      end}]),
-    true =  public_key:pkix_verify_hostname(Cert, [{uri_id,"https://example.com"}],
-					    [{fqdn_fun, fun(_) -> default end}]),
+                                            [{fqdn_fun,
+                                              fun({uri_id, "some://very.wrong.domain"}) ->
+                                                      "kb.example.org";
+                                                 (_) ->
+                                                      ""
+                                              end}]),
+    true =  public_key:pkix_verify_hostname(Cert, [{uri_id,"https://wws.example.org"}],
+                                            [{fqdn_fun, fun(_) -> default end}]),
     false =  public_key:pkix_verify_hostname(Cert, [{uri_id,"some://very.wrong.domain"}]),
 
-    true = public_key:pkix_verify_hostname(Cert, [{dns_id,"example.com"}]),
-    true = public_key:pkix_verify_hostname(Cert, [{dns_id,"abb.bar.example.com"}]),
-    false = public_key:pkix_verify_hostname(Cert, [{dns_id,"example.com"},
-                                                   {dns_id,"abb.bar.example.com"}],
-                                            [{fqdn_fun,fun(_)->undefined end}]),
-    %% Test that a common name is matched fully, that is do not allow prefix matches
-    %% with less dots (".")
-    {ok, PrefixBin} = file:read_file(filename:join(DataDir,"prefix-dots.pem")),
-    PrefixCert = public_key:pkix_decode_cert(element(2,hd(public_key:pem_decode(PrefixBin))), otp),
-    true = public_key:pkix_verify_hostname(PrefixCert, [{dns_id,"..a"}]),
-    false = public_key:pkix_verify_hostname(PrefixCert, [{dns_id,".a"}]).
+    true = public_key:pkix_verify_hostname(Cert,
+                                           [{dns_id,"foobar.example.org"}],
+                                           [{match_fun,
+                                             public_key:pkix_verify_hostname_match_fun(https)}]).
+
+%%--------------------------------------------------------------------
+pkix_verify_hostname_https_wildcard() ->
+    [{doc, "Wildcard rules of pkix_verify_hostname_match_fun(https), "
+      "following RFC 6125 6.4.3"}].
+pkix_verify_hostname_https_wildcard(Config) when is_list(Config) ->
+    Match = public_key:pkix_verify_hostname_match_fun(https),
+    Check = fun(Name, FQDN) -> Match({dns_id, FQDN}, {dNSName, Name}) end,
+    %% Full-label wildcard
+    true  = Check("*.example.com", "foo.example.com"),
+    true  = Check("*.example.com", "FOO.EXAMPLE.COM"),
+    false = Check("*.example.com", "a.b.example.com"),
+    false = Check("*.example.com", "example.com"),
+    true  = Check("*.example.com", "xn--bcher-kva.example.com"),
+    %% Partial wildcard at the start or end of the label
+    true  = Check("f*.example.com", "foo.example.com"),
+    true  = Check("f*.example.com", "f.example.com"),
+    true  = Check("*o.example.com", "foo.example.com"),
+    false = Check("x*.example.com", "xn--bcher-kva.example.com"),
+    false = Check("xn--*.example.com", "xn--abc.example.com"),
+    %% The wildcard only covers letters, digits, "-" and "_"
+    true  = Check("*.example.com", "a-b1.example.com"),
+    true  = Check("*.example.com", "a_b.example.com"),
+    true  = Check("f*.example.com", "f-o_1.example.com"),
+    false = Check("*.example.com", "a b.example.com"),
+    false = Check("*.example.com", "a!b.example.com"),
+    false = Check("*.example.com", [$b, 252 | "cher.example.com"]),
+    false = Check("b*.example.com", [$b, 252 | "cher.example.com"]),
+    false = Check("*r.example.com", [$b, 252 | "cher.example.com"]),
+    false = Check("f*.example.com", "f o.example.com"),
+    %% Wildcard in the middle of the label, or more than one
+    false = Check("f*o.example.com", "foo.example.com"),
+    false = Check("f*o.example.com", "fo.example.com"),
+    false = Check("**.example.com", "foo.example.com"),
+    false = Check("f*o*.example.com", "foo.example.com"),
+    %% Wildcard not in the leftmost label, or too few labels after it
+    false = Check("foo.*.example.com", "foo.bar.example.com"),
+    false = Check("*.com", "example.com"),
+    false = Check("*", "localhost"),
+    false = Check("*.com.", "example.com."),
+    false = Check("*..com", "a..com"),
+    %% An absolute host name (trailing dot) only matches an exact name
+    %% with a trailing dot, never a wildcard
+    false = Check("*.example.com.", "foo.example.com."),
+    false = Check("*.example.com", "foo.example.com."),
+    true  = Check("foo.example.com.", "foo.example.com."),
+    %% No wildcard
+    true  = Check("www.example.com", "www.example.com"),
+    false = Check("www.example.com", "ww.example.com"),
+    true  = Check("example.com", "example.com"),
+    true  = Check("localhost", "localhost"),
+    ok.
 
 %%--------------------------------------------------------------------
 %% To generate the PEM file contents:
@@ -1874,8 +2546,8 @@ pkix_hash_type(Config) when is_list(Config) ->
     sha512 = public_key:pkix_hash_type(?'id-sha512'),
     sha384 = public_key:pkix_hash_type(?'id-sha384'),
     sha256 = public_key:pkix_hash_type(?'id-sha256'),
-    sha224 = public_key:pkix_hash_type('id-sha224'),
-    md5 = public_key:pkix_hash_type('id-md5').
+    sha224 = public_key:pkix_hash_type(?'id-sha224'),
+    md5 = public_key:pkix_hash_type(?'id-md5').
 
 
 %%--------------------------------------------------------------------
@@ -2136,6 +2808,25 @@ cacerts_load(Config) ->
     Datadir = proplists:get_value(data_dir, Config),
     {error, enoent} = public_key:cacerts_load("/dummy.file"),
 
+    %% When no CA certificates can be found (missing bundle or one
+    %% without any CA certificates) this should surface as a
+    %% {failed_load_cacerts, no_cacerts_found} error through cacerts_get()
+    %% and be formattable, not crash the error conversion
+    _ = public_key:cacerts_clear(),
+    EmptyDir = filename:join(proplists:get_value(priv_dir, Config),
+                             "empty_cacerts_dir"),
+    ok = filelib:ensure_path(EmptyDir),
+    {error, no_cacerts_found} = pubkey_os_cacerts:load([EmptyDir]),
+    application:set_env(public_key, cacerts_path, EmptyDir),
+    try public_key:cacerts_get() of
+        _ -> ct:fail(no_cacerts_found_not_raised)
+    catch
+        error:{failed_load_cacerts, no_cacerts_found} = Error:ST ->
+            #{general := _, reason := _} =
+                pubkey_os_cacerts:format_error(Error, ST)
+    end,
+    application:unset_env(public_key, cacerts_path),
+
     %% White box testing of paths loading
     %% TestDirs
     ok = pubkey_os_cacerts:load([filename:join(Datadir, "non_existing_dir"),
@@ -2302,6 +2993,18 @@ bAMOCtAd2sl//30zzUVW1dc=
 """.
 
 %%--------------------------------------------------------------------
+cert_without_policy_qualifiers() ->
+    [{doc, "Decode certificate with policy qualifiers omitted"}].
+cert_without_policy_qualifiers(Config) when is_list(Config) ->
+    Datadir = proplists:get_value(data_dir, Config),
+
+     [{_, Der, _} = Entry] =
+        erl_make_certs:pem_to_der(
+          filename:join(Datadir, "policy_qualifiers_missing.pem")),
+    pubkey_cert_records:decode_cert(Der),
+    asn1_encode_decode(Entry).
+
+%%--------------------------------------------------------------------
 %% Internal functions ------------------------------------------------
 %%--------------------------------------------------------------------
 asn1_encode_decode({Asn1Type, Der, not_encrypted} = Entry) ->
@@ -2336,8 +3039,34 @@ do_check_emailaddress([#'AttributeTypeAndValue'{type = ?'id-emailAddress',
 do_check_emailaddress([_| Rest]) ->
     do_check_emailaddress(Rest).
 
+check_domaincomponent({rdnSequence,DirName}) ->
+    do_check_domaincomponent(lists:append(DirName), ["com", "example"]).
+do_check_domaincomponent(_, []) ->
+    ok;
+do_check_domaincomponent([], Missing) ->
+    ct:fail({missing_domain_component, Missing});
+do_check_domaincomponent([#'AttributeTypeAndValue'{type = ?'id-domainComponent',
+                                                   value = Value}|Rest],
+                         [Value|Expected]) ->
+    do_check_domaincomponent(Rest, Expected);
+do_check_domaincomponent([#'AttributeTypeAndValue'{type = ?'id-domainComponent',
+                                                   value = Value}|_], _) ->
+    ct:fail({incorrect_domain_component, Value});
+do_check_domaincomponent([_| Rest], Expected) ->
+    do_check_domaincomponent(Rest, Expected).
+
 check_commonname({rdnSequence, DirName}, ExpectedCN) ->
     do_check_commonname(DirName, ExpectedCN).
+check_cert_commonname(#'OTPCertificate'{tbsCertificate = TBSCert}, ExpectedCN) ->
+    Issuer = TBSCert#'OTPTBSCertificate'.issuer,
+    Subj   = TBSCert#'OTPTBSCertificate'.subject,
+    check_commonname(Issuer, ExpectedCN),
+    check_commonname(Subj, ExpectedCN).
+
+cert_public_key(#'OTPCertificate'{tbsCertificate = TBSCert}) ->
+    PublicKeyInfo = TBSCert#'OTPTBSCertificate'.subjectPublicKeyInfo,
+    PublicKeyInfo#'OTPSubjectPublicKeyInfo'.subjectPublicKey.
+
 do_check_commonname([], _ExpectedCN) ->
     ok;
 do_check_commonname([#'AttributeTypeAndValue'{type = ?'id-at-commonName',
@@ -2375,6 +3104,12 @@ check_entry_type(#'ML-DSAPublicKey'{algorithm = mldsa65}, ?'id-ml-dsa-65') ->
     true;
 check_entry_type(#'ML-DSAPublicKey'{algorithm = mldsa87}, ?'id-ml-dsa-87') ->
     true;
+check_entry_type(#'ML-KEMPublicKey'{algorithm = mlkem512}, ?'id-alg-ml-kem-512') ->
+    true;
+check_entry_type(#'ML-KEMPublicKey'{algorithm = mlkem768}, ?'id-alg-ml-kem-768') ->
+    true;
+check_entry_type(#'ML-KEMPublicKey'{algorithm = mlkem1024}, ?'id-alg-ml-kem-1024') ->
+    true;
 check_entry_type(#'SLH-DSAPublicKey'{algorithm = slh_dsa_sha2_128s}, ?'id-slh-dsa-sha2-128s') ->
     true;
 check_entry_type(#'ML-DSAPrivateKey'{algorithm = mldsa44}, ?'id-ml-dsa-44') ->
@@ -2382,6 +3117,12 @@ check_entry_type(#'ML-DSAPrivateKey'{algorithm = mldsa44}, ?'id-ml-dsa-44') ->
 check_entry_type(#'ML-DSAPrivateKey'{algorithm = mldsa65}, ?'id-ml-dsa-65') ->
     true;
 check_entry_type(#'ML-DSAPrivateKey'{algorithm = mldsa87}, ?'id-ml-dsa-87') ->
+    true;
+check_entry_type(#'ML-KEMPrivateKey'{algorithm = mlkem512}, ?'id-alg-ml-kem-512') ->
+    true;
+check_entry_type(#'ML-KEMPrivateKey'{algorithm = mlkem768}, ?'id-alg-ml-kem-768') ->
+    true;
+check_entry_type(#'ML-KEMPrivateKey'{algorithm = mlkem1024}, ?'id-alg-ml-kem-1024') ->
     true;
 check_entry_type(#'SLH-DSAPrivateKey'{algorithm = slh_dsa_sha2_128s}, ?'id-slh-dsa-sha2-128s') ->
     true;
@@ -2461,6 +3202,53 @@ long_commonname_pkix_cert() ->
 
 incorrect_emailaddress_pkix_cert() ->
     <<48,130,3,74,48,130,2,50,2,9,0,133,49,203,25,198,156,252,230,48,13,6,9,42,134, 72,134,247,13,1,1,5,5,0,48,103,49,11,48,9,6,3,85,4,6,19,2,65,85,49,19,48,17, 6,3,85,4,8,12,10,83,111,109,101,45,83,116,97,116,101,49,33,48,31,6,3,85,4,10, 12,24,73,110,116,101,114,110,101,116,32,87,105,100,103,105,116,115,32,80,116, 121,32,76,116,100,49,32,48,30,6,9,42,134,72,134,247,13,1,9,1,12,17,105,110, 118,97,108,105,100,64,101,109,97,105,108,46,99,111,109,48,30,23,13,49,51,49, 49,48,55,50,48,53,54,49,56,90,23,13,49,52,49,49,48,55,50,48,53,54,49,56,90, 48,103,49,11,48,9,6,3,85,4,6,19,2,65,85,49,19,48,17,6,3,85,4,8,12,10,83,111, 109,101,45,83,116,97,116,101,49,33,48,31,6,3,85,4,10,12,24,73,110,116,101, 114,110,101,116,32,87,105,100,103,105,116,115,32,80,116,121,32,76,116,100,49, 32,48,30,6,9,42,134,72,134,247,13,1,9,1,12,17,105,110,118,97,108,105,100,64, 101,109,97,105,108,46,99,111,109,48,130,1,34,48,13,6,9,42,134,72,134,247,13, 1,1,1,5,0,3,130,1,15,0,48,130,1,10,2,130,1,1,0,190,243,49,213,219,60,232,105, 1,127,126,9,130,15,60,190,78,100,148,235,246,223,21,91,238,200,251,84,55,212, 78,32,120,61,85,172,0,144,248,5,165,29,143,79,64,178,51,153,203,76,115,238, 192,49,173,37,121,203,89,62,157,13,181,166,30,112,154,40,202,140,104,211,157, 73,244,9,78,236,70,153,195,158,233,141,42,238,2,143,160,225,249,27,30,140, 151,176,43,211,87,114,164,108,69,47,39,195,123,185,179,219,28,218,122,53,83, 77,48,81,184,14,91,243,12,62,146,86,210,248,228,171,146,225,87,51,146,155, 116,112,238,212,36,111,58,41,67,27,6,61,61,3,84,150,126,214,121,57,38,12,87, 121,67,244,37,45,145,234,131,115,134,58,194,5,36,166,52,59,229,32,47,152,80, 237,190,58,182,248,98,7,165,198,211,5,31,231,152,116,31,108,71,218,64,188, 178,143,27,167,79,15,112,196,103,116,212,65,197,94,37,4,132,103,91,217,73, 223,207,185,7,153,221,240,232,31,44,102,108,82,83,56,242,210,214,74,71,246, 177,217,148,227,220,230,4,176,226,74,194,37,2,3,1,0,1,48,13,6,9,42,134,72, 134,247,13,1,1,5,5,0,3,130,1,1,0,89,247,141,154,173,123,123,203,143,85,28,79, 73,37,164,6,17,89,171,224,149,22,134,17,198,146,158,192,241,41,253,58,230, 133,71,189,43,66,123,88,15,242,119,227,249,99,137,61,200,54,161,0,177,167, 169,114,80,148,90,22,97,78,162,181,75,93,209,116,245,46,81,232,64,157,93,136, 52,57,229,113,197,218,113,93,42,161,213,104,205,137,30,144,183,58,10,98,47, 227,177,96,40,233,98,150,209,217,68,22,221,133,27,161,152,237,46,36,179,59, 172,97,134,194,205,101,137,71,192,57,153,20,114,27,173,233,166,45,56,0,61, 205,45,202,139,7,132,103,248,193,157,184,123,43,62,172,236,110,49,62,209,78, 249,83,219,133,1,213,143,73,174,16,113,143,189,41,84,60,128,222,30,177,104, 134,220,52,239,171,76,59,176,36,113,176,214,118,16,44,235,21,167,199,216,200, 76,219,142,248,13,70,145,205,216,230,226,148,97,223,216,179,68,209,222,63, 140,137,24,164,192,149,194,79,119,247,75,159,49,116,70,241,70,116,11,40,119, 176,157,36,160,102,140,255,34,248,25,231,136,59>>.
+
+incorrect_domaincomponent_pkix_cert() ->
+    %% Self-signed certificate with issuer and subject
+    %% "DC=com, DC=example, CN=example.com" where the DC values are
+    %% encoded as PrintableString instead of IA5String required by
+    %% RFC 2247.
+    <<48,130,3,105,48,130,2,81,160,3,2,1,2,2,20,69,242,99,206,90,182,17,163,244,
+      197,227,78,235,109,218,226,72,205,102,15,48,13,6,9,42,134,72,134,247,13,
+      1,1,11,5,0,48,68,49,19,48,17,6,10,9,146,38,137,147,242,44,100,1,25,19,3,
+      99,111,109,49,23,48,21,6,10,9,146,38,137,147,242,44,100,1,25,19,7,101,120,
+      97,109,112,108,101,49,20,48,18,6,3,85,4,3,12,11,101,120,97,109,112,108,101,
+      46,99,111,109,48,30,23,13,50,54,48,55,50,52,49,51,49,56,53,51,90,23,13,51,
+      54,48,55,50,49,49,51,49,56,53,51,90,48,68,49,19,48,17,6,10,9,146,38,137,
+      147,242,44,100,1,25,19,3,99,111,109,49,23,48,21,6,10,9,146,38,137,147,242,
+      44,100,1,25,19,7,101,120,97,109,112,108,101,49,20,48,18,6,3,85,4,3,12,11,
+      101,120,97,109,112,108,101,46,99,111,109,48,130,1,34,48,13,6,9,42,134,72,
+      134,247,13,1,1,1,5,0,3,130,1,15,0,48,130,1,10,2,130,1,1,0,151,217,205,139,
+      75,105,61,111,255,220,54,87,10,189,29,104,157,65,44,128,189,179,83,246,65,
+      63,186,93,195,95,27,187,110,117,58,230,102,33,131,139,216,169,215,76,108,
+      96,218,57,150,161,151,180,119,96,185,87,115,243,230,68,186,167,119,245,210,
+      45,69,191,154,80,17,181,97,73,1,36,229,249,238,246,241,115,105,140,76,117,
+      163,162,14,49,249,119,88,174,49,157,200,236,120,38,27,251,131,198,237,13,
+      245,250,124,170,216,177,249,206,175,84,52,53,168,230,25,139,174,23,227,214,
+      177,106,153,237,50,227,162,103,101,201,181,80,135,104,120,149,26,177,32,
+      147,90,216,128,103,107,53,139,127,48,217,223,32,51,191,59,215,99,232,186,
+      26,225,37,11,237,237,102,83,42,194,66,84,60,11,39,90,88,170,52,169,87,48,
+      250,157,18,15,36,251,50,65,144,99,22,240,216,186,34,153,82,109,250,120,101,
+      239,148,126,142,79,52,41,99,170,142,143,28,118,179,41,118,217,0,28,39,139,
+      105,128,248,13,81,50,212,156,231,44,50,181,146,82,62,163,49,122,83,188,158,
+      119,13,185,45,77,117,2,3,1,0,1,163,83,48,81,48,29,6,3,85,29,14,4,22,4,20,
+      133,44,240,59,241,73,217,139,156,146,117,215,76,51,106,87,21,9,228,225,48,
+      31,6,3,85,29,35,4,24,48,22,128,20,133,44,240,59,241,73,217,139,156,146,117,
+      215,76,51,106,87,21,9,228,225,48,15,6,3,85,29,19,1,1,255,4,5,48,3,1,1,255,
+      48,13,6,9,42,134,72,134,247,13,1,1,11,5,0,3,130,1,1,0,73,188,255,75,104,
+      241,99,133,166,43,98,208,122,221,67,119,94,178,159,210,154,131,66,242,248,
+      161,219,78,136,105,169,65,41,255,158,34,26,193,153,199,123,62,185,26,48,
+      150,209,94,167,158,82,165,201,69,196,232,119,137,184,147,77,62,136,93,45,
+      58,84,39,60,154,223,89,69,74,117,66,88,54,132,68,57,91,226,18,197,69,148,
+      38,138,111,172,11,210,205,163,51,231,50,160,181,48,56,230,104,63,240,255,
+      193,111,165,173,66,42,29,167,119,248,32,37,205,98,115,245,145,191,9,11,96,
+      139,208,42,55,226,31,90,180,64,173,210,232,214,223,142,177,204,107,74,13,
+      155,188,13,148,13,169,153,77,18,60,23,116,192,100,142,176,17,149,134,169,
+      172,62,121,84,253,165,149,141,46,191,39,182,12,220,29,168,69,160,202,93,
+      36,246,131,209,51,26,61,109,127,123,209,180,30,171,217,89,104,230,99,156,
+      209,207,144,248,28,114,235,69,183,21,17,167,223,175,68,210,238,128,18,116,
+      109,195,230,63,172,89,223,201,202,213,12,44,26,95,181,25,48,138,85,164,9,
+      18,203,107,22,160,137,50>>.
 
 hardcode_rsa_key(1) ->
     #'RSAPrivateKey'{

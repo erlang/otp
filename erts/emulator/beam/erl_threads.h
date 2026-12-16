@@ -3,7 +3,7 @@
  *
  * SPDX-License-Identifier: Apache-2.0
  *
- * Copyright Ericsson AB 2001-2025. All Rights Reserved.
+ * Copyright Ericsson AB 2001-2026. All Rights Reserved.
  *
  * Licensed under the Apache License, Version 2.0 (the "License");
  * you may not use this file except in compliance with the License.
@@ -69,11 +69,25 @@
  * - relb - Release barrier. Orders both loads, and
  *          stores appearing *before* the atomic
  *          operation. These are not allowed to be
- *          reordered over the atomic operation.
+ *          reordered over the atomic operation. For a
+ *          read-modify-write operation this only applies
+ *          to the store part of the operation (as
+ *          memory_order_release in C11). That is, the
+ *          load part of the operation may be reordered
+ *          with loads and stores appearing before the
+ *          operation. A cmpxchg operation that fails
+ *          only performs a load. In that case loads and
+ *          stores appearing before the operation are
+ *          ordered before the load.
  * - acqb - Acquire barrier. Orders both loads, and stores
  *          appearing *after* the atomic operation. These
  *          are not allowed to be reordered over the
- *          atomic operation.
+ *          atomic operation. For a read-modify-write
+ *          operation this only applies to the load part
+ *          of the operation (as memory_order_acquire in
+ *          C11). That is, the store part of the operation
+ *          may be reordered with loads and stores
+ *          appearing after the operation.
  * - wb   - Write barrier. Orders *only* stores. These are
  *          not allowed to be reordered over the barrier.
  *          Store in atomic operation is ordered *after*
@@ -86,6 +100,15 @@
  *          loads according to data dependency across the
  *          barrier. Load in atomic operation is ordered
  *          before the barrier.
+ *
+ * Use the mb barrier version of a read-modify-write
+ * operation if both the load and the store part of the
+ * operation need to be ordered against surrounding loads
+ * and stores. This is, for example, needed when a store
+ * made by the operation is followed by a load of another
+ * memory location that another thread stores to before
+ * loading the memory location modified by the operation
+ * (a store buffering pattern).
  *
  * --- 32-bit atomic operations ---
  *

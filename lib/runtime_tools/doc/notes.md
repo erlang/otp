@@ -23,6 +23,52 @@ limitations under the License.
 
 This document describes the changes made to the Runtime_Tools application.
 
+## Runtime_Tools 2.5.1
+
+### Fixed Bugs and Malfunctions
+
+- CPU quota is now correctly accounted for in weighted scheduler utilization.
+
+  Own Id: OTP-20465 Aux Id: [GH-11804], [PR-11805]
+
+[GH-11804]: https://github.com/erlang/otp/issues/11804
+[PR-11805]: https://github.com/erlang/otp/pull/11805
+
+## Runtime_Tools 2.5
+
+### Fixed Bugs and Malfunctions
+
+- Fixed bug if a process that called `dbg:session/2` exits before `dbg:session_destroy/1` is called. An error report was logged and any trace messages lost and not delivered.
+
+  Own Id: OTP-20218 Aux Id: [PR-11260]
+
+[PR-11260]: https://github.com/erlang/otp/pull/11260
+
+### Improvements and New Features
+
+- A new `m:versions` module has been added to the `runtime_tools` application containing functions for, e.g., comparing, versions that adhere to the [OTP Versions Scheme](`e:system:versions.md#version-scheme`).
+  
+  The documentation of the [OTP Versions Scheme](`e:system:versions.md#version-scheme`) has also been improved.
+
+  Own Id: OTP-20352 Aux Id: [PR-11556], [PR-11600]
+
+[PR-11556]: https://github.com/erlang/otp/pull/11556
+[PR-11600]: https://github.com/erlang/otp/pull/11600
+
+## Runtime_Tools 2.4
+
+### Improvements and New Features
+
+- Added support for `-unsafe` attributes, which is used to mark functions as unsafe to use. 
+  
+  This is similar to but separate from deprecation, and the compiler will by default now generate warnings for calls to functions in Erlang/OTP that are known to be always unsafe.
+  
+  Furthermore, `m:xref` can now be used to find calls to functions in another application that lack a `-doc` attribute (`undocumented_function_calls`), calls to functions in another application marked `-doc false.` (`private_function_calls`), as well as calls to unsafe functions (`unsafe_function_calls`).
+
+  Own Id: OTP-20066 Aux Id: [PR-10839]
+
+[PR-10839]: https://github.com/erlang/otp/pull/10839
+
 ## Runtime_Tools 2.3.1
 
 ### Improvements and New Features

@@ -3,7 +3,7 @@
 
 SPDX-License-Identifier: Apache-2.0
 
-Copyright Ericsson AB 2023-2025. All Rights Reserved.
+Copyright Ericsson AB 2023-2026. All Rights Reserved.
 
 Licensed under the Apache License, Version 2.0 (the "License");
 you may not use this file except in compliance with the License.
@@ -255,6 +255,11 @@ described in the corresponding application documentation.
 
   In this example, an Erlang runtime system is started with environment variable
   `DISPLAY` set to `gin:0`.
+
+  [`ERL_AFLAGS`](#ERL_AFLAGS), [`ERL_FLAGS`](#ERL_FLAGS), and [`ERL_ZFLAGS`](#ERL_ZFLAGS)
+  are expanded before command-line options are processed. Therefore, `-env` cannot
+  be used to set, change, or unset these variables for the current invocation; set them
+  in the host OS environment before starting `erl`.
 
 - **`-epmd_module Module`{: #epmd_module }** - This flag is deprecated and has
   been replaced by the `kernel` application parameter
@@ -595,8 +600,10 @@ behavior of earlier flags.
   keeping track of the memory consumption and the number of terms in ETS tables
   of type ordered_set with the write_concurrency option activated.
 
-- **`+e Number`{: #+e }** - Sets the maximum number of ETS tables. This limit is
-  [partially obsolete](`m:ets#max_ets_tables`).
+- **`+e Number`{: #+e }** - Sets a sizing hint for the internal index used to
+  look up named ETS tables. It does not limit the number of ETS tables. Values
+  below 8192 are treated as 8192, and the number of lookup buckets is rounded up
+  to a power of two. See [ETS table sizing](`m:ets#max_ets_tables`).
 
 - **`+ec`** - Forces option `compressed` on all ETS tables. Only intended for
   test and evaluation.
@@ -1455,6 +1462,24 @@ behavior of earlier flags.
 
     Since: OTP 27.0
 
+  - **`+zmml limit`{: #+zmml }** - Sets the maximum number of modules that can
+    be loaded into the runtime system. Valid range of this limit is
+    `[1, 2147483647]` (on 32-bit systems the maximum is `134217727`). Defaults
+    to 65536. The limit is rounded up to a whole number of index-table pages,
+    so the effective value can be slightly larger than requested.
+
+    The current (effective) value can be read by Erlang code by calling
+    [`erlang:system_info(module_limit)`](`m:erlang#system_info_module_limit`).
+
+  - **`+zmel limit`{: #+zmel }** - Sets the maximum number of exported functions
+    that can be loaded into the runtime system. Valid range of this limit is
+    `[1, 2147483647]` (on 32-bit systems the maximum is `134217727`). Defaults
+    to 524288. The limit is rounded up to a whole number of index-table pages,
+    so the effective value can be slightly larger than requested.
+
+    The current (effective) value can be read by Erlang code by calling
+    [`erlang:system_info(export_limit)`](`m:erlang#system_info_export_limit`).
+
 ## Environment Variables
 
 - **`ERL_CRASH_DUMP`** - If the emulator needs to write a crash dump, the value
@@ -1495,6 +1520,25 @@ behavior of earlier flags.
   a crash dump file.
 
   Introduced in ERTS 8.1.2 (Erlang/OTP 19.2).
+
+- **`ERL_CRASH_DUMP_PUBLIC_KEY`{: #ERL_CRASH_DUMP_PUBLIC_KEY }** - If the
+  emulator has been built to emit encrypted crash dumps, this variable **must**
+  be set to a file containing the public key to be used for encryption
+  (in x509 format, usually known as ".pem" files).
+
+  When built to emit encrypted crash dumps, the emulator will refuse to start
+  if this is not properly configured, as it would be too late to handle any
+  potential issues when the emulator is crashing.
+
+  Under this encryption scheme, the emulator only knows how to _encrypt_ the
+  crash dump. To decrypt a crash dump, the `m:crashdump` module should be used
+  with the _private key_, and care should be taken not to store the
+  _private key_ on the target system.
+
+  Supported key types are RSA of 2048 bits or higher, as well as ML-KEM if
+  your OpenSSL installation supports it.
+
+  Introduced in ERTS 16.3 (Erlang/OTP 29).
 
 - **`ERL_AFLAGS`{: #ERL_AFLAGS }** - The content of this variable is added to
   the beginning of the command line for `erl`.

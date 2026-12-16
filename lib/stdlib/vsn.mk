@@ -1,4 +1,4 @@
-STDLIB_VSN = 7.3
+STDLIB_VSN = 8.1.3
 
 # %CopyrightBegin%
 #

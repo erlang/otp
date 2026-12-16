@@ -3,7 +3,7 @@
  *
  * SPDX-License-Identifier: Apache-2.0
  *
- * Copyright Ericsson AB 1996-2025. All Rights Reserved.
+ * Copyright Ericsson AB 1996-2026. All Rights Reserved.
  *
  * Licensed under the Apache License, Version 2.0 (the "License");
  * you may not use this file except in compliance with the License.
@@ -887,6 +887,8 @@ reuse_driver_data(DriverData *dp, HANDLE ifd, HANDLE ofd, int read_write, ErlDrv
     dp->in.fd = ifd;
     dp->out.fd = ofd;
     dp->report_exit = 0;
+    dp->outbuf = NULL;
+    dp->outBufSize = 0;
 
     if (read_write & DO_READ) {
 	result = driver_select(dp->port_num, (ErlDrvEvent)dp->in.ov.hEvent,
@@ -2183,7 +2185,11 @@ fd_start(ErlDrvPort port_num, char* name, SysDriverOpts* opts)
 	    return ERL_DRV_ERROR_GENERAL;
 	}
 	
-	dp->in.flags = DF_XLAT_CR;
+        /* If input is a terminal, we translate \r\n to \n */
+        if (GetFileType((HANDLE)opts->ifd) == FILE_TYPE_CHAR) {
+            dp->in.flags = DF_XLAT_CR;
+        }
+        
 	if (is_std_error) {
 	    dp->out.flags |= DF_DROP_IF_INVH; /* Just drop messages if stderror
 						 is an invalid handle */
@@ -2698,7 +2704,7 @@ ready_output(ErlDrvData drv_data, ErlDrvEvent ready_event)
     DWORD bytesWritten;
     DriverData *dp = (DriverData *) drv_data;
     int error;
-    ErlDrvSizeT qsz;
+    ErlDrvSSizeT qsz;
 
     if(dp->out.thread == (HANDLE) -1) {
 	dp->out.async_io_active = 0;
@@ -2711,6 +2717,7 @@ ready_output(ErlDrvData drv_data, ErlDrvEvent ready_event)
     }
     
     qsz = driver_deq(dp->port_num, dp->outBufSize);
+    ASSERT(qsz >= 0);
     dp->outBufSize = 0;
     dp->outbuf = NULL;
 #ifdef HARD_POLL_DEBUG
@@ -2741,6 +2748,7 @@ ready_output(ErlDrvData drv_data, ErlDrvEvent ready_event)
         dp->out.ov.Offset += dp->outBufSize; /* For vanilla driver. */
         /* XXX OffsetHigh should be changed too. */
         qsz = driver_deq(dp->port_num, dp->outBufSize);
+        ASSERT(qsz >= 0);
         dp->outbuf = NULL;
         dp->outBufSize = 0;
     }
@@ -2798,14 +2806,14 @@ void erts_sys_alloc_init(void)
 {
 }
 
-void *erts_sys_alloc(ErtsAlcType_t t, void *x, Uint sz)
+void *erts_sys_alloc(ErtsAlcType_t t, void *x, size_t sz)
 {
-    return malloc((size_t) sz);
+    return malloc(sz);
 }
 
-void *erts_sys_realloc(ErtsAlcType_t t, void *x, void *p, Uint sz)
+void *erts_sys_realloc(ErtsAlcType_t t, void *x, void *p, size_t sz)
 {
-    return realloc(p, (size_t) sz);
+    return realloc(p, sz);
 }
 
 void erts_sys_free(ErtsAlcType_t t, void *x, void *p)
@@ -2813,26 +2821,26 @@ void erts_sys_free(ErtsAlcType_t t, void *x, void *p)
     free(p);
 }
 
-void *erts_sys_aligned_alloc(UWord alignment, UWord size)
+void *erts_sys_aligned_alloc(size_t alignment, size_t size)
 {
     void *ptr;
     ASSERT(alignment && (alignment & (alignment-1)) == 0); /* power of 2 */
-    ptr = _aligned_malloc((size_t) size, (size_t) alignment);
+    ptr = _aligned_malloc(size, alignment);
     ASSERT(!ptr || (((UWord) ptr) & (alignment - 1)) == 0);
     return ptr;
 }
 
-void erts_sys_aligned_free(UWord alignment, void *ptr)
+void erts_sys_aligned_free(size_t alignment, void *ptr)
 {
     ASSERT(alignment && (alignment & (alignment-1)) == 0); /* power of 2 */
     _aligned_free(ptr);
 }
 
-void *erts_sys_aligned_realloc(UWord alignment, void *ptr, UWord size, UWord old_size)
+void *erts_sys_aligned_realloc(size_t alignment, void *ptr, size_t size, size_t old_size)
 {
     void *new_ptr;
     ASSERT(alignment && (alignment & (alignment-1)) == 0); /* power of 2 */
-    new_ptr = _aligned_realloc(ptr, (size_t) size, (size_t) alignment);
+    new_ptr = _aligned_realloc(ptr, size, alignment);
     ASSERT(!new_ptr || (((UWord) new_ptr) & (alignment - 1)) == 0);
     return new_ptr;
 }

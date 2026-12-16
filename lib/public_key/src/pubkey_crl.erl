@@ -3,7 +3,7 @@
 %%
 %% SPDX-License-Identifier: Apache-2.0
 %%
-%% Copyright Ericsson AB 2010-2025. All Rights Reserved.
+%% Copyright Ericsson AB 2010-2026. All Rights Reserved.
 %%
 %% Licensed under the Apache License, Version 2.0 (the "License");
 %% you may not use this file except in compliance with the License.
@@ -568,6 +568,21 @@ verify_interim_reasons_mask(#revoke_state{reasons_mask = Mask,
 verify_crl_signature(undefined, undefined, _,_) ->
     true;
 verify_crl_signature(CRL, DerCRL, Key, KeyParams) ->
+    crl_sig_algs_ok(CRL, Key, KeyParams) andalso
+        do_verify_crl_signature(CRL, DerCRL, Key, KeyParams).
+
+%% The outer algorithm is not signed, see pubkey_cert:sig_algs_match/2
+crl_sig_algs_ok(#'CertificateList'{
+                   toBeSigned = #'TBSCertList'{signature = Inner},
+                   algorithmIdentifier = Outer}, Key, KeyParams) ->
+    #'CertificateList_algorithmIdentifier'{algorithm = Alg,
+                                           parameters = Params} = Outer,
+    #'TBSCertList_signature'{algorithm = InnerAlg,
+                             parameters = InnerParams} = Inner,
+    pubkey_cert:same_sig_alg(Alg, Params, InnerAlg, InnerParams) andalso
+        pubkey_cert:sig_alg_matches_key(Alg, Key, KeyParams).
+
+do_verify_crl_signature(CRL, DerCRL, Key, KeyParams) ->
     {DigestType, PlainText, Signature} = extract_crl_verify_data(CRL, DerCRL),
     case Key of
 	#'RSAPublicKey'{} ->

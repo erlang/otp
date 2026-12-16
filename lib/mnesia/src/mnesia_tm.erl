@@ -3,7 +3,7 @@
 %%
 %% SPDX-License-Identifier: Apache-2.0
 %%
-%% Copyright Ericsson AB 1996-2025. All Rights Reserved.
+%% Copyright Ericsson AB 1996-2026. All Rights Reserved.
 %%
 %% Licensed under the Apache License, Version 2.0 (the "License");
 %% you may not use this file except in compliance with the License.
@@ -659,6 +659,7 @@ recover_coordinator(Tid, Etabs) ->
 	    Protocol = asym_trans,
 	    tell_outcome(Tid, Protocol, node(), CheckNodes, TellNodes)
     end,
+    clear_fixtable(Etabs),
     erase_ets_tabs(Etabs),
     transaction_terminated(Tid),
     mnesia_locker:release_tid(Tid).
@@ -885,7 +886,7 @@ execute_transaction(Fun, Args, Factor, Retries, Type) ->
 	    Reason = {aborted, {throw, Value}},
 	    return_abort(Fun, Args, Reason);
 	  error:Reason:ST ->
-	    check_exit(Fun, Args, Factor, Retries, Reason, ST, Type);
+	    check_exit(Fun, Args, Factor, Retries, {Reason, ST}, ST, Type);
           exit:{aborted, _R} = Reason:ST ->
             check_exit(Fun, Args, Factor, Retries, Reason, ST, Type);
 	  _:Reason:ST ->
@@ -1217,7 +1218,7 @@ arrange(Tid, Store, Type) ->
     Prep =
 	case Type of
 	    async -> #prep{protocol = sym_trans, records = Recs};
-	    sync -> #prep{protocol = sync_sym_trans, records = Recs}
+            sync -> #prep{protocol = sync_sym_trans, sync = true, records = Recs}
 	end,
     {New, Prepared} = do_arrange(Tid, Store, Key, Prep, N),
     {New, Prepared#prep{records = reverse(Prepared#prep.records)}}.

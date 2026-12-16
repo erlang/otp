@@ -3,7 +3,7 @@
 %%
 %% SPDX-License-Identifier: Apache-2.0
 %%
-%% Copyright Ericsson AB 2008-2025. All Rights Reserved.
+%% Copyright Ericsson AB 2008-2026. All Rights Reserved.
 %%
 %% Licensed under the Apache License, Version 2.0 (the "License");
 %% you may not use this file except in compliance with the License.
@@ -92,7 +92,7 @@ init_per_suite(Config) ->
       ).
 
 end_per_suite(Config) ->
-    catch crypto:engine_unload( proplists:get_value(engine,Config) ),
+    ?OLD_CATCH(crypto:engine_unload( proplists:get_value(engine,Config) )),
     ssh:stop().
 
 %%--------------------------------------------------------------------
@@ -127,7 +127,7 @@ start_daemon(Config, KeyType, KeyId) ->
 
 
 end_per_group(_, Config) ->
-    catch ssh:stop_daemon(proplists:get_value(daemon_pid,Config)),
+    ?OLD_CATCH(ssh:stop_daemon(proplists:get_value(daemon_pid,Config))),
     Config.
 
 %%--------------------------------------------------------------------

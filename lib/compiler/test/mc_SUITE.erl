@@ -3,7 +3,7 @@
 %%
 %% SPDX-License-Identifier: Apache-2.0
 %%
-%% Copyright Ericsson AB 2023-2025. All Rights Reserved.
+%% Copyright Ericsson AB 2023-2026. All Rights Reserved.
 %%
 %% Licensed under the Apache License, Version 2.0 (the "License");
 %% you may not use this file except in compliance with the License.
@@ -361,6 +361,11 @@ from_keys_optimization(_Config) ->
     %% (if list is empty, the division would never execute)
     A = id(1), B = id(0),
     #{} = #{K => A div B || K <- [], K > 0},
+
+    %% Value is bound in a filter, no generator in comprehension
+    %% - should NOT use from_keys
+    #{ok := ok} = #{ok => V1 || true, (V1 = ok) =< self()},
+    #{ok := ok} = #{ok => V || true, case id(ok) of V -> true end},
 
     ok.
 

@@ -22,6 +22,7 @@
 %% Purpose: Information about the Erlang built-in functions.
 
 -module(erl_bifs).
+-typing([eqwalizer]).
 -moduledoc false.
 
 -export([is_pure/3, is_safe/3, is_exit_bif/3]).
@@ -103,8 +104,12 @@ is_pure(erlang, float_to_list, 1) -> true;
 is_pure(erlang, float_to_binary, 1) -> true;
 is_pure(erlang, floor, 1) -> true;
 is_pure(erlang, hd, 1) -> true;
+is_pure(erlang, integer_set_bits, 1) -> true;
+is_pure(erlang, integer_signed_width, 1) -> true;
 is_pure(erlang, integer_to_binary, 1) -> true;
 is_pure(erlang, integer_to_list, 1) -> true;
+is_pure(erlang, integer_trailing_zeroes, 1) -> true;
+is_pure(erlang, integer_unsigned_width, 1) -> true;
 is_pure(erlang, is_atom, 1) -> true;
 is_pure(erlang, is_boolean, 1) -> true;
 is_pure(erlang, is_binary, 1) -> true;
@@ -139,6 +144,7 @@ is_pure(erlang, make_fun, 3) -> true;
 is_pure(erlang, map_get, 2) -> true;
 is_pure(erlang, min, 2) -> true;
 is_pure(erlang, phash, 2) -> false;
+is_pure(erlang, pid_to_binary, 1) -> true;
 is_pure(erlang, pid_to_list, 1) -> true;
 is_pure(erlang, round, 1) -> true;
 is_pure(erlang, setelement, 3) -> true;

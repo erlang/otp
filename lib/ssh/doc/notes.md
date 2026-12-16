@@ -21,6 +21,646 @@ limitations under the License.
 -->
 # SSH Release Notes
 
+## Ssh 6.1
+
+### Fixed Bugs and Malfunctions
+
+- Fixed a vulnerability in the SFTP server where, with the `root` option set, file operations could access files outside the root directory by following symbolic links. Paths received from the client were only checked textually against the root, so an existing symbolic link inside the root that pointed outside it could be used to read, create, modify and delete files outside the root. The server now resolves symbolic links in every path a client request operates on and refuses the operation, as if the path did not exist, if the resolved path is outside the root directory. Symbolic link loops and paths that require following more than 32 symbolic links are also refused.
+  
+  As a consequence, symbolic links inside the SFTP root that point outside it can no longer be followed by SFTP clients. Such links can still be renamed and removed. Deployments that rely on such links, for example to expose shared directories inside the root, need to replace them with bind mounts or an equivalent mechanism, or move the target inside the root.
+  
+  When the `root` option is set, custom file handlers, given with the `file_handler` option, are now called with `read_link/2` for each component of every path that a client request operates on. Before, `read_link/2` was used only for READLINK and REALPATH requests and for resolving the root directory. For a path that exists but is not a symbolic link, `read_link/2` must return `{error, einval}`, as `file:read_link/1` does, also if the file server has no symbolic links. A handler that returns another error in that case, for example `enotsup` or `enoent`, makes every request that takes a path fail. Handlers that delegate `read_link/2` to `ssh_sftpd_file` are not affected.
+
+  *** POTENTIAL INCOMPATIBILITY ***
+
+  Own Id: OTP-20184 Aux Id: [CVE-2026-116963], GHSA-3mmc-xjxm-qx9w, [PR-12244]
+
+- An SSH client connection crashed when the server answered the Diffie-Hellman group exchange request with an even modulus. The server received disconnect code 11 with the text "Internal error", `ssh:connect/3,4` returned an error containing a stack trace, and a crash report was logged.
+  
+  The client now rejects an even modulus and disconnects with `SSH_DISCONNECT_KEY_EXCHANGE_FAILED` (code 3), and `ssh:connect/3,4` returns `{error, "Key exchange failed"}`. Any other group that `crypto` refuses during key generation now ends the connection the same way, with the reason from `crypto` included in the logged disconnect details.
+  
+  The problem exists in all supported OTP versions when `crypto` uses OpenSSL 3.0 or later.
+  
+  The client also accepted a group modulus up to 7 bits shorter than the required minimum size, because it counted the size in whole bytes. Such a modulus is now rejected, and the logged "group too small" message reports the exact size. This problem exists since the minimum size check was added in OTP 27.3.4.15, OTP 28.5.0.4 and OTP 29.0.4.
+
+  Own Id: OTP-20566 Aux Id: ERIERL-1381, [PR-12224]
+
+- The SSH daemon no longer sends a channel success or failure reply to a `subsystem` channel request when the client has set `want_reply` to false, as required by RFC 4254. The same now applies to `pty-req`, `shell`, `exec` and `env` requests that fail because the daemon cannot start a CLI, for example when it was started with `{ssh_cli, no_cli}`. Previously, a client could take the unsolicited reply as the answer to a later request on the same channel.
+  
+  The `subsystem` bug has been present since at least OTP R13B03, and the CLI request bug since at least OTP 17.0.
+
+  Own Id: OTP-20590 Aux Id: [PR-12254]
+
+[CVE-2026-116963]: https://nvd.nist.gov/vuln/detail/2026-116963
+[PR-12244]: https://github.com/erlang/otp/pull/12244
+[PR-12224]: https://github.com/erlang/otp/pull/12224
+[PR-12254]: https://github.com/erlang/otp/pull/12254
+
+### Improvements and New Features
+
+- The SSH public-key algorithms `ssh-mldsa-44`, `ssh-mldsa-65` and `ssh-mldsa-87` (ML-DSA, FIPS 204, as specified in draft-sfluhrer-ssh-mldsa) are now supported for host keys and for public-key user authentication, including keys held by an SSH agent. They are available when `crypto` supports the corresponding ML-DSA parameter set (OpenSSL 3.5 or later).
+  
+  Because their specification is still an Internet-Draft, the algorithms are disabled by default. Enable them with the `preferred_algorithms` or `modify_algorithms` option, for example `{modify_algorithms, [{append, [{public_key, ['ssh-mldsa-65']}]}]}`.
+  
+  ML-DSA private keys are read from unencrypted PKCS#8 PEM files with the conventional names `id_mldsa44`, `id_mldsa65` and `id_mldsa87` (user keys) and `ssh_host_mldsa44_key`, `ssh_host_mldsa65_key` and `ssh_host_mldsa87_key` (host keys). Such files can be created with, for example, `openssl genpkey -algorithm ML-DSA-65`. Public keys are accepted in `authorized_keys` and `known_hosts` in the usual `ssh-mldsa-NN <base64>` format.
+  
+  Public keys and signatures received from a peer or read from key files are now decoded more strictly, for all key types:
+  
+  - Public-key blobs and signatures with trailing data after the encoded key or signature are rejected.
+  - The algorithm name a peer announces must match the type of the public key it sends, both for host keys and in public-key user authentication, and the algorithm named inside a signature must match the announced algorithm.
+  - A server now answers a public-key query (an `SSH_MSG_USERAUTH_REQUEST` without a signature) with "not acceptable" when the algorithm is not among its configured `public_key` algorithms, instead of accepting a key it would later reject.
+  
+  This matches the behaviour of OpenSSH. Lines in `authorized_keys` or `known_hosts` whose base64 key data contains trailing bytes are no longer accepted.
+
+  *** POTENTIAL INCOMPATIBILITY ***
+
+  Own Id: OTP-20513 Aux Id: [PR-11736]
+
+- `crypto:generate_key/3` can now derive an ML-DSA key pair from a 32-byte seed. Passing `{seed, Seed}` as the private-key argument for `mldsa44`, `mldsa65` or `mldsa87` returns the corresponding public key together with the expanded private key. An expanded private key can still be passed directly as a binary, as before. This requires an OpenSSL version with ML-DSA support (3.5 or later).
+
+  Own Id: OTP-20548 Aux Id: [PR-11736]
+
+- Added support for the hybrid post-quantum key exchange methods `mlkem768nistp256-sha256` and `mlkem1024nistp384-sha384` from [RFC 10042](https://www.rfc-editor.org/rfc/rfc10042). They combine ML-KEM-768 with ECDH on curve P-256, and ML-KEM-1024 with ECDH on curve P-384. Both compressed and uncompressed curve points are accepted from the peer.
+  
+  The two methods are enabled by default and placed last in the key exchange list returned by `ssh:default_algorithms/0`. They are offered only when the `crypto` application supports ML-KEM, for example when it is built with OpenSSL 3.5 or later. To disable them, use the `modify_algorithms` option:
+  
+  ```erlang
+  {modify_algorithms, [{rm, [{kex, ['mlkem768nistp256-sha256',
+                                    'mlkem1024nistp384-sha384']}]}]}
+  ```
+  
+  If the key exchange data in a hybrid key exchange message has an invalid length, the connection is now closed with reason `SSH_DISCONNECT_KEY_EXCHANGE_FAILED` instead of `SSH_DISCONNECT_PROTOCOL_ERROR`. This also applies to the existing `mlkem768x25519-sha256` method.
+
+  Own Id: OTP-20562 Aux Id: [PR-11752]
+
+[PR-11736]: https://github.com/erlang/otp/pull/11736
+[PR-11736]: https://github.com/erlang/otp/pull/11736
+[PR-11752]: https://github.com/erlang/otp/pull/11752
+
+## Ssh 6.0.8
+
+### Fixed Bugs and Malfunctions
+
+- When strict key exchange was negotiated and the peer sent another message before its first `SSH_MSG_KEXINIT`, the connection was closed with reason `SSH_DISCONNECT_BY_APPLICATION` and the description "Internal error". Such a connection is now closed with reason `SSH_DISCONNECT_KEY_EXCHANGE_FAILED`, as for other key exchange failures.
+
+  Own Id: OTP-20460 Aux Id: [PR-11827]
+
+- Starting an SSH daemon with the `user_passwords` option and no `pwdfun` is now faster, as the password-hashing work done at daemon start has been reduced.
+
+  Own Id: OTP-20469 Aux Id: ERIERL-1375, [PR-11907]
+
+[PR-11827]: https://github.com/erlang/otp/pull/11827
+[PR-11907]: https://github.com/erlang/otp/pull/11907
+
+## Ssh 6.0.7
+
+### Fixed Bugs and Malfunctions
+
+- Fixed a bug where SSH CLI sessions using {shell, {shell, start, []}} did not handle latin1-encoded put_chars messages from the Erlang shell. This caused exception output (e.g. "** exception error: ...") to not be displayed on the SSH client, and {unhandled_request, ...} messages to appear on the daemon host.
+
+  Own Id: OTP-20359 Aux Id: [PR-11474]
+
+- Fixed the following bugs in the SSH application:
+  
+    - The SFTP client (ssh_sftp) checked the channel state record against 0
+      instead of the exit status integer when handling an exit_status
+      message. The success branch was therefore dead code, and every SFTP
+      subsystem exit — including a clean exit with status 0 — was reported
+      to callers as an error. A clean exit is now reported as a normal stop.
+  
+    - The SSH_FXP_EXTENDED_REPLY decoder in ssh_xfer bound only a single
+      byte of the reply payload instead of the full binary (the pattern was
+      missing a /binary specifier). This made SFTP extension operations such
+      as statvfs@openssh.com fail with a function_clause crash whenever the
+      payload was not exactly one byte.
+  
+    - The TCP forwarding acceptor supervisor used the default permanent
+      restart strategy, causing the acceptor to be restarted unnecessarily
+      when a forwarded socket closed normally. The child now uses a
+      transient restart strategy.
+  
+    - The keyboard_interact_fun handling returned the atom nok instead of
+      not_ok on an invalid response, causing a crash during SSH message
+      encoding instead of a clean authentication rejection.
+  
+    - The ssh_client_channel catch pattern error:{undef, _} never matched
+      Erlang's actual error:undef exception, so a missing optional
+      handle_call/3 or handle_cast/2 callback crashed the channel process
+      instead of being ignored. The catch now matches error:undef and uses
+      erlang:function_exported/3 to tell a genuinely missing optional
+      callback (ignored, as before) from an undef raised deeper inside an
+      implemented callback (now re-raised instead of being silently
+      swallowed).
+  
+    - Both ssh_tcpip_forward_client and ssh_tcpip_forward_srv called
+      gen_tcp:close(undefined) in terminate/2 when the forwarding socket was
+      never established (or already closed), producing noisy crash reports on
+      normal forward teardown. terminate/2 now handles the undefined socket.
+
+  Own Id: OTP-20360 Aux Id: [PR-11561]
+
+- Fixed an SSH port-forwarding acceptor crash triggered by a peer that connects and immediately resets the connection. Transient TCP errors from accept and peername are now handled gracefully instead of terminating the acceptor.
+
+  Own Id: OTP-20392 Aux Id: [PR-11720]
+
+- When the max_channels limit is reached for a port-forwarding channel (direct-tcpip or forwarded-tcpip), the SSH daemon now refuses the individual channel with SSH_MSG_CHANNEL_OPEN_FAILURE and keeps the connection alive, instead of terminating the whole SSH connection. Port-forwarding channels now behave like session channels, which already survived the limit, and this matches OpenSSH. Applications that relied on the connection being closed when the channel limit was reached must instead handle the channel-open failure.
+
+  *** POTENTIAL INCOMPATIBILITY ***
+
+  Own Id: OTP-20420 Aux Id: [PR-11708]
+
+[PR-11474]: https://github.com/erlang/otp/pull/11474
+[PR-11561]: https://github.com/erlang/otp/pull/11561
+[PR-11720]: https://github.com/erlang/otp/pull/11720
+[PR-11708]: https://github.com/erlang/otp/pull/11708
+
+## Ssh 6.0.6
+
+### Fixed Bugs and Malfunctions
+
+- Fixed a vulnerability where the `max_channels` daemon option was not enforced for session channels without an active subsystem, allowing a remote authenticated user to open an infinite number of channels and exhaust server resources despite the configured limit.
+  
+  
+  The default value of the max_channels daemon option has been changed
+  from infinity to 256. Deployments requiring more than 256
+  simultaneous channels per connection can restore the previous behavior
+  by setting `{max_channels, infinity}`.
+  
+  
+  The default value of the max_sessions daemon option has been changed
+  from infinity to 1024. Deployments requiring more concurrent SSH
+  connections can restore the previous behavior by setting
+  `{max_sessions, infinity}`.
+
+  *** POTENTIAL INCOMPATIBILITY ***
+
+  Own Id: OTP-20287 Aux Id: [PR-11523], [CVE-2026-68956], GHSA-qhcm-px9c-rvfh
+
+- The SSH daemon no longer rejects a `subsystem` request that is preceded by `env` or `pty-req` request on the same channel.
+
+  Own Id: OTP-20371 Aux Id: [GH-11586], [PR-11616], ERIERL-1363
+
+[PR-11523]: https://github.com/erlang/otp/pull/11523
+[CVE-2026-68956]: https://nvd.nist.gov/vuln/detail/2026-68956
+[GH-11586]: https://github.com/erlang/otp/issues/11586
+[PR-11616]: https://github.com/erlang/otp/pull/11616
+
+## Ssh 6.0.5
+
+### Fixed Bugs and Malfunctions
+
+- Fixed a bug where multiple subsystem requests could succeed on same ssh channel which is forbidden by RFC 4254 §6.5
+
+  Own Id: OTP-20284 Aux Id: [PR-11437]
+
+[PR-11437]: https://github.com/erlang/otp/pull/11437
+
+## Ssh 6.0.4
+
+### Fixed Bugs and Malfunctions
+
+- The SSH client and server now reject incoming packets not aligned to the cipher block size as required by RFC 4253 §6. For CBC ciphers, a timing-safe "packet discard" mechanism (CVE-2008-5161 mitigation) ensures structural errors are indistinguishable from MAC failures before disconnecting. AEAD and encrypt-then-MAC modes disconnect immediately.
+
+  Own Id: OTP-20137 Aux Id: [PR-11110]
+
+[PR-11110]: https://github.com/erlang/otp/pull/11110
+
+## Ssh 6.0.3
+
+### Fixed Bugs and Malfunctions
+
+- DH key exchange now enforces strict bounds (1 < e/f < p-1, 1 < K < p-1) on all paths, matching OpenSSH and Go. No interop impact.
+
+  Own Id: OTP-20229 Aux Id: [PR-11303]
+
+- Validate DH group parameters (P, G) received from the server during DH-GEX key exchange. The client now rejects groups where P is smaller than 2048 bits or G is not in the range (1, P-1). The default minimum in dh_gex_limits has been raised to 2048 on both client and server.
+
+  Own Id: OTP-20258 Aux Id: ERIERL-1341, [PR-11369]
+
+[PR-11303]: https://github.com/erlang/otp/pull/11303
+[PR-11369]: https://github.com/erlang/otp/pull/11369
+
+## Ssh 6.0.2
+
+### Fixed Bugs and Malfunctions
+
+- Fixed a path-existence oracle in the SFTP server where `SSH_FXP_REALPATH` requests with `..` components could bypass the configured root directory isolation, allowing an authenticated client to determine whether arbitrary paths exist on the host filesystem.
+
+  Own Id: OTP-20183 Aux Id: [CVE-2026-53422], GHSA-h9pw-h5w4-h976, [PR-11294]
+
+- Fixed an infinite loop in the SFTP server triggered when receiving `SSH_MSG_CHANNEL_EXTENDED_DATA` on an SFTP channel, which caused the channel process to spin indefinitely on CPU without consuming its message queue.
+
+  Own Id: OTP-20186 Aux Id: [CVE-2026-54886], GHSA-7wp4-pc27-2vj9, [PR-11295]
+
+- Fixed mlkem768x25519 hybrid key exchange failing intermittently with "incorrect signature" when the X25519 shared secret had a leading zero byte. The shared secret is now encoded as a fixed-width 32-byte string per the specification.
+
+  Own Id: OTP-20196 Aux Id: [PR-11209]
+
+- Fixed a race condition where SSH keepalive responses could be matched to unrelated pending requests due to incorrect request queue ordering. Requests are now matched in the order they were sent.
+
+  Own Id: OTP-20198 Aux Id: [PR-11244]
+
+- The SFTP server now caps the read length in `SSH_FXP_READ` requests to 255 KiB (matching OpenSSH's `SFTP_MAX_READ_LENGTH`), preventing excessive memory allocation when clients request large reads.
+
+  Own Id: OTP-20200 Aux Id: [PR-11259]
+
+- Removed a server-side workaround (OTP-14827, introduced in OTP 20) that accepted SHA-1 user-auth signatures from clients identifying as OpenSSH 7.x when rsa-sha2-* was negotiated. The workaround addressed a distro-specific build issue in 2017 that no longer exists. Clients affected by this removal (extremely unlikely — requires a 10-year-old unpatched OpenSSH build) will see authentication failures and must upgrade.
+
+  Own Id: OTP-20206 Aux Id: [PR-11268]
+
+[CVE-2026-53422]: https://nvd.nist.gov/vuln/detail/2026-53422
+[PR-11294]: https://github.com/erlang/otp/pull/11294
+[CVE-2026-54886]: https://nvd.nist.gov/vuln/detail/2026-54886
+[PR-11295]: https://github.com/erlang/otp/pull/11295
+[PR-11209]: https://github.com/erlang/otp/pull/11209
+[PR-11244]: https://github.com/erlang/otp/pull/11244
+[PR-11259]: https://github.com/erlang/otp/pull/11259
+[PR-11268]: https://github.com/erlang/otp/pull/11268
+
+## Ssh 6.0.1
+
+### Fixed Bugs and Malfunctions
+
+- Fixed a timing-based username enumeration vulnerability during password authentication with the user_passwords option. A dummy PBKDF2 computation is now performed for invalid usernames to match the response time of valid ones.
+
+  Own Id: OTP-20153 Aux Id: [CVE-2026-48859], GHSA-3w6p-vwhf-wvp4, [PR-11157]
+
+- Fixed SSH_FXP_READLINK handler in ssh_sftpd to strip the backend root prefix from symlink targets before returning them to the client, preventing disclosure of the server's absolute filesystem path when the root option is configured.
+
+  Own Id: OTP-20162 Aux Id: [CVE-2026-48855], GHSA-pv7g-pjrq-x2fh, [PR-11192]
+
+- Fixed a race condition where SSH keep-alive responses could consume pending channel open requests, causing channel setup to fail silently.
+
+  Own Id: OTP-20181 Aux Id: [PR-11205]
+
+[CVE-2026-48859]: https://nvd.nist.gov/vuln/detail/2026-48859
+[PR-11157]: https://github.com/erlang/otp/pull/11157
+[CVE-2026-48855]: https://nvd.nist.gov/vuln/detail/2026-48855
+[PR-11192]: https://github.com/erlang/otp/pull/11192
+[PR-11205]: https://github.com/erlang/otp/pull/11205
+
+## Ssh 6.0
+
+### Fixed Bugs and Malfunctions
+
+- Password-based authentication has been updated to follow current security
+  best practices. Key-based authentication remains recommended for production systems.
+
+  Own Id: OTP-19982 Aux Id: [PR-10571]
+
+- Added explicit size validation guards for pre-authentication SSH messages to improve defense-in-depth against DoS attacks. Messages now have per-field size limits based on RFC specifications:
+    - Transport layer messages (DISCONNECT, IGNORE, DEBUG)
+    - Key exchange messages (DH, ECDH, DH-GEX)
+    - Service request messages (SERVICE_REQUEST, SERVICE_ACCEPT, EXT_INFO)
+  
+  This change enhances the existing 256KB global packet size limit with granular per-message validation. Compliant implementations are not affected.
+
+  *** POTENTIAL INCOMPATIBILITY ***
+
+  Own Id: OTP-19995 Aux Id: [PR-10739]
+
+- The SFTP subsystem `root` option now properly rejects relative paths at daemon startup. Previously, relative paths would cause unpredictable behavior as file operations resolved relative to the Erlang VM's current working directory. The option now requires an absolute path or empty string.
+
+  *** POTENTIAL INCOMPATIBILITY ***
+
+  Own Id: OTP-20019 Aux Id: [PR-10820]
+
+- Dynamic atom creation has been replaced with static lookups in `ssh_transport` and `ssh_connection`, using a dedicated OID-to-algorithm mapping function in `ssh_message`.
+
+  Own Id: OTP-20127 Aux Id: [PR-11078]
+
+[PR-10571]: https://github.com/erlang/otp/pull/10571
+[PR-10739]: https://github.com/erlang/otp/pull/10739
+[PR-10820]: https://github.com/erlang/otp/pull/10820
+[PR-11078]: https://github.com/erlang/otp/pull/11078
+
+### Improvements and New Features
+
+- Using KEX strict extension names as specified in draft-ietf-sshm-strict-kex-00. Pre standard names are still supported.
+
+  Own Id: OTP-19709 Aux Id: [PR-10115]
+
+- Added an `alive` option to detect and terminate dead SSH connections. Functionally equivalent to OpenSSH's ClientAlive*/ServerAlive* settings.
+
+  Own Id: OTP-19750 Aux Id: [PR-9125], [PR-10372]
+
+- `ssh:stop_deamon` now uses `supervisor:stop` for shutting down daemons. With this change, the scenario when `ssh:stop_daemon` is called for a non-existing process results in calling process exiting. Previously an error tuple was returned (which was not documented).
+
+  *** POTENTIAL INCOMPATIBILITY ***
+
+  Own Id: OTP-19801 Aux Id: [PR-10253]
+
+- The default key exchange algorithm is now mlkem768x25519-sha256, a hybrid quantum-resistant algorithm combining ML-KEM-768 with X25519. This
+  provides protection against both classical and quantum computer attacks while maintaining backward compatibility through automatic fallback to
+  other algorithms when peers don't support it.
+
+  *** POTENTIAL INCOMPATIBILITY ***
+
+  Own Id: OTP-19965 Aux Id: [PR-10656]
+
+- The SSH daemon now defaults to disabled for shell and exec services,
+  implementing the "secure by default" principle. This prevents authenticated
+  users from executing arbitrary Erlang code unless explicitly configured.
+  
+  Applications requiring shell or exec functionality must now explicitly enable:
+  ```erlang
+    %% Enable Erlang shell
+    ssh:daemon(Port, [{shell, {shell, start, []}} | Options])
+  
+    %% Enable Erlang term evaluation via exec
+    ssh:daemon(Port, [{exec, erlang_eval} | Options])
+  
+    %% Restore complete old behavior
+    ssh:daemon(Port, [{shell, {shell, start, []}},
+                      {exec, erlang_eval}
+                      | Options])
+  ```
+
+  *** POTENTIAL INCOMPATIBILITY ***
+
+  Own Id: OTP-19969 Aux Id: [PR-10970], [PR-11080], ERIERL-1319
+
+- Added SFTP resource limits
+  section to hardening guide covering `max_handles`, `max_path`, and `max_files` with deployment recommendations.
+
+  Own Id: OTP-20031 Aux Id: [PR-10838]
+
+- Added support for `-unsafe` attributes, which is used to mark functions as unsafe to use. 
+  
+  This is similar to but separate from deprecation, and the compiler will by default now generate warnings for calls to functions in Erlang/OTP that are known to be always unsafe.
+  
+  Furthermore, `m:xref` can now be used to find calls to functions in another application that lack a `-doc` attribute (`undocumented_function_calls`), calls to functions in another application marked `-doc false.` (`private_function_calls`), as well as calls to unsafe functions (`unsafe_function_calls`).
+
+  Own Id: OTP-20066 Aux Id: [PR-10839]
+
+- The SFTP subsystem is no longer enabled by default when starting an
+  SSH daemon. To enable it, add the subsystems option explicitly:
+  
+  ```erlang
+  ssh:daemon(Port, [{subsystems, [ssh_sftpd:subsystem_spec([])]} | Options])
+  ```
+
+  *** POTENTIAL INCOMPATIBILITY ***
+
+  Own Id: OTP-20078 Aux Id: [PR-10970]
+
+- The SSH hardening guide has been improved with a timeout overview table replacing the previous image, corrected terminology ("authenticated" instead of "authorized"), and new examples for loopback binding, public key user checking, and password lockout using ETS.
+
+  Own Id: OTP-20079 Aux Id: [PR-10970]
+
+- With this change usage of `zlib` compression algorithm in SSH is deprecated and scheduled for removal in OTP 30.0
+
+  Own Id: OTP-20099 Aux Id: [PR-11010]
+
+- Updated SSH documentation with current OTP 29 algorithm defaults,
+  including the new mlkem768x25519-sha256 post-quantum key exchange.
+  Fixed stale examples, typos, and improved document structure.
+
+  Own Id: OTP-20100 Aux Id: [PR-11012]
+
+[PR-10115]: https://github.com/erlang/otp/pull/10115
+[PR-9125]: https://github.com/erlang/otp/pull/9125
+[PR-10372]: https://github.com/erlang/otp/pull/10372
+[PR-10253]: https://github.com/erlang/otp/pull/10253
+[PR-10656]: https://github.com/erlang/otp/pull/10656
+[PR-10970]: https://github.com/erlang/otp/pull/10970
+[PR-11080]: https://github.com/erlang/otp/pull/11080
+[PR-10838]: https://github.com/erlang/otp/pull/10838
+[PR-10839]: https://github.com/erlang/otp/pull/10839
+[PR-10970]: https://github.com/erlang/otp/pull/10970
+[PR-10970]: https://github.com/erlang/otp/pull/10970
+[PR-11010]: https://github.com/erlang/otp/pull/11010
+[PR-11012]: https://github.com/erlang/otp/pull/11012
+
+## Ssh 5.5.2.9
+
+### Fixed Bugs and Malfunctions
+
+- Fixed a vulnerability in the SFTP server where, with the `root` option set, file operations could access files outside the root directory by following symbolic links. Paths received from the client were only checked textually against the root, so an existing symbolic link inside the root that pointed outside it could be used to read, create, modify and delete files outside the root. The server now resolves symbolic links in every path a client request operates on and refuses the operation, as if the path did not exist, if the resolved path is outside the root directory. Symbolic link loops and paths that require following more than 32 symbolic links are also refused.
+  
+  As a consequence, symbolic links inside the SFTP root that point outside it can no longer be followed by SFTP clients. Such links can still be renamed and removed. Deployments that rely on such links, for example to expose shared directories inside the root, need to replace them with bind mounts or an equivalent mechanism, or move the target inside the root.
+  
+  When the `root` option is set, custom file handlers, given with the `file_handler` option, are now called with `read_link/2` for each component of every path that a client request operates on. Before, `read_link/2` was used only for READLINK and REALPATH requests and for resolving the root directory. For a path that exists but is not a symbolic link, `read_link/2` must return `{error, einval}`, as `file:read_link/1` does, also if the file server has no symbolic links. A handler that returns another error in that case, for example `enotsup` or `enoent`, makes every request that takes a path fail. Handlers that delegate `read_link/2` to `ssh_sftpd_file` are not affected.
+
+  *** POTENTIAL INCOMPATIBILITY ***
+
+  Own Id: OTP-20184 Aux Id: [CVE-2026-116963], GHSA-3mmc-xjxm-qx9w, [PR-12244]
+
+- An SSH client connection crashed when the server answered the Diffie-Hellman group exchange request with an even modulus. The server received disconnect code 11 with the text "Internal error", `ssh:connect/3,4` returned an error containing a stack trace, and a crash report was logged.
+  
+  The client now rejects an even modulus and disconnects with `SSH_DISCONNECT_KEY_EXCHANGE_FAILED` (code 3), and `ssh:connect/3,4` returns `{error, "Key exchange failed"}`. Any other group that `crypto` refuses during key generation now ends the connection the same way, with the reason from `crypto` included in the logged disconnect details.
+  
+  The problem exists in all supported OTP versions when `crypto` uses OpenSSL 3.0 or later.
+  
+  The client also accepted a group modulus up to 7 bits shorter than the required minimum size, because it counted the size in whole bytes. Such a modulus is now rejected, and the logged "group too small" message reports the exact size. This problem exists since the minimum size check was added in OTP 27.3.4.15, OTP 28.5.0.4 and OTP 29.0.4.
+
+  Own Id: OTP-20566 Aux Id: ERIERL-1381, [PR-12224]
+
+- The SSH daemon no longer sends a channel success or failure reply to a `subsystem` channel request when the client has set `want_reply` to false, as required by RFC 4254. The same now applies to `pty-req`, `shell`, `exec` and `env` requests that fail because the daemon cannot start a CLI, for example when it was started with `{ssh_cli, no_cli}`. Previously, a client could take the unsolicited reply as the answer to a later request on the same channel.
+  
+  The `subsystem` bug has been present since at least OTP R13B03, and the CLI request bug since at least OTP 17.0.
+
+  Own Id: OTP-20590 Aux Id: [PR-12254]
+
+[CVE-2026-116963]: https://nvd.nist.gov/vuln/detail/2026-116963
+[PR-12244]: https://github.com/erlang/otp/pull/12244
+[PR-12224]: https://github.com/erlang/otp/pull/12224
+[PR-12254]: https://github.com/erlang/otp/pull/12254
+
+## Ssh 5.5.2.8
+
+### Fixed Bugs and Malfunctions
+
+- When strict key exchange was negotiated and the peer sent another message before its first `SSH_MSG_KEXINIT`, the connection was closed with reason `SSH_DISCONNECT_BY_APPLICATION` and the description "Internal error". Such a connection is now closed with reason `SSH_DISCONNECT_KEY_EXCHANGE_FAILED`, as for other key exchange failures.
+
+  Own Id: OTP-20460 Aux Id: [PR-11827]
+
+[PR-11827]: https://github.com/erlang/otp/pull/11827
+
+## Ssh 5.5.2.7
+
+### Fixed Bugs and Malfunctions
+
+- Fixed a bug where SSH CLI sessions using {shell, {shell, start, []}} did not handle latin1-encoded put_chars messages from the Erlang shell. This caused exception output (e.g. "** exception error: ...") to not be displayed on the SSH client, and {unhandled_request, ...} messages to appear on the daemon host.
+
+  Own Id: OTP-20359 Aux Id: [PR-11474]
+
+- Fixed the following bugs in the SSH application:
+  
+    - The SFTP client (ssh_sftp) checked the channel state record against 0
+      instead of the exit status integer when handling an exit_status
+      message. The success branch was therefore dead code, and every SFTP
+      subsystem exit — including a clean exit with status 0 — was reported
+      to callers as an error. A clean exit is now reported as a normal stop.
+  
+    - The SSH_FXP_EXTENDED_REPLY decoder in ssh_xfer bound only a single
+      byte of the reply payload instead of the full binary (the pattern was
+      missing a /binary specifier). This made SFTP extension operations such
+      as statvfs@openssh.com fail with a function_clause crash whenever the
+      payload was not exactly one byte.
+  
+    - The TCP forwarding acceptor supervisor used the default permanent
+      restart strategy, causing the acceptor to be restarted unnecessarily
+      when a forwarded socket closed normally. The child now uses a
+      transient restart strategy.
+  
+    - The keyboard_interact_fun handling returned the atom nok instead of
+      not_ok on an invalid response, causing a crash during SSH message
+      encoding instead of a clean authentication rejection.
+  
+    - The ssh_client_channel catch pattern error:{undef, _} never matched
+      Erlang's actual error:undef exception, so a missing optional
+      handle_call/3 or handle_cast/2 callback crashed the channel process
+      instead of being ignored. The catch now matches error:undef and uses
+      erlang:function_exported/3 to tell a genuinely missing optional
+      callback (ignored, as before) from an undef raised deeper inside an
+      implemented callback (now re-raised instead of being silently
+      swallowed).
+  
+    - Both ssh_tcpip_forward_client and ssh_tcpip_forward_srv called
+      gen_tcp:close(undefined) in terminate/2 when the forwarding socket was
+      never established (or already closed), producing noisy crash reports on
+      normal forward teardown. terminate/2 now handles the undefined socket.
+
+  Own Id: OTP-20360 Aux Id: [PR-11561]
+
+- Fixed an SSH port-forwarding acceptor crash triggered by a peer that connects and immediately resets the connection. Transient TCP errors from accept and peername are now handled gracefully instead of terminating the acceptor.
+
+  Own Id: OTP-20392 Aux Id: [PR-11720]
+
+- When the max_channels limit is reached for a port-forwarding channel (direct-tcpip or forwarded-tcpip), the SSH daemon now refuses the individual channel with SSH_MSG_CHANNEL_OPEN_FAILURE and keeps the connection alive, instead of terminating the whole SSH connection. Port-forwarding channels now behave like session channels, which already survived the limit, and this matches OpenSSH. Applications that relied on the connection being closed when the channel limit was reached must instead handle the channel-open failure.
+
+  *** POTENTIAL INCOMPATIBILITY ***
+
+  Own Id: OTP-20420 Aux Id: [PR-11708]
+
+[PR-11474]: https://github.com/erlang/otp/pull/11474
+[PR-11561]: https://github.com/erlang/otp/pull/11561
+[PR-11720]: https://github.com/erlang/otp/pull/11720
+[PR-11708]: https://github.com/erlang/otp/pull/11708
+
+## Ssh 5.5.2.6
+
+### Fixed Bugs and Malfunctions
+
+- Fixed a vulnerability where the `max_channels` daemon option was not enforced for session channels without an active subsystem, allowing a remote authenticated user to open an infinite number of channels and exhaust server resources despite the configured limit.
+  
+  
+  The default value of the max_channels daemon option has been changed
+  from infinity to 256. Deployments requiring more than 256
+  simultaneous channels per connection can restore the previous behavior
+  by setting `{max_channels, infinity}`.
+  
+  
+  The default value of the max_sessions daemon option has been changed
+  from infinity to 1024. Deployments requiring more concurrent SSH
+  connections can restore the previous behavior by setting
+  `{max_sessions, infinity}`.
+
+  *** POTENTIAL INCOMPATIBILITY ***
+
+  Own Id: OTP-20287 Aux Id: [PR-11523], [CVE-2026-68956], GHSA-qhcm-px9c-rvfh
+
+- The SSH daemon no longer rejects a `subsystem` request that is preceded by `env` or `pty-req` request on the same channel.
+
+  Own Id: OTP-20371 Aux Id: [GH-11586], [PR-11616], ERIERL-1363
+
+[PR-11523]: https://github.com/erlang/otp/pull/11523
+[CVE-2026-68956]: https://nvd.nist.gov/vuln/detail/2026-68956
+[GH-11586]: https://github.com/erlang/otp/issues/11586
+[PR-11616]: https://github.com/erlang/otp/pull/11616
+
+## Ssh 5.5.2.5
+
+### Fixed Bugs and Malfunctions
+
+- Fixed a bug where multiple subsystem requests could succeed on same ssh channel which is forbidden by RFC 4254 §6.5
+
+  Own Id: OTP-20284 Aux Id: [PR-11437]
+
+[PR-11437]: https://github.com/erlang/otp/pull/11437
+
+## Ssh 5.5.2.4
+
+### Fixed Bugs and Malfunctions
+
+- The SSH client and server now reject incoming packets not aligned to the cipher block size as required by RFC 4253 §6. For CBC ciphers, a timing-safe "packet discard" mechanism (CVE-2008-5161 mitigation) ensures structural errors are indistinguishable from MAC failures before disconnecting. AEAD and encrypt-then-MAC modes disconnect immediately.
+
+  Own Id: OTP-20137 Aux Id: [PR-11110]
+
+[PR-11110]: https://github.com/erlang/otp/pull/11110
+
+## Ssh 5.5.2.3
+
+### Fixed Bugs and Malfunctions
+
+- DH key exchange now enforces strict bounds (1 < e/f < p-1, 1 < K < p-1) on all paths, matching OpenSSH and Go. No interop impact.
+
+  Own Id: OTP-20229 Aux Id: [PR-11303]
+
+- Validate DH group parameters (P, G) received from the server during DH-GEX key exchange. The client now rejects groups where P is smaller than 2048 bits or G is not in the range (1, P-1). The default minimum in dh_gex_limits has been raised to 2048 on both client and server.
+
+  Own Id: OTP-20258 Aux Id: ERIERL-1341, [PR-11369]
+
+[PR-11303]: https://github.com/erlang/otp/pull/11303
+[PR-11369]: https://github.com/erlang/otp/pull/11369
+
+## Ssh 5.5.2.2
+
+### Fixed Bugs and Malfunctions
+
+- Fixed a path-existence oracle in the SFTP server where `SSH_FXP_REALPATH` requests with `..` components could bypass the configured root directory isolation, allowing an authenticated client to determine whether arbitrary paths exist on the host filesystem.
+
+  Own Id: OTP-20183 Aux Id: [CVE-2026-53422], GHSA-h9pw-h5w4-h976, [PR-11294]
+
+- Fixed an infinite loop in the SFTP server triggered when receiving `SSH_MSG_CHANNEL_EXTENDED_DATA` on an SFTP channel, which caused the channel process to spin indefinitely on CPU without consuming its message queue.
+
+  Own Id: OTP-20186 Aux Id: [CVE-2026-54886], GHSA-7wp4-pc27-2vj9, [PR-11295]
+
+- Fixed mlkem768x25519 hybrid key exchange failing intermittently with "incorrect signature" when the X25519 shared secret had a leading zero byte. The shared secret is now encoded as a fixed-width 32-byte string per the specification.
+
+  Own Id: OTP-20196 Aux Id: [PR-11209]
+
+- The SFTP server now caps the read length in `SSH_FXP_READ` requests to 255 KiB (matching OpenSSH's `SFTP_MAX_READ_LENGTH`), preventing excessive memory allocation when clients request large reads.
+
+  Own Id: OTP-20200 Aux Id: [PR-11259]
+
+- Removed a server-side workaround (OTP-14827, introduced in OTP 20) that accepted SHA-1 user-auth signatures from clients identifying as OpenSSH 7.x when rsa-sha2-* was negotiated. The workaround addressed a distro-specific build issue in 2017 that no longer exists. Clients affected by this removal (extremely unlikely — requires a 10-year-old unpatched OpenSSH build) will see authentication failures and must upgrade.
+
+  Own Id: OTP-20206 Aux Id: [PR-11268]
+
+[CVE-2026-53422]: https://nvd.nist.gov/vuln/detail/2026-53422
+[PR-11294]: https://github.com/erlang/otp/pull/11294
+[CVE-2026-54886]: https://nvd.nist.gov/vuln/detail/2026-54886
+[PR-11295]: https://github.com/erlang/otp/pull/11295
+[PR-11209]: https://github.com/erlang/otp/pull/11209
+[PR-11259]: https://github.com/erlang/otp/pull/11259
+[PR-11268]: https://github.com/erlang/otp/pull/11268
+
+## Ssh 5.5.2.1
+
+### Fixed Bugs and Malfunctions
+
+- Fixed SSH_FXP_READLINK handler in ssh_sftpd to strip the backend root prefix from symlink targets before returning them to the client, preventing disclosure of the server's absolute filesystem path when the root option is configured.
+
+  Own Id: OTP-20162 Aux Id: [CVE-2026-48855], GHSA-pv7g-pjrq-x2fh, [PR-11192]
+
+[CVE-2026-48855]: https://nvd.nist.gov/vuln/detail/2026-48855
+[PR-11192]: https://github.com/erlang/otp/pull/11192
+
+## Ssh 5.5.2
+
+### Fixed Bugs and Malfunctions
+
+- Fixed a vulnerability in the SFTP server where file attributes could be modified outside the configured root directory. When using FSETSTAT on an open file handle, the operation used the path stored in the handle without verifying it was within the root directory, allowing attribute changes to files outside the chroot boundary.
+  
+  Thanks to John Downey.
+
+  Own Id: OTP-20081 Aux Id: [PR-11027], [CVE-2026-32147]
+
+[PR-11027]: https://github.com/erlang/otp/pull/11027
+[CVE-2026-32147]: https://nvd.nist.gov/vuln/detail/2026-32147
+
 ## Ssh 5.5.1
 
 ### Fixed Bugs and Malfunctions
@@ -219,6 +859,225 @@ limitations under the License.
 [PR-9670]: https://github.com/erlang/otp/pull/9670
 [PR-9214]: https://github.com/erlang/otp/pull/9214
 [PR-9298]: https://github.com/erlang/otp/pull/9298
+
+## Ssh 5.2.11.16
+
+### Fixed Bugs and Malfunctions
+
+- Fixed a vulnerability in the SFTP server where, with the `root` option set, file operations could access files outside the root directory by following symbolic links. Paths received from the client were only checked textually against the root, so an existing symbolic link inside the root that pointed outside it could be used to read, create, modify and delete files outside the root. The server now resolves symbolic links in every path a client request operates on and refuses the operation, as if the path did not exist, if the resolved path is outside the root directory. Symbolic link loops and paths that require following more than 32 symbolic links are also refused.
+  
+  As a consequence, symbolic links inside the SFTP root that point outside it can no longer be followed by SFTP clients. Such links can still be renamed and removed. Deployments that rely on such links, for example to expose shared directories inside the root, need to replace them with bind mounts or an equivalent mechanism, or move the target inside the root.
+  
+  When the `root` option is set, custom file handlers, given with the `file_handler` option, are now called with `read_link/2` for each component of every path that a client request operates on. Before, `read_link/2` was used only for READLINK and REALPATH requests and for resolving the root directory. For a path that exists but is not a symbolic link, `read_link/2` must return `{error, einval}`, as `file:read_link/1` does, also if the file server has no symbolic links. A handler that returns another error in that case, for example `enotsup` or `enoent`, makes every request that takes a path fail. Handlers that delegate `read_link/2` to `ssh_sftpd_file` are not affected.
+
+  *** POTENTIAL INCOMPATIBILITY ***
+
+  Own Id: OTP-20184 Aux Id: [CVE-2026-116963], GHSA-3mmc-xjxm-qx9w, [PR-12244]
+
+- An SSH client connection crashed when the server answered the Diffie-Hellman group exchange request with an even modulus. The server received disconnect code 11 with the text "Internal error", `ssh:connect/3,4` returned an error containing a stack trace, and a crash report was logged.
+  
+  The client now rejects an even modulus and disconnects with `SSH_DISCONNECT_KEY_EXCHANGE_FAILED` (code 3), and `ssh:connect/3,4` returns `{error, "Key exchange failed"}`. Any other group that `crypto` refuses during key generation now ends the connection the same way, with the reason from `crypto` included in the logged disconnect details.
+  
+  The problem exists in all supported OTP versions when `crypto` uses OpenSSL 3.0 or later.
+  
+  The client also accepted a group modulus up to 7 bits shorter than the required minimum size, because it counted the size in whole bytes. Such a modulus is now rejected, and the logged "group too small" message reports the exact size. This problem exists since the minimum size check was added in OTP 27.3.4.15, OTP 28.5.0.4 and OTP 29.0.4.
+
+  Own Id: OTP-20566 Aux Id: ERIERL-1381, [PR-12224]
+
+- The SSH daemon no longer sends a channel success or failure reply to a `subsystem` channel request when the client has set `want_reply` to false, as required by RFC 4254. The same now applies to `pty-req`, `shell`, `exec` and `env` requests that fail because the daemon cannot start a CLI, for example when it was started with `{ssh_cli, no_cli}`. Previously, a client could take the unsolicited reply as the answer to a later request on the same channel.
+  
+  The `subsystem` bug has been present since at least OTP R13B03, and the CLI request bug since at least OTP 17.0.
+
+  Own Id: OTP-20590 Aux Id: [PR-12254]
+
+[CVE-2026-116963]: https://nvd.nist.gov/vuln/detail/2026-116963
+[PR-12244]: https://github.com/erlang/otp/pull/12244
+[PR-12224]: https://github.com/erlang/otp/pull/12224
+[PR-12254]: https://github.com/erlang/otp/pull/12254
+
+## Ssh 5.2.11.15
+
+### Fixed Bugs and Malfunctions
+
+- When strict key exchange was negotiated and the peer sent another message before its first `SSH_MSG_KEXINIT`, the connection was closed with reason `SSH_DISCONNECT_BY_APPLICATION` and the description "Internal error". Such a connection is now closed with reason `SSH_DISCONNECT_KEY_EXCHANGE_FAILED`, as for other key exchange failures.
+
+  Own Id: OTP-20460 Aux Id: [PR-11827]
+
+[PR-11827]: https://github.com/erlang/otp/pull/11827
+
+## Ssh 5.2.11.14
+
+### Fixed Bugs and Malfunctions
+
+- Fixed the following bugs in the SSH application:
+  
+    - The SFTP client (ssh_sftp) checked the channel state record against 0
+      instead of the exit status integer when handling an exit_status
+      message. The success branch was therefore dead code, and every SFTP
+      subsystem exit — including a clean exit with status 0 — was reported
+      to callers as an error. A clean exit is now reported as a normal stop.
+  
+    - The SSH_FXP_EXTENDED_REPLY decoder in ssh_xfer bound only a single
+      byte of the reply payload instead of the full binary (the pattern was
+      missing a /binary specifier). This made SFTP extension operations such
+      as statvfs@openssh.com fail with a function_clause crash whenever the
+      payload was not exactly one byte.
+  
+    - The TCP forwarding acceptor supervisor used the default permanent
+      restart strategy, causing the acceptor to be restarted unnecessarily
+      when a forwarded socket closed normally. The child now uses a
+      transient restart strategy.
+  
+    - The keyboard_interact_fun handling returned the atom nok instead of
+      not_ok on an invalid response, causing a crash during SSH message
+      encoding instead of a clean authentication rejection.
+  
+    - The ssh_client_channel catch pattern error:{undef, _} never matched
+      Erlang's actual error:undef exception, so a missing optional
+      handle_call/3 or handle_cast/2 callback crashed the channel process
+      instead of being ignored. The catch now matches error:undef and uses
+      erlang:function_exported/3 to tell a genuinely missing optional
+      callback (ignored, as before) from an undef raised deeper inside an
+      implemented callback (now re-raised instead of being silently
+      swallowed).
+  
+    - Both ssh_tcpip_forward_client and ssh_tcpip_forward_srv called
+      gen_tcp:close(undefined) in terminate/2 when the forwarding socket was
+      never established (or already closed), producing noisy crash reports on
+      normal forward teardown. terminate/2 now handles the undefined socket.
+
+  Own Id: OTP-20360 Aux Id: [PR-11561]
+
+- Fixed an SSH port-forwarding acceptor crash triggered by a peer that connects and immediately resets the connection. Transient TCP errors from accept and peername are now handled gracefully instead of terminating the acceptor.
+
+  Own Id: OTP-20392 Aux Id: [PR-11720]
+
+- When the max_channels limit is reached for a port-forwarding channel (direct-tcpip or forwarded-tcpip), the SSH daemon now refuses the individual channel with SSH_MSG_CHANNEL_OPEN_FAILURE and keeps the connection alive, instead of terminating the whole SSH connection. Port-forwarding channels now behave like session channels, which already survived the limit, and this matches OpenSSH. Applications that relied on the connection being closed when the channel limit was reached must instead handle the channel-open failure.
+
+  *** POTENTIAL INCOMPATIBILITY ***
+
+  Own Id: OTP-20420 Aux Id: [PR-11708]
+
+[PR-11561]: https://github.com/erlang/otp/pull/11561
+[PR-11720]: https://github.com/erlang/otp/pull/11720
+[PR-11708]: https://github.com/erlang/otp/pull/11708
+
+## Ssh 5.2.11.13
+
+### Fixed Bugs and Malfunctions
+
+- Fixed a vulnerability where the `max_channels` daemon option was not enforced for session channels without an active subsystem, allowing a remote authenticated user to open an infinite number of channels and exhaust server resources despite the configured limit.
+  
+  
+  The default value of the max_channels daemon option has been changed
+  from infinity to 256. Deployments requiring more than 256
+  simultaneous channels per connection can restore the previous behavior
+  by setting `{max_channels, infinity}`.
+  
+  
+  The default value of the max_sessions daemon option has been changed
+  from infinity to 1024. Deployments requiring more concurrent SSH
+  connections can restore the previous behavior by setting
+  `{max_sessions, infinity}`.
+
+  *** POTENTIAL INCOMPATIBILITY ***
+
+  Own Id: OTP-20287 Aux Id: [PR-11523], [CVE-2026-68956], GHSA-qhcm-px9c-rvfh
+
+- The SSH daemon no longer rejects a `subsystem` request that is preceded by `env` or `pty-req` request on the same channel.
+
+  Own Id: OTP-20371 Aux Id: [GH-11586], [PR-11616], ERIERL-1363
+
+[PR-11523]: https://github.com/erlang/otp/pull/11523
+[CVE-2026-68956]: https://nvd.nist.gov/vuln/detail/2026-68956
+[GH-11586]: https://github.com/erlang/otp/issues/11586
+[PR-11616]: https://github.com/erlang/otp/pull/11616
+
+## Ssh 5.2.11.12
+
+### Fixed Bugs and Malfunctions
+
+- Fixed a bug where multiple subsystem requests could succeed on same ssh channel which is forbidden by RFC 4254 §6.5
+
+  Own Id: OTP-20284 Aux Id: [PR-11437]
+
+[PR-11437]: https://github.com/erlang/otp/pull/11437
+
+## Ssh 5.2.11.11
+
+### Fixed Bugs and Malfunctions
+
+- The SSH client and server now reject incoming packets not aligned to the cipher block size as required by RFC 4253 §6. For CBC ciphers, a timing-safe "packet discard" mechanism (CVE-2008-5161 mitigation) ensures structural errors are indistinguishable from MAC failures before disconnecting. AEAD and encrypt-then-MAC modes disconnect immediately.
+
+  Own Id: OTP-20137 Aux Id: [PR-11110]
+
+[PR-11110]: https://github.com/erlang/otp/pull/11110
+
+## Ssh 5.2.11.10
+
+### Fixed Bugs and Malfunctions
+
+- DH key exchange now enforces strict bounds (1 < e/f < p-1, 1 < K < p-1) on all paths, matching OpenSSH and Go. No interop impact.
+
+  Own Id: OTP-20229 Aux Id: [PR-11303]
+
+- Validate DH group parameters (P, G) received from the server during DH-GEX key exchange. The client now rejects groups where P is smaller than 2048 bits or G is not in the range (1, P-1). The default minimum in dh_gex_limits has been raised to 2048 on both client and server.
+
+  Own Id: OTP-20258 Aux Id: ERIERL-1341, [PR-11369]
+
+[PR-11303]: https://github.com/erlang/otp/pull/11303
+[PR-11369]: https://github.com/erlang/otp/pull/11369
+
+## Ssh 5.2.11.9
+
+### Fixed Bugs and Malfunctions
+
+- Fixed a path-existence oracle in the SFTP server where `SSH_FXP_REALPATH` requests with `..` components could bypass the configured root directory isolation, allowing an authenticated client to determine whether arbitrary paths exist on the host filesystem.
+
+  Own Id: OTP-20183 Aux Id: [CVE-2026-53422], GHSA-h9pw-h5w4-h976, [PR-11294]
+
+- Fixed an infinite loop in the SFTP server triggered when receiving `SSH_MSG_CHANNEL_EXTENDED_DATA` on an SFTP channel, which caused the channel process to spin indefinitely on CPU without consuming its message queue.
+
+  Own Id: OTP-20186 Aux Id: [CVE-2026-54886], GHSA-7wp4-pc27-2vj9, [PR-11295]
+
+- The SFTP server now caps the read length in `SSH_FXP_READ` requests to 255 KiB (matching OpenSSH's `SFTP_MAX_READ_LENGTH`), preventing excessive memory allocation when clients request large reads.
+
+  Own Id: OTP-20200 Aux Id: [PR-11259]
+
+- Removed a server-side workaround (OTP-14827, introduced in OTP 20) that accepted SHA-1 user-auth signatures from clients identifying as OpenSSH 7.x when rsa-sha2-* was negotiated. The workaround addressed a distro-specific build issue in 2017 that no longer exists. Clients affected by this removal (extremely unlikely — requires a 10-year-old unpatched OpenSSH build) will see authentication failures and must upgrade.
+
+  Own Id: OTP-20206 Aux Id: [PR-11268]
+
+[CVE-2026-53422]: https://nvd.nist.gov/vuln/detail/2026-53422
+[PR-11294]: https://github.com/erlang/otp/pull/11294
+[CVE-2026-54886]: https://nvd.nist.gov/vuln/detail/2026-54886
+[PR-11295]: https://github.com/erlang/otp/pull/11295
+[PR-11259]: https://github.com/erlang/otp/pull/11259
+[PR-11268]: https://github.com/erlang/otp/pull/11268
+
+## Ssh 5.2.11.8
+
+### Fixed Bugs and Malfunctions
+
+- Fixed SSH_FXP_READLINK handler in ssh_sftpd to strip the backend root prefix from symlink targets before returning them to the client, preventing disclosure of the server's absolute filesystem path when the root option is configured.
+
+  Own Id: OTP-20162 Aux Id: [CVE-2026-48855], GHSA-pv7g-pjrq-x2fh, [PR-11192]
+
+[CVE-2026-48855]: https://nvd.nist.gov/vuln/detail/2026-48855
+[PR-11192]: https://github.com/erlang/otp/pull/11192
+
+## Ssh 5.2.11.7
+
+### Fixed Bugs and Malfunctions
+
+- Fixed a vulnerability in the SFTP server where file attributes could be modified outside the configured root directory. When using FSETSTAT on an open file handle, the operation used the path stored in the handle without verifying it was within the root directory, allowing attribute changes to files outside the chroot boundary.
+  
+  Thanks to John Downey.
+
+  Own Id: OTP-20081 Aux Id: [PR-11027], [CVE-2026-32147]
+
+[PR-11027]: https://github.com/erlang/otp/pull/11027
+[CVE-2026-32147]: https://nvd.nist.gov/vuln/detail/2026-32147
 
 ## Ssh 5.2.11.6
 
@@ -517,6 +1376,16 @@ limitations under the License.
 
 [PR-7845]: https://github.com/erlang/otp/pull/7845
 [PR-8026]: https://github.com/erlang/otp/pull/8026
+
+## Ssh 5.1.4.15
+
+### Fixed Bugs and Malfunctions
+
+* Fixed a vulnerability in the SFTP server where file attributes could be modified outside the configured root directory. When using FSETSTAT on an open file handle, the operation used the path stored in the handle without verifying it was within the root directory, allowing attribute changes to files outside the chroot boundary.
+
+  Thanks to John Downey.
+
+  Own Id: OTP-20081 Aux Id: PR-11027, CVE-2026-32147
 
 ## Ssh 5.1.4.14
 

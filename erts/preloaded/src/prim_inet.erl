@@ -3,7 +3,7 @@
 %%
 %% SPDX-License-Identifier: Apache-2.0
 %%
-%% Copyright Ericsson AB 2000-2025. All Rights Reserved.
+%% Copyright Ericsson AB 2000-2026. All Rights Reserved.
 %%
 %% Licensed under the Apache License, Version 2.0 (the "License");
 %% you may not use this file except in compliance with the License.
@@ -1389,8 +1389,16 @@ gettype(S) when is_port(S) ->
     end.
 
 getprotocol(S) when is_port(S) ->
-    {name,Drv} = erlang:port_info(S, name),
-    drv2protocol(Drv).
+    case erlang:port_info(S, name) of
+        {name,Drv} ->
+            drv2protocol(Drv);
+        undefined ->
+            %% The port has closed (e.g. the peer closed the socket in the
+            %% window after the sendfile/4 connected check); treat as an
+            %% unknown protocol rather than crashing the caller with a
+            %% {badmatch,undefined}.
+            undefined
+    end.
 
 %%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%
 %%  IS_SCTP(insock()) -> true | false

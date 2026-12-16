@@ -3,7 +3,7 @@
 
 SPDX-License-Identifier: Apache-2.0
 
-Copyright Ericsson AB 2023-2025. All Rights Reserved.
+Copyright Ericsson AB 2023-2026. All Rights Reserved.
 
 Licensed under the Apache License, Version 2.0 (the "License");
 you may not use this file except in compliance with the License.
@@ -787,7 +787,7 @@ following capability flags are defined:
   >
   > This flag is mandatory as of OTP 26.
 
-- **`-define(DFLAG_MANDATORY_25_DIGEST, (1 bsl 36)).`** - The node supports all
+- **`-define(DFLAG_MANDATORY_25_DIGEST, 16#4000000).`** - The node supports all
   capabilities that are mandatory in OTP 25. Introduced in OTP 25.
 
   > #### Note {: .info }

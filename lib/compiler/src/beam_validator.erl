@@ -44,6 +44,8 @@
 
 -import(lists, [dropwhile/2,foldl/3,member/2,reverse/2,zip/2]).
 
+-type type() :: beam_types:type().
+
 %% To be called by the compiler.
 
 -spec validate(Code, Level) -> Result when
@@ -153,8 +155,8 @@ validate_0([{function, Name, Arity, Entry, Code} | Fs],
 %%   affect the type of another.
 -type validator_type() :: #t_abstract{} | fun((values()) -> type()) | type().
 
--record(value_ref, {id :: index()}).
--record(value, {op :: term(), args :: [argument()], type :: validator_type()}).
+-record #value_ref{id :: index()}.
+-record #value{op :: term(), args :: [argument()], type :: validator_type()}.
 
 -type argument() :: #value_ref{} | beam_literal().
 -type values() :: #{ #value_ref{} => #value{} }.
@@ -188,69 +190,93 @@ validate_0([{function, Name, Arity, Entry, Code} | Fs],
 -type y_regs() :: #{ {y, index()} => tag() | #value_ref{} }.
 
 %% Emulation state
--record(st,
-        {%% All known values.
-         vs=#{} :: values(),
-         %% Register states.
-         xs=#{} :: x_regs(),
-         ys=#{} :: y_regs(),
-         f=init_fregs(),
-         %% A set of all registers containing "fragile" terms. That is, terms
-         %% that don't exist on our process heap and would be destroyed by a
-         %% GC.
-         fragile=sets:new() :: sets:set(),
-         %% Number of Y registers.
-         %%
-         %% Note that this may be 0 if there's a frame without saved values,
-         %% such as on a body-recursive call.
-         numy=none :: none | {undecided,index()} | index(),
-         %% Available heap size.
-         h=0,
-         %% Available heap size for funs (aka lambdas).
-         hl=0,
-         %%Available heap size for floats.
-         hf=0,
-         %% List of hot catch/try tags
-         ct=[],
-         %% Current receive state:
-         %%
-         %%   * 'none'            - Not in a receive loop.
-         %%   * 'marked_position' - We've used a marker prior to loop_rec.
-         %%   * 'entered_loop'    - We're in a receive loop.
-         %%   * 'undecided'
-         recv_state=none :: none | undecided | marked_position | entered_loop,
-         %% Holds the current saved position for each `#t_bs_context{}`, in the
-         %% sense that the position is equal to that of their context. They are
-         %% invalidated whenever their context advances.
-         %%
-         %% These are used to update the unit of saved positions after
-         %% operations that test the incoming unit, such as bs_test_unit and
-         %% bs_get_binary2 with {atom,all}.
-         ms_positions=#{} :: #{ Ctx :: #value_ref{} => Pos :: #value_ref{} }
-        }).
+-record #st{
+   %% All known values.
+   vs=#{} :: values(),
+
+   %% Register states.
+   xs=#{} :: x_regs(),
+   ys=#{} :: y_regs(),
+   f :: non_neg_integer(),
+
+   %% A set of all registers containing "fragile" terms. That is, terms
+   %% that don't exist on our process heap and would be destroyed by a
+   %% GC.
+   fragile :: sets:set(),
+
+   %% Number of Y registers.
+   %%
+   %% Note that this may be 0 if there's a frame without saved values,
+   %% such as on a body-recursive call.
+   numy=none :: none | {undecided,index()} | index(),
+
+   %% Available heap size.
+   h=0,
+
+   %% Available heap size for funs (aka lambdas).
+   hl=0,
+
+   %% Available heap size for floats.
+   hf=0,
+
+   %% Available heap size for native records.
+   hnr=0,
+
+   %% List of hot catch/try tags
+   ct=[],
+
+   %% Current receive state:
+   %%
+   %%   * 'none'            - Not in a receive loop.
+   %%   * 'marked_position' - We've used a marker prior to loop_rec.
+   %%   * 'entered_loop'    - We're in a receive loop.
+   %%   * 'undecided'
+   recv_state=none :: none | undecided | marked_position | entered_loop,
+
+   %% Holds the current saved position for each `#t_bs_context{}`, in the
+   %% sense that the position is equal to that of their context. They are
+   %% invalidated whenever their context advances.
+   %%
+   %% These are used to update the unit of saved positions after
+   %% operations that test the incoming unit, such as bs_test_unit and
+   %% bs_get_binary2 with {atom,all}.
+   ms_positions=#{} :: #{ Ctx :: #value_ref{} => Pos :: #value_ref{} }
+  }.
 
 -type label()        :: integer().
 -type state()        :: #st{} | 'none'.
 
 %% Validator state
--record(vst,
-        {%% Current state
-         current=none              :: state(),
-         %% Validation level
-         level                     :: strong | weak,
-         %% States at labels
-         branched=#{}              :: #{ label() => state() },
-         %% All defined labels
-         labels=sets:new()    :: sets:set(),
-         %% Information of other functions in the module
-         ft=#{}                    :: #{ label() => map() },
-         %% Counter for #value_ref{} creation
-         ref_ctr=0                 :: index(),
-         %% Module name of module being checked
-         module                    :: module(),
-         %% Types for default native records default values
-         rec_defaults              :: #{ atom() => type() }
-        }).
+-record #vst{
+   %% Current state
+   current=none              :: state(),
+
+   %% Validation level
+   level                     :: strong | weak,
+
+   %% States at labels
+   branched=#{}              :: #{ label() => state() },
+
+   %% All defined labels
+   labels                    :: sets:set(),
+
+   %% Information of other functions in the module
+   ft=#{}                    :: #{ label() => map() },
+
+   %% Counter for #value_ref{} creation
+   ref_ctr=0                 :: index(),
+
+   %% Module name of module being checked
+   module                    :: module(),
+
+   %% Types for default native records default values
+   rec_defaults              :: #{ atom() => type() },
+
+   %% True if this module allocates heap space using the `test_heap`
+   %% instruction. (This field and all associated code can be removed
+   %% when OTP 30 becomes the lowest supported version.)
+   otp30_rec_alloc=false     :: boolean()
+  }.
 
 build_function_table([{function,Name,Arity,Entry,Code0}|Fs], Acc) ->
     Code = dropwhile(fun({label,L}) when L =:= Entry ->
@@ -312,7 +338,7 @@ extract_header(_Is, MFA, _Entry, _Offset, _Acc) ->
 
 init_vst({Mod, _, Arity}, RecDefaults, Level, Ft) when is_atom(Mod) ->
     Vst = #vst{branched=#{},
-               current=#st{},
+               current=#st{f=init_fregs(),fragile=sets:new()},
                ft=Ft,
                labels=sets:new(),
                level=Level,
@@ -492,6 +518,8 @@ vi({test,is_any_native_record,{f,Lbl},[Src]}, Vst) ->
     type_test(Lbl, #t_record{}, Src, Vst);
 vi({test,is_native_record,{f,Lbl},[Src,{atom,Mod},{atom,Name}]}, Vst) ->
     type_test(Lbl, #t_record{name={Mod,Name}}, Src, Vst);
+vi({test,is_record_accessible,{f,Lbl},[Src,_]}, Vst) ->
+    type_test(Lbl, #t_record{exported=yes}, Src, Vst);
 vi({test,is_integer,{f,Lbl},[Src]}, Vst) ->
     type_test(Lbl, #t_integer{}, Src, Vst);
 vi({test,is_nonempty_list,{f,Lbl},[Src]}, Vst) ->
@@ -883,10 +911,18 @@ vi({put_map_exact=Op,{f,Fail},Src,Dst,Live,{list,List}}, Vst) ->
 %%
 %% Native record instructions.
 %%
-vi({put_record,{f,Fail},Id,Src,Dst,Live,{list,List}}, Vst) ->
+vi({put_record,{f,Fail},Id,nil=Src,Dst,Live,{list,List}}, Vst) ->
     verify_put_record(Fail, Id, Src, Dst, Live, List, Vst);
-vi({get_record_elements,{f,Fail},Src,{list,List}}, Vst) ->
-    verify_get_record_elements(Fail, Src, List, Vst);
+vi({put_record,{f,Fail},Id,Src,Dst,Live,{list,List}}, Vst) ->
+    %% Update a native record. Generated by OTP 29.
+    verify_update_native_record_r29(Fail, Id, Src, Dst, Live, List, Vst);
+vi({update_record_id,{f,Fail},Hint,Id,Src,Dst,Live,{list,List}}, Vst) ->
+    %% Update a native record. Generated by OTP 30.
+    verify_update_record_id(Fail, Hint, Id, Src, Dst, Live, List, Vst);
+vi({get_record_elements,Fail,Src,{list,List}}, Vst) ->
+    verify_get_record_elements_id(Fail, nil, Src, List, Vst);
+vi({get_record_elements_id,Fail,Id,Src,{list,List}}, Vst) ->
+    verify_get_record_elements_id(Fail, Id, Src, List, Vst);
 
 %%
 %% Bit syntax matching
@@ -1412,27 +1448,98 @@ pmt_1([Key0, Value0 | List], Vst, Acc0) ->
 pmt_1([], _Vst, Acc) ->
     Acc.
 
+%% Verify update of a native record.
+verify_update_native_record_r29(Fail, Id, Src, Dst, Live, List, Vst0) ->
+    assert_term(Src, Vst0),
+    verify_live(Live, Vst0),
+    verify_y_init(Vst0),
+
+    _ = [assert_term(Term, Vst0) || Term <- List],
+
+    Vst = heap_alloc(0, Vst0),
+    SuccFun = fun(SuccVst0) ->
+                      SuccVst = prune_x_regs(Live, SuccVst0),
+                      Keys = extract_keys(List, SuccVst),
+                      verify_keys(only_literals, forbid_empty, Keys),
+
+                      Type = put_record_type(Src, Id, List, Vst),
+                      create_term(Type, put_record, [Src], Dst, Vst, Vst0)
+    end,
+    branch(Fail, Vst, SuccFun).
+
+%% Verify update of a native record.
+verify_update_record_id(Fail, _Hint, Id, Src, Dst, Live, List, Vst0) ->
+    assert_term(Src, Vst0),
+    verify_live(Live, Vst0),
+    verify_y_init(Vst0),
+
+    _ = [assert_term(Term, Vst0) || Term <- List],
+
+    Vst = case Id of
+               {atom,_} ->
+                   %% Update of a native record value created in the
+                   %% current module. The size is known and the
+                   %% previous `test_heap` instruction includes the
+                   %% size for this update instruction.
+                   eat_heap_record(Vst0);
+               _ ->
+                   %% The size of the record is not known at compile
+                   %% time. There will be a garbage collection at
+                   %% runtime.
+                   heap_alloc(0, Vst0)
+           end,
+    SuccFun = fun(SuccVst0) ->
+                      SuccVst = prune_x_regs(Live, SuccVst0),
+                      Keys = extract_keys(List, SuccVst),
+                      verify_keys(only_literals, forbid_empty, Keys),
+
+                      Type = put_record_type(Src, Id, List, Vst),
+                      create_term(Type, put_record, [Src], Dst, Vst, Vst0)
+    end,
+    branch(Fail, Vst, SuccFun).
+
 verify_put_record(Fail, Id, Src, Dst, Live, List, Vst0) ->
     assert_term(Src, Vst0),
     verify_live(Live, Vst0),
     verify_y_init(Vst0),
 
     _ = [assert_term(Term, Vst0) || Term <- List],
-    Vst = heap_alloc(0, Vst0),
+
+    IsLocal = case Id of
+                  {atom,_} -> true;
+                  _ -> false
+              end,
+    Vst = case Vst0 of
+              #vst{otp30_rec_alloc=true} when IsLocal ->
+                  %% Create a record value for a record defined
+                  %% in the current module. The size is known
+                  %% and the previous `test_heap` instruction
+                  %% includes the size for this update
+                  %% instruction.
+                  eat_heap_record(Vst0);
+              _ ->
+                  %% The size of the record is not known at compile
+                  %% time or this module was compiled by OTP 29. The
+                  %% instruction itself will do the GC if necessary.
+                  heap_alloc(0, Vst0)
+          end,
 
     SuccFun = fun(SuccVst0) ->
                       SuccVst = prune_x_regs(Live, SuccVst0),
                       Keys = extract_keys(List, SuccVst),
-                      EmptyHandling = case Src of
-                                          nil -> allow_empty;
-                                          _ -> forbid_empty
-                                      end,
-                      verify_keys(only_literals, EmptyHandling, Keys),
+                      verify_keys(only_literals, allow_empty, Keys),
 
                       Type = put_record_type(Src, Id, List, Vst),
                       create_term(Type, put_record, [Src], Dst, SuccVst, SuccVst0)
               end,
-    branch(Fail, Vst, SuccFun).
+
+    case IsLocal of
+        true ->
+            %% Local record. Creation can't fail.
+            SuccFun(Vst);
+        false ->
+            branch(Fail, Vst, SuccFun)
+    end.
 
 put_record_type(Src, Id, Fs0, Vst) ->
     Defs = case Src of
@@ -1446,8 +1553,9 @@ put_record_type(Src, Id, Fs0, Vst) ->
                            #{}
                    end;
                _ ->
-                   case get_term_type(Src, Vst) of
+                   case meet(get_term_type(Src, Vst), #t_record{}) of
                        #t_record{type=Defs0} -> Defs0;
+                       #t_union{} -> #{};
                        _ -> error(not_a_native_record)
                    end
            end,
@@ -1458,10 +1566,25 @@ put_record_type(Src, Id, Fs0, Vst) ->
         {literal,{Mod,Tag}} when is_atom(Mod), is_atom(Tag) ->
             #t_record{name={Mod,Tag},type=Fs};
         {atom,'_'} ->
+            %% OTP 29 (from the put_record instruction).
+            #t_record{name=nil,type=Fs};
+        nil ->
+            %% OTP 30 (from the update_record_id instruction).
             #t_record{name=nil,type=Fs};
         {atom,Tag} when is_atom(Tag) ->
             Mod = Vst#vst.module,
-            #t_record{name={Mod,Tag},type=Fs}
+            LC = case Src of
+                     nil ->
+                         true;
+                     _ ->
+                         case get_term_type(Src, Vst) of
+                             #t_record{local_creation=LC0} ->
+                                 LC0;
+                             _ ->
+                                 false
+                         end
+                 end,
+            #t_record{name={Mod,Tag},type=Fs,local_creation=LC}
     end.
 
 record_field_types([{atom,Key}, Value0 | Fs], Vst, Acc) ->
@@ -1470,39 +1593,31 @@ record_field_types([{atom,Key}, Value0 | Fs], Vst, Acc) ->
 record_field_types([], _Vst, Acc) ->
     Acc.
 
-verify_get_record_elements(Fail, Src, List, Vst0) ->
+verify_get_record_elements_id({f,0}, _Id, Src, List, Vst0) ->
+    %% In this instruction, `{f,0}` means that it cannot fail.
+    assert_not_literal(Src),
+    verify_successful_gre(Src, List, Vst0);
+verify_get_record_elements_id({f,Fail}, _Id, Src, List, Vst0) ->
     assert_no_exception(Fail),
     assert_not_literal(Src),
     branch(Fail, Vst0,
            fun(FailVst) ->
                    clobber_record_vals(List, Src, FailVst)
            end,
-           fun(SuccVst0) ->
-                   Keys = extract_keys(List, SuccVst0),
-                   verify_keys(only_literals, forbid_empty, Keys),
-                   SuccVst = extract_vals(record_get, List, Src, SuccVst0),
-                   update_native_record_type(List, Src, SuccVst)
+           fun(SuccVst) ->
+                   verify_successful_gre(Src, List, SuccVst)
            end).
 
-update_native_record_type([_|_]=Updates, Src, Vst) ->
-    {Type0, Es0} = case get_term_type(Src, Vst) of
-                       #t_record{type=F}=T -> {T, F};
-                       _ -> {#t_record{name=nil,type=#{}}, #{}}
-                   end,
-    Es = update_record_type_1(Updates, Es0, Vst),
-    Type = Type0#t_record{type=Es},
-    create_term(Type, update_native_record, [], Src, Vst).
+verify_successful_gre(Src, List, Vst0) ->
+    Keys = extract_keys(List, Vst0),
+    verify_keys(only_literals, forbid_empty, Keys),
+    SuccVst1 = update_native_record_type(List, Src, Vst0),
+    extract_vals(record_get, List, Src, SuccVst1).
 
-update_record_type_1([{atom,Key}, _Dst | Updates], Es0, Vst) ->
-    case Es0 of
-        #{Key := {present, _}} ->
-            update_record_type_1(Updates, Es0, Vst);
-        _ ->
-            Es1 = Es0#{Key => {present, any}},
-            update_record_type_1(Updates, Es1, Vst)
-    end;
-update_record_type_1([], Es, _Vst) ->
-    Es.
+update_native_record_type([_|_]=Updates, Src, Vst) ->
+    Es = #{Key => {present, any} || {atom,Key} <- Updates},
+    Type = #t_record{name=nil,type=Es},
+    update_type(fun meet/2, Type, Src, Vst).
 
 %% Check an update of a traditional tuple record.
 verify_update_record(Size, Src0, Dst, List0, Vst0) ->
@@ -1581,7 +1696,7 @@ assert_bs_unit({atom,Type}, 0) ->
         utf32 -> ok;
         _ -> error({zero_unit_invalid_for_type,Type})
     end;
-assert_bs_unit({atom,_Type}, Unit) when is_integer(Unit), 0 < Unit, Unit =< 256 ->
+assert_bs_unit({atom,_Type}, Unit) when is_integer(Unit, 1, 256) ->
     ok;
 assert_bs_unit(_, Unit) ->
     error({invalid,Unit}).
@@ -1783,7 +1898,7 @@ validate_failed_bs_match([], _Ctx, Vst) ->
 
 bs_integer_type(Bounds, Unit, Flags) ->
     case beam_bounds:bounds('*', Bounds, {Unit, Unit}) of
-        {_, MaxBits} when is_integer(MaxBits), MaxBits >= 1, MaxBits =< 64 ->
+        {_, MaxBits} when is_integer(MaxBits, 1, 64) ->
             case member(signed, Flags) of
                 true ->
                     Max = (1 bsl (MaxBits - 1)) - 1,
@@ -2003,13 +2118,15 @@ verify_arg_type(Reg, GivenType, ParamInfo, Vst) ->
     end.
 
 verify_arg_type_1(Reg, GivenType, Info, Vst) ->
+    true = GivenType =/= none,                  %Assertion.
     RequiredType = proplists:get_value(type, Info, any),
-    case meet(GivenType, RequiredType) of
-        Type when Type =/= none, Vst#vst.level =:= weak ->
-            %% Strictly speaking this should always match GivenType, but
-            %% beam_jump:share/1 sometimes joins blocks in a manner that makes
-            %% it very difficult to accurately reconstruct type information,
-            %% for example:
+    case Vst#vst.level of
+        strong ->
+            %% Strictly speaking GivenType should never be wider
+            %% than RequiredType, but beam_jump:share/1 sometimes
+            %% joins blocks in a manner that makes it very difficult
+            %% to accurately reconstruct type information, for
+            %% example:
             %%
             %%        bug({Tag, _, _} = Key) when Tag == a; Tag == b ->
             %%            foo(Key);
@@ -2028,16 +2145,25 @@ verify_arg_type_1(Reg, GivenType, Info, Vst) ->
             %% Fixing this properly is a big undertaking, so for now we've
             %% decided on a compromise that splits validation into two steps.
             %%
-            %% We run a 'strong' pass directly after code generation in which
+            %% We run this 'strong' pass directly after code generation in which
             %% arguments must be at least as narrow as expected, and a 'weak'
             %% pass after all optimizations have been applied in which we
             %% tolerate arguments that aren't in direct conflict.
-            ok;
-        GivenType ->
-            true = GivenType =/= none,          %Assertion.
-            ok;
-        _ ->
-            error({bad_arg_type, Reg, GivenType, RequiredType})
+            case beam_types:is_not_wider(GivenType, RequiredType) of
+                true ->
+                    ok;
+                false ->
+                    error({bad_arg_type, Reg, GivenType, RequiredType})
+            end;
+        weak ->
+            %% Here in the 'weak' pass we will tolerate arguments that
+            %% aren't in direct conflict.
+            case meet(GivenType, RequiredType) of
+                none ->
+                    error({bad_arg_type, Reg, GivenType, RequiredType});
+                _ ->
+                    ok
+            end
     end.
 
 allocate(Tag, Stk, Heap, Live, #vst{current=#st{numy=none}=St}=Vst0) ->
@@ -2079,26 +2205,29 @@ test_heap(Heap, Live, Vst0) ->
     Vst = prune_x_regs(Live, Vst0),
     heap_alloc(Heap, Vst).
 
-heap_alloc(Heap, #vst{current=St0}=Vst) ->
-    {HeapWords, Floats, Funs} = heap_alloc_1(Heap),
+heap_alloc(Heap, #vst{current=St0,otp30_rec_alloc=RecAlloc0}=Vst) ->
+    {HeapWords, Floats, Funs, Recs} = heap_alloc_1(Heap),
 
-    St = St0#st{h=HeapWords,hf=Floats,hl=Funs},
+    St = St0#st{h=HeapWords,hf=Floats,hl=Funs,hnr=Recs},
 
-    Vst#vst{current=St}.
+    RecAlloc = RecAlloc0 orelse Recs =/= 0,
+    Vst#vst{current=St,otp30_rec_alloc=RecAlloc}.
 
 heap_alloc_1({alloc, Alloc}) ->
-    heap_alloc_2(Alloc, 0, 0, 0);
+    heap_alloc_2(Alloc, 0, 0, 0, 0);
 heap_alloc_1(HeapWords) when is_integer(HeapWords) ->
-    {HeapWords, 0, 0}.
+    {HeapWords, 0, 0, 0}.
 
-heap_alloc_2([{words, HeapWords} | T], 0, Floats, Funs) ->
-    heap_alloc_2(T, HeapWords, Floats, Funs);
-heap_alloc_2([{floats, Floats} | T], HeapWords, 0, Funs) ->
-    heap_alloc_2(T, HeapWords, Floats, Funs);
-heap_alloc_2([{funs, Funs} | T], HeapWords, Floats, 0) ->
-    heap_alloc_2(T, HeapWords, Floats, Funs);
-heap_alloc_2([], HeapWords, Floats, Funs) ->
-    {HeapWords, Floats, Funs}.
+heap_alloc_2([{words, HeapWords} | T], 0, Floats, Funs, Recs) ->
+    heap_alloc_2(T, HeapWords, Floats, Funs, Recs);
+heap_alloc_2([{floats, Floats} | T], HeapWords, 0, Funs, Recs) ->
+    heap_alloc_2(T, HeapWords, Floats, Funs, Recs);
+heap_alloc_2([{funs, Funs} | T], HeapWords, Floats, 0, Recs) ->
+    heap_alloc_2(T, HeapWords, Floats, Funs, Recs);
+heap_alloc_2([{records, Recs} | T], HeapWords, Floats, Funs, 0) ->
+    heap_alloc_2(T, HeapWords, Floats, Funs, Recs);
+heap_alloc_2([], HeapWords, Floats, Funs, Recs) ->
+    {HeapWords, Floats, Funs, Recs}.
 
 schedule_out(Live, Vst0) when is_integer(Live) ->
     Vst1 = prune_x_regs(Live, Vst0),
@@ -3124,7 +3253,7 @@ merge_states_1(StA, StB, Counter0) ->
     NumY = merge_stk(YsA, YsB, NumYA, NumYB),
     Ct = merge_ct(CtA, CtB),
 
-    St = #st{xs=Xs,ys=Ys,vs=Vs,fragile=Fragile,numy=NumY,
+    St = #st{xs=Xs,ys=Ys,f=init_fregs(),vs=Vs,fragile=Fragile,numy=NumY,
              h=min(HA, HB),ct=Ct,recv_state=RecvSt,
              ms_positions=MsPos},
 
@@ -3328,7 +3457,7 @@ verify_y_init_1(Y, Vst) ->
 
 verify_live(0, _Vst) ->
     ok;
-verify_live(Live, Vst) when is_integer(Live), 0 < Live, Live =< 1023 ->
+verify_live(Live, Vst) when is_integer(Live, 1, 1023) ->
     verify_live_1(Live - 1, Vst);
 verify_live(Live, _Vst) ->
     error({bad_number_of_live_regs,Live}).
@@ -3381,6 +3510,15 @@ eat_heap_fun(#vst{current=#st{hl=HeapFuns0}=St}=Vst) ->
 	    error({heap_overflow,{left,{HeapFuns0,funs}},{wanted,{1,funs}}});
 	HeapFuns ->
 	    Vst#vst{current=St#st{hl=HeapFuns}}
+    end.
+
+eat_heap_record(#vst{current=#st{hnr=HeapRecs0}=St}=Vst) ->
+    case HeapRecs0-1 of
+        Neg when Neg < 0 ->
+            error({heap_overflow,{left,{HeapRecs0,records}},
+                   {wanted,{1,records}}});
+        HeapRecs ->
+            Vst#vst{current=St#st{hnr=HeapRecs}}
     end.
 
 eat_heap_float(#vst{current=#st{hf=HeapFloats0}=St}=Vst) ->
@@ -3504,8 +3642,9 @@ bif_types(Op, Ss, Vst) ->
             {Ret0, ArgTypes, SubSafe} = Res0,
 
             %% Match the non-converging range analysis done in
-            %% `beam_ssa_type:opt_ranges/1`. This is safe since the validator
-            %% doesn't have to worry about convergence.
+            %% `beam_ssa_type:update_arith_types/4`. This is safe
+            %% since the validator doesn't have to worry about
+            %% convergence.
             case beam_call_types:arith_type({bif, Op}, Args) of
                 any -> Res0;
                 Ret0 -> Res0;
@@ -3591,13 +3730,13 @@ check_limit({x,X}=Src) when is_integer(X) ->
     end;
 check_limit({y,Y}=Src) when is_integer(Y) ->
     if
-        0 =< Y, Y < 1024 -> ok;
+        is_integer(Y, 0, 1023) -> ok;
         1024 =< Y -> error(limit);
         Y < 0 -> error({bad_register, Src})
     end;
 check_limit({fr,Fr}=Src) when is_integer(Fr) ->
     if
-        0 =< Fr, Fr < 1023 -> ok;
+        is_integer(Fr, 0, 1022) -> ok;
         1023 =< Fr -> error(limit);
         Fr < 0 -> error({bad_register, Src})
     end.

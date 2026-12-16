@@ -6,7 +6,7 @@
 %%
 %% SPDX-License-Identifier: Apache-2.0
 %%
-%% Copyright Ericsson AB 2011-2025. All Rights Reserved.
+%% Copyright Ericsson AB 2011-2026. All Rights Reserved.
 %%
 %% Licensed under the Apache License, Version 2.0 (the "License");
 %% you may not use this file except in compliance with the License.
@@ -386,6 +386,12 @@ do_func_header(#atomic_context{dw = true,
 	       cmpxchg, Inline, Func) ->
     [Inline, "int ", Func, "(", AtomicT, " *", Arg1, ", ", AintT, " *", Arg2, ", ", AintT, " *", Arg3, ")"].
 
+%% Barrier ordering all preceding loads and stores before a
+%% read-modify-write operation (an operation beginning with a load and
+%% ending with a store). See ETHR_MEMBAR_RMW_PRE_FULL_BARRIER__ in the
+%% generated header...
+-define(RMW_PRE_FULL_MEMBAR, "ETHR_MEMBAR_RMW_PRE_FULL_BARRIER__;").
+
 xbarriers(_Op, none, _NB) ->
     {"", ""};
 
@@ -406,7 +412,8 @@ xbarriers(Op, relb, NB) ->
     case {op_head_tail(Op), NB} of
 	{{store, _}, wb} -> {"ETHR_MEMBAR(ETHR_LoadStore);", ""};
 	{{store, _}, _} -> {"ETHR_MEMBAR(ETHR_LoadStore|ETHR_StoreStore);", ""};
-	{{load, _}, _} -> {"ETHR_MEMBAR(ETHR_LoadLoad|ETHR_StoreLoad);", ""};
+        {{load, load}, _} -> {"ETHR_MEMBAR(ETHR_LoadLoad|ETHR_StoreLoad);", ""};
+        {{load, _}, _} -> {?RMW_PRE_FULL_MEMBAR, ""};
 	{_, wb} -> {"ETHR_MEMBAR(ETHR_LoadLoad|ETHR_LoadStore|ETHR_StoreLoad);", ""};
 	_ -> {"ETHR_MEMBAR(ETHR_LoadLoad|ETHR_LoadStore|ETHR_StoreLoad|ETHR_StoreStore);", ""}
     end;
@@ -427,15 +434,15 @@ xbarriers(Op, mb, NB) ->
     MB = "ETHR_MEMBAR(ETHR_LoadLoad|ETHR_LoadStore|ETHR_StoreLoad|ETHR_StoreStore);",
     {Head, Tail} = op_head_tail(Op),
     PreOp = case {Head, NB} of
-		{_, relb} -> "";
 		{store, wb} -> "ETHR_MEMBAR(ETHR_LoadStore);";
 		{store, _} ->  "ETHR_MEMBAR(ETHR_LoadStore|ETHR_StoreStore);";
-		{load, _} -> "ETHR_MEMBAR(ETHR_LoadLoad|ETHR_StoreLoad);";
+                {load, _} when Tail == load ->
+                    "ETHR_MEMBAR(ETHR_LoadLoad|ETHR_StoreLoad);";
+                {load, _} -> ?RMW_PRE_FULL_MEMBAR;
 		{_, wb} -> "ETHR_MEMBAR(ETHR_LoadLoad|ETHR_LoadStore|ETHR_StoreLoad);";
 		_ -> MB
 	    end,
     PostOp = case {Tail, NB} of
-		 {_, acqb} -> "";
 		 {load, rb} -> "ETHR_MEMBAR(ETHR_LoadStore);";
 		 {load, _} ->  "ETHR_MEMBAR(ETHR_LoadLoad|ETHR_LoadStore);";
 		 {store, _} ->  "ETHR_MEMBAR(ETHR_StoreLoad|ETHR_StoreStore);";
@@ -455,7 +462,7 @@ try_barrier_order_first(rb) ->
 try_barrier_order_first(wb) ->
     [wb, none, mb];
 try_barrier_order_first(mb) ->
-    [mb, relb, acqb, wb, rb, none].
+    [mb, wb, rb, none, relb, acqb].
 
 try_barrier_order(B) ->
     First = try_barrier_order_first(B),
@@ -1424,14 +1431,14 @@ comments() ->
  *
  * Copyright Ericsson AB ", Years, ". All Rights Reserved.
  *
- * Licensed under the Apache License, Version 2.0 (the "License");
+ * Licensed under the Apache License, Version 2.0 (the \"License\");
  * you may not use this file except in compliance with the License.
  * You may obtain a copy of the License at
  *
  *     http://www.apache.org/licenses/LICENSE-2.0
  *
  * Unless required by applicable law or agreed to in writing, software
- * distributed under the License is distributed on an "AS IS" BASIS,
+ * distributed under the License is distributed on an \"AS IS\" BASIS,
  * WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
  * See the License for the specific language governing permissions and
  * limitations under the License.
@@ -1484,13 +1491,27 @@ comments() ->
  * - acqb - Acquire barrier. Orders both loads, and stores
  *          appearing *after* the atomic operation. These
  *          are not allowed to be reordered over the
- *          atomic operation."];
+ *          atomic operation. For a read-modify-write
+ *          operation this only applies to the load part
+ *          of the operation (as memory_order_acquire in
+ *          C11). That is, the store part of the operation
+ *          may be reordered with loads and stores
+ *          appearing after the operation."];
 		   (relb) ->
 		       ["
  * - relb - Release barrier. Orders both loads, and
  *          stores appearing *before* the atomic
  *          operation. These are not allowed to be
- *          reordered over the atomic operation."];
+ *          reordered over the atomic operation. For a
+ *          read-modify-write operation this only applies
+ *          to the store part of the operation (as
+ *          memory_order_release in C11). That is, the
+ *          load part of the operation may be reordered
+ *          with loads and stores appearing before the
+ *          operation. A cmpxchg operation that fails
+ *          only performs a load. In that case loads and
+ *          stores appearing before the operation are
+ *          ordered before the load."];
 		   (rb) ->
 		       ["
  * - rb   - Read barrier. Orders *only* loads. These are
@@ -1514,6 +1535,15 @@ comments() ->
 	       end,
 	       lists:reverse(?BARRIERS)),
      "
+ *
+ * Use the mb barrier version of a read-modify-write
+ * operation if both the load and the store part of the
+ * operation need to be ordered against surrounding loads
+ * and stores. This is, for example, needed when a store
+ * made by the operation is followed by a load of another
+ * memory location that another thread stores to before
+ * loading the memory location modified by the operation
+ * (a store buffering pattern).
  *
  * We implement all of these operation/barrier
  * combinations, regardless of whether they are useful
@@ -1555,6 +1585,13 @@ comments() ->
  *   and ends with either a load, or a store.
  * - All other operations begins with a load, and ends with
  *   either a load, or a store.
+ *
+ * When ordering preceding loads and stores before an operation
+ * beginning with a load (other than read), we only issue a
+ * LoadLoad|StoreLoad barrier before the operation on platforms
+ * where it is known that the store of the operation is ordered
+ * after its load (ETHR_RMW_STORE_ORDERED_AFTER_LOAD__). On other
+ * platforms a full memory barrier is issued.
  *
  * This is the minimum functionality that a native
  * implementation needs to provide:
@@ -1961,6 +1998,32 @@ char **ethr_native_su_dw_atomic_ops(void);
 
 #ifndef ETHR_MEMBAR
 #  error \"No ETHR_MEMBAR defined\"
+#endif
+
+/*
+ * ETHR_RMW_STORE_ORDERED_AFTER_LOAD__ should be defined as 1 by the
+ * memory barrier implementation for platforms where it is known that
+ * the store of an atomic read-modify-write operation is ordered after
+ * its load, so that a memory barrier ordering preceding loads and
+ * stores before the load of the operation also orders them before the
+ * store of the operation. On other platforms we cannot rely on this,
+ * and a full memory barrier is needed in order to order preceding
+ * loads and stores before the whole operation.
+ *
+ * ETHR_MEMBAR_RMW_PRE_FULL_BARRIER__ is the memory barrier to issue
+ * before a read-modify-write operation in order to order all preceding
+ * loads and stores before the operation.
+ */
+#ifndef ETHR_RMW_STORE_ORDERED_AFTER_LOAD__
+#  define ETHR_RMW_STORE_ORDERED_AFTER_LOAD__ 0
+#endif
+
+#if ETHR_RMW_STORE_ORDERED_AFTER_LOAD__
+#  define ETHR_MEMBAR_RMW_PRE_FULL_BARRIER__ \\
+    ETHR_MEMBAR(ETHR_LoadLoad|ETHR_StoreLoad)
+#else
+#  define ETHR_MEMBAR_RMW_PRE_FULL_BARRIER__ \\
+    ETHR_MEMBAR(ETHR_LoadLoad|ETHR_LoadStore|ETHR_StoreLoad|ETHR_StoreStore)
 #endif
 
 #define ETHR_MEMORY_BARRIER ETHR_MEMBAR(ETHR_LoadLoad|ETHR_LoadStore|ETHR_StoreLoad|ETHR_StoreStore)

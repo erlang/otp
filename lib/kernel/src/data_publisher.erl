@@ -38,7 +38,7 @@ This module provides the infrastructure for:
 Implementing modules define how data is stored, updated, and how changes
 are calculated and propagated. This is a generalization of the `pg` module.
 """.
--moduledoc(#{since => "OTP @OTP-20055@"}).
+-moduledoc(#{since => "OTP 29.0"}).
 -export([
     start/2,
     start_link/2,
@@ -315,7 +315,7 @@ translate_local_data(LocalState, Version, #state{module = Module} = State) ->
         {'$plain_message', Message} ->
             Message;
         TranslatedLocalState ->
-            {local_data, self(), Version, TranslatedLocalState}
+            {local_data, self(), State#state.version, TranslatedLocalState}
     end.
 
 -spec do_send(pid() | {scope(), node()}, dynamic()) -> term().

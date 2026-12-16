@@ -3,7 +3,7 @@
 %%
 %% SPDX-License-Identifier: Apache-2.0
 %%
-%% Copyright Ericsson AB 2009-2025. All Rights Reserved.
+%% Copyright Ericsson AB 2009-2026. All Rights Reserved.
 %%
 %% Licensed under the Apache License, Version 2.0 (the "License");
 %% you may not use this file except in compliance with the License.
@@ -41,6 +41,8 @@
 	[{errmsg,"[an error occurred while processing this directive]"},
 	 {timefmt,"%A, %d-%b-%y %T %Z"},
 	 {sizefmt,"abbrev"}]).
+-define(ERROR_WHITESPACE_BEFORE_COLON, "Whitespace before colon in header").
 
+-define(CL_TE_ERROR, "Transfer-Encoding and Content-Length headers in the same request are forbidden").
 
 -endif. % -ifdef(httpd_internal_hrl).

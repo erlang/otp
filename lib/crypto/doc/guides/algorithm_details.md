@@ -204,6 +204,65 @@ the list returned by [crypto:supports(macs)](`crypto:supports/1`).
 
 The poly1305 mac wants an 32 bytes key and produces a 16 byte MAC by default.
 
+### SIPHASH
+
+SipHash is available with OpenSSL 3.0 or later if not disabled by configuration.
+
+To dynamically check availability, check that the name `siphash` is present in
+the list returned by [crypto:supports(macs)](`crypto:supports/1`).
+
+SipHash wants a 16 bytes key. It is configured through the `SubType` argument of
+[`crypto:mac/4`](`crypto:mac/4`), [`crypto:macN/5`](`crypto:macN/5`) and
+[`crypto:mac_init/3`](`crypto:mac_init/3`), which for `siphash` is a
+[`t:crypto:siphash_options/0`](`t:crypto:siphash_options/0`) map with any of the
+optional keys:
+
+| Key | Meaning | Values | Default |
+|------------|--------------------------------|-----------|---------|
+| `size` | output size in bytes | `8` or `16` | `16` |
+| `c_rounds` | SipHash compression rounds | `1`..`16` | `2` |
+| `d_rounds` | SipHash finalization rounds | `1`..`16` | `4` |
+
+The defaults correspond to SipHash-2-4 with a 16 byte output, matching the
+cryptolib defaults. The round counts are capped at `16` (well above the
+strongest standard variant, SipHash-4-8) so that a single call cannot
+monopolise a scheduler. Omitting the `SubType` (for example
+[`crypto:mac/3`](`crypto:mac/3`)) or passing `undefined` or `#{}` selects those
+defaults; any subset of the keys overrides individual parameters, so for example
+`#{size => 8}` selects the classic 64-bit SipHash-2-4 and `#{c_rounds => 1,
+d_rounds => 3}` selects SipHash-1-3.
+
+Note that the 8 and 16 byte outputs are _not_ truncations of one another; they
+differ in finalization, so the output size must be chosen explicitly through the
+`size` option.
+
+### Keyed BLAKE2
+
+Keyed BLAKE2 ([RFC 7693](https://www.rfc-editor.org/rfc/rfc7693)) is available
+as the MAC types `blake2b` and `blake2s` with OpenSSL 3.0 or later if not
+disabled by configuration.
+
+To dynamically check availability, check that the name `blake2b` or `blake2s` is
+present in the list returned by [crypto:supports(macs)](`crypto:supports/1`).
+
+The key is 1 to 64 bytes for `blake2b` and 1 to 32 bytes for `blake2s`. The
+`SubType` argument is a
+[`t:crypto:blake2_mac_options/0`](`t:crypto:blake2_mac_options/0`) map, which
+may contain these optional keys:
+
+| Key               | Meaning                | `blake2b`         | `blake2s`        | Default   |
+| ----------------- | ---------------------- | ----------------- | ---------------- | --------- |
+| `size`            | output size in bytes   | `1`..`64`         | `1`..`32`        | maximum   |
+| `salt`            | salt                   | binary, ≤16 bytes | binary, ≤8 bytes | all zeros |
+| `personalization` | personalization string | binary, ≤16 bytes | binary, ≤8 bytes | all zeros |
+
+If a `salt` or `personalization` value is shorter than the maximum, it is padded
+with zeros, as in the BLAKE2 reference implementation. So `<<"ab">>` and
+`<<"ab",0>>` give the same output.
+
+The output size is a BLAKE2 parameter, so different sizes give unrelated
+outputs: `#{size => 32}` is _not_ the first 32 bytes of the 64 byte output.
+
 ## Hash
 
 To dynamically check availability, check that the wanted name in the _Names_
@@ -219,6 +278,25 @@ column is present in the list returned by
 | MD4      | md4                                                        |                                     |
 | MD5      | md5                                                        |                                     |
 | RIPEMD   | ripemd160                                                  |                                     |
+
+## Key Derivation Functions
+
+To be used in [kdf/4](`crypto:kdf/4`), which documents the full set of options
+accepted by each function.
+
+To dynamically check availability, check that the wanted name in the _KDF_
+column is present in the list returned by
+[crypto:supports(kdfs)](`crypto:supports/1`).
+
+| **KDF**                          | **Standard**    | **Required options**                          | **Limited to** **OpenSSL versions** |
+| -------------------------------- | --------------- | --------------------------------------------- | ----------------------------------- |
+| `argon2id`, `argon2i`, `argon2d` | RFC 9106        | `salt`, `memory`, `iterations`, `parallelism` | ≥3.2                                |
+| `hkdf`                           | RFC 5869        | `digest`                                      | ≥3.0                                |
+| `pbkdf2`                         | RFC 8018        | `digest`, `salt`, `iterations`                | ≥3.0                                |
+| `scrypt`                         | RFC 7914        | `salt`, `n`, `r`, `p`                         | ≥3.0                                |
+| `sskdf`                          | NIST SP 800-56C | `digest`                                      | ≥3.0                                |
+
+_Table: Key derivation functions_
 
 ## Public Key Cryptography
 

@@ -50,6 +50,7 @@
     test_decode_arrays/1,
     test_decode_objects/1,
     test_decode_whitespace/1,
+    test_decode_indentation/1,
     test_decode_api/1,
     test_decode_api_stream/1,
     test_json_test_suite/1,
@@ -108,6 +109,7 @@ groups() ->
             test_decode_arrays,
             test_decode_objects,
             test_decode_whitespace,
+            test_decode_indentation,
             test_decode_api,
             test_decode_api_stream
         ]},
@@ -258,9 +260,11 @@ test_encode_map(_Config) ->
     ?assertEqual(<<"{\"foo\":\"bar\"}">>, encode(#{<<"foo">> => <<"bar">>})),
     ?assertEqual(<<"{\"foo\":\"bar\"}">>, encode(#{foo => bar})),
     ?assertEqual(<<"{\"42\":\"bar\"}">>, encode(#{42 => bar})),
+    ?assertEqual(<<"{\"1.5\":\"bar\"}">>, encode(#{1.5 => bar})),
     ?assertEqual(<<"{\"foo\":\"bar\"}">>, encode_checked(#{<<"foo">> => <<"bar">>})),
     ?assertEqual(<<"{\"foo\":\"bar\"}">>, encode_checked(#{foo => bar})),
     ?assertEqual(<<"{\"42\":\"bar\"}">>, encode_checked(#{42 => bar})),
+    ?assertEqual(<<"{\"1.5\":\"bar\"}">>, encode_checked(#{1.5 => bar})),
 
     MultiKeyMap = #{<<"foo">> => <<"foo1">>, foo => <<"foo2">>},
     ?assertError({duplicate_key, <<"foo">>}, encode_checked(MultiKeyMap)),
@@ -719,7 +723,53 @@ test_decode_numbers(_Config) ->
     ?assertEqual(0.1e-1, decode(<<"0.1e-1">>)),
     ?assertEqual(99.99e99, decode(<<"99.99e99">>)),
     ?assertEqual(-99.99e-99, decode(<<"-99.99e-99">>)),
-    ?assertEqual(123456789.123456789e123, decode(<<"123456789.123456789e123">>)).
+    ?assertEqual(123456789.123456789e123, decode(<<"123456789.123456789e123">>)),
+
+    %% fractions around and beyond the 7 digits checked at once
+    ?assertEqual(0.1234567, decode(<<"0.1234567">>)),
+    ?assertEqual(0.12345678, decode(<<"0.12345678">>)),
+    ?assertEqual(-65.613616999999977, decode(<<"-65.613616999999977">>)),
+    ?assertEqual(0.30000000000000004, decode(<<"0.30000000000000004">>)),
+    ?assertEqual(1.2345678901234567e-10, decode(<<"1.2345678901234567e-10">>)),
+    ?assertEqual([0.12345678901234567, 1], decode(<<"[0.12345678901234567,1]">>)),
+    ?assertError(unexpected_end, decode(<<"0.12345678901234e">>)),
+    ?assertError({invalid_byte, $a}, json:decode(<<"0.12345678a">>)),
+
+    %% integers around the length accumulated while scanning, and around
+    %% the 64-bit boundaries
+    ?assertEqual(12345678901234567, decode(<<"12345678901234567">>)),
+    ?assertEqual(123456789012345678, decode(<<"123456789012345678">>)),
+    ?assertEqual(-123456789012345678, decode(<<"-123456789012345678">>)),
+    ?assertEqual(1234567890123456789, decode(<<"1234567890123456789">>)),
+    ?assertEqual(-1234567890123456789, decode(<<"-1234567890123456789">>)),
+    ?assertEqual(9223372036854775807, decode(<<"9223372036854775807">>)),
+    ?assertEqual(-9223372036854775808, decode(<<"-9223372036854775808">>)),
+    ?assertEqual(18446744073709551615, decode(<<"18446744073709551615">>)),
+    ?assertEqual(123456789012345678901, decode(<<"123456789012345678901">>)),
+    ?assertEqual(-123456789012345678901, decode(<<"-123456789012345678901">>)),
+    ?assertEqual(1234567890123456789012345678901234567,
+                 decode(<<"1234567890123456789012345678901234567">>)),
+    ?assertEqual(-123456789012345678901234567890123456,
+                 decode(<<"-123456789012345678901234567890123456">>)),
+    ?assertEqual(12345678901234567890123456789012345678,
+                 decode(<<"12345678901234567890123456789012345678">>)),
+    ?assertEqual(-1234567890123456789012345678901234567,
+                 decode(<<"-1234567890123456789012345678901234567">>)),
+    ?assertEqual(100000000000000000000000000000000001,
+                 decode(<<"100000000000000000000000000000000001">>)),
+    ?assertEqual(-100000000000000000000000000000000000,
+                 decode(<<"-100000000000000000000000000000000000">>)),
+    LongInteger = binary:copy(<<"9">>, 500),
+    ?assertEqual(binary_to_integer(LongInteger), decode(LongInteger)),
+    ?assertEqual([1, -22, 333, 1234567890123456789012],
+                 decode(<<"[1,-22,333,1234567890123456789012]">>)),
+
+    %% custom integer decoders still receive the integer as a binary
+    Integer = fun(Bin) -> {integer, Bin} end,
+    ?assertEqual({[{integer, <<"7">>}, {integer, <<"-1234567890123456789">>},
+                   {integer, <<"123456789012345678901">>}, {integer, <<"0">>}], ok, <<>>},
+                 json:decode(<<"[7,-1234567890123456789,123456789012345678901,0]">>, ok,
+                             #{integer => Integer})).
 
 test_decode_strings(_Config) ->
     ?assertError(unexpected_end, decode(<<"\"">>)),
@@ -742,6 +792,14 @@ test_decode_strings(_Config) ->
     ?assertEqual(<<"𝄞"/utf8>>, decode(<<"\"\\ud834\\udd1e\"">>)),
     ?assertEqual(<<"힙힙"/utf8>>, decode(<<"\"\\uD799\\uD799\"">>)),
     ?assertEqual(<<"✔"/utf8>>, decode(<<"\"✔\""/utf8>>)),
+
+    %% escapes directly following each other, and errors right after one
+    ?assertEqual(<<"\n\n\t\\\"">>, decode(<<"\"\\n\\n\\t\\\\\\\"\"">>)),
+    ?assertEqual(<<"éé\n"/utf8>>, decode(<<"\"\\u00e9\\u00e9\\n\"">>)),
+    ?assertEqual(<<"a\n𝄞☃b"/utf8>>, decode(<<"\"a\\n\\ud834\\udd1e\\u2603b\"">>)),
+    ?assertError({invalid_byte, $k}, decode(<<"\"\\n\\k\"">>)),
+    ?assertError({unexpected_sequence, <<"\\uxxxx">>}, decode(<<"\"\\n\\uxxxx\"">>)),
+    ?assertError(unexpected_end, decode(<<"\"\\n\\">>)),
 
     %% test-case with & without \n to test copying & non-copying implementation
 
@@ -832,6 +890,53 @@ test_decode_whitespace(_Config) ->
     ?assertEqual(#{}, decode(ews(<<" { } ">>))),
     ?assertEqual([1, 2], decode(ews(<<" [ 1 , 2 ] ">>))),
     ?assertEqual(#{<<"foo">> => 1, <<"bar">> => 2}, decode(ews(<<" { \"foo\" : 1 , \"bar\" : 2 } ">>))).
+
+%% Indentation after a newline is skipped 4 spaces at a time, so try widths
+%% on both sides of those steps, in every place whitespace can appear.
+test_decode_indentation(_Config) ->
+    Layouts = [[$\n | lists:duplicate(N, $\s)] || N <- lists:seq(0, 13)] ++
+        [[$\r, $\n | lists:duplicate(N, $\s)] || N <- [4, 6]] ++
+        [[$\n | lists:duplicate(N, $\s)] ++ [$\t, $\s] || N <- [3, 4, 8]] ++
+        [[$\n, $\t, $\t], [$\n, $\n, $\s, $\s, $\s, $\s, $\n]],
+    Template = ~#_{_"a"_:_[_1_,_{_}_,_[_]_]_,_"b"_:_{_"c"_:_true_}_}_#,
+    Expected = #{<<"a">> => [1, #{}, []], <<"b">> => #{<<"c">> => true}},
+    lists:foreach(
+        fun(Ws) ->
+            Doc = iolist_to_binary(string:replace(Template, "_", Ws, all)),
+            ?assertEqual(Expected, decode(Doc)),
+            [?assertEqual(Expected, decode_split(Doc, Split))
+             || Split <- lists:seq(0, byte_size(Doc))],
+            [?assertEqual(byte_size(Prefix) + length(Ws),
+                          invalid_byte_position(<<Prefix/binary, (list_to_binary(Ws))/binary, "x">>))
+             || Prefix <- [<<>>, <<"[">>, <<"[1">>, <<"{">>, <<"{\"a\"">>, <<"{\"a\":">>,
+                           <<"{\"a\":1">>, <<"{\"a\":1,">>]]
+        end,
+        Layouts).
+
+decode_split(Bin, Split) ->
+    <<Head:Split/binary, Tail/binary>> = Bin,
+    {Result, ok, <<>>} =
+        case json:decode_start(Head, ok, #{}) of
+            {continue, State0} ->
+                case json:decode_continue(Tail, State0) of
+                    {continue, State} -> json:decode_continue(end_of_input, State);
+                    Done -> Done
+                end;
+            Done ->
+                Done
+        end,
+    Result.
+
+invalid_byte_position(Bin) ->
+    try json:decode(Bin) of
+        Result -> error({unexpected_success, Bin, Result})
+    catch
+        error:{invalid_byte, $x}:Stacktrace ->
+            [{json, _, _, Info} | _] = Stacktrace,
+            {error_info, #{cause := #{position := Position}}} =
+                lists:keyfind(error_info, 1, Info),
+            Position
+    end.
 
 %% add extra whitespace
 ews(Str) ->

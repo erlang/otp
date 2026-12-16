@@ -3,7 +3,7 @@
 
 SPDX-License-Identifier: Apache-2.0
 
-Copyright Ericsson AB 2023-2025. All Rights Reserved.
+Copyright Ericsson AB 2023-2026. All Rights Reserved.
 
 Licensed under the Apache License, Version 2.0 (the "License");
 you may not use this file except in compliance with the License.
@@ -22,6 +22,50 @@ limitations under the License.
 # OS_Mon Release Notes
 
 This document describes the changes made to the OS_Mon application.
+
+## Os_Mon 2.12.2
+
+### Improvements and New Features
+
+- `system_memory_high_watermark` alarms are now more accurate on Linux.
+
+  Own Id: OTP-20618 Aux Id: [PR-10030]
+
+[PR-10030]: https://github.com/erlang/otp/pull/10030
+
+## Os_Mon 2.12.1
+
+### Fixed Bugs and Malfunctions
+
+- `cpu_sup:util()` failed on systems with a huge amount of logical processors.
+
+  Own Id: OTP-20582 Aux Id: ERIERL-1383, [PR-12252]
+
+[PR-12252]: https://github.com/erlang/otp/pull/12252
+
+## Os_Mon 2.12
+
+### Improvements and New Features
+
+- Added support for `-unsafe` attributes, which is used to mark functions as unsafe to use. 
+  
+  This is similar to but separate from deprecation, and the compiler will by default now generate warnings for calls to functions in Erlang/OTP that are known to be always unsafe.
+  
+  Furthermore, `m:xref` can now be used to find calls to functions in another application that lack a `-doc` attribute (`undocumented_function_calls`), calls to functions in another application marked `-doc false.` (`private_function_calls`), as well as calls to unsafe functions (`unsafe_function_calls`).
+
+  Own Id: OTP-20066 Aux Id: [PR-10839]
+
+[PR-10839]: https://github.com/erlang/otp/pull/10839
+
+## Os_Mon 2.11.2.1
+
+### Fixed Bugs and Malfunctions
+
+- `cpu_sup:util()` failed on systems with a huge amount of logical processors.
+
+  Own Id: OTP-20582 Aux Id: ERIERL-1383, [PR-12252]
+
+[PR-12252]: https://github.com/erlang/otp/pull/12252
 
 ## Os_Mon 2.11.2
 
@@ -66,6 +110,16 @@ This document describes the changes made to the OS_Mon application.
 
 [PR-8704]: https://github.com/erlang/otp/pull/8704
 [PR-9670]: https://github.com/erlang/otp/pull/9670
+
+## Os_Mon 2.10.1.1
+
+### Fixed Bugs and Malfunctions
+
+- `cpu_sup:util()` failed on systems with a huge amount of logical processors.
+
+  Own Id: OTP-20582 Aux Id: ERIERL-1383, [PR-12252]
+
+[PR-12252]: https://github.com/erlang/otp/pull/12252
 
 ## Os_Mon 2.10.1
 

@@ -3,7 +3,7 @@
 %%
 %% SPDX-License-Identifier: Apache-2.0
 %%
-%% Copyright Ericsson AB 2019-2025. All Rights Reserved.
+%% Copyright Ericsson AB 2019-2026. All Rights Reserved.
 %%
 %% Licensed under the Apache License, Version 2.0 (the "License");
 %% you may not use this file except in compliance with the License.
@@ -101,6 +101,7 @@
          ecdhe_psk_aes_128_ccm_8/1,
          ecdhe_psk_aes_256_cbc/1,
          ecdhe_psk_aes_256_gcm/1,
+         ecdhe_psk_chacha20_poly1305/1,
          srp_anon_3des_ede_cbc/1,
          srp_anon_aes_128_cbc/1,
          srp_anon_aes_256_cbc/1,
@@ -184,14 +185,20 @@ groups() ->
                        ecdhe_ecdsa_with_aes_128_ccm_8,
                        ecdhe_ecdsa_with_aes_256_ccm_8
                       ]},
-     {rsa, [parallel], [rsa_3des_ede_cbc,
+     {rsa, [parallel], [rsa_des_cbc,
+                rsa_3des_ede_cbc,
                 rsa_aes_128_cbc,
                 rsa_aes_256_cbc,
+                rsa_aes_128_gcm,
+                rsa_aes_256_gcm,
                 rsa_rc4_128
                ]},
-     {dhe_dss, [parallel], [dhe_dss_3des_ede_cbc,
+     {dhe_dss, [parallel], [dhe_dss_des_cbc,
+                    dhe_dss_3des_ede_cbc,
                     dhe_dss_aes_128_cbc,
-                    dhe_dss_aes_256_cbc]},
+                    dhe_dss_aes_256_cbc,
+                    dhe_dss_aes_128_gcm,
+                    dhe_dss_aes_256_gcm]},
      {srp_rsa, [parallel], [srp_rsa_3des_ede_cbc,
                     srp_rsa_aes_128_cbc,
                     srp_rsa_aes_256_cbc]},
@@ -219,9 +226,11 @@ groups() ->
      {psk, [parallel], [psk_3des_ede_cbc,
                 psk_rc4_128,
                 psk_aes_128_cbc,
+                psk_aes_128_gcm,
                 psk_aes_128_ccm,
                 psk_aes_128_ccm_8,
                 psk_aes_256_cbc,
+                psk_aes_256_gcm,
                 psk_aes_256_ccm,
                 psk_aes_256_ccm_8
                ]},
@@ -244,7 +253,8 @@ groups() ->
                       ecdhe_psk_aes_128_ccm,
                       ecdhe_psk_aes_128_ccm_8,
                       ecdhe_psk_aes_256_cbc,
-                      ecdhe_psk_aes_256_gcm
+                      ecdhe_psk_aes_256_gcm,
+                      ecdhe_psk_chacha20_poly1305
                ]}
     ].
 
@@ -941,6 +951,9 @@ ecdhe_psk_aes_128_ccm(Config) when is_list(Config) ->
 ecdhe_psk_aes_128_ccm_8(Config) when is_list(Config) ->
     run_ciphers_test(ecdhe_psk, 'aes_128_ccm_8', Config).
 
+ecdhe_psk_chacha20_poly1305(Config) when is_list(Config) ->
+    run_ciphers_test(ecdhe_psk, 'chacha20_poly1305', Config).
+
 psk_rc4_128(Config) when is_list(Config) ->
     run_ciphers_test(psk, 'rc4_128', Config).
 
@@ -1030,5 +1043,4 @@ test_ciphers(Kex, Cipher, Version) ->
                                fun(Cipher0) when Cipher0 == Cipher -> true;
                                   (_) -> false
                                end}]).
-
 
