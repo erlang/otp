@@ -77,7 +77,8 @@ fn(#b_local{name=#b_literal{val=N},arity=A}) ->
                                                    'add' | 'del'} },
               forced_aliases :: #{ func_id() => var_set() },
               %% Result status of local calls in the current function
-              call_result_cache = #{} :: #{ {func_id(), type()} => term() }
+              call_result_cache = #{} :: #{ {func_id(), beam_types:type()} =>
+                                                term() }
              }).
 
 %% A code location refering to either the #b_set{} defining a variable
