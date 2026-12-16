@@ -3221,12 +3221,11 @@ BIF_RETTYPE atom_to_list_1(BIF_ALIST_1)
 BIF_RETTYPE list_to_atom_1(BIF_ALIST_1)
 {
     Eterm res;
-    byte *buf = (byte *) erts_alloc(ERTS_ALC_T_TMP, MAX_ATOM_SZ_LIMIT);
+    byte buf[MAX_ATOM_SZ_LIMIT];
     Sint written;
     int i = erts_unicode_list_to_buf(BIF_ARG_1, buf, MAX_ATOM_SZ_LIMIT,
                                      MAX_ATOM_CHARACTERS, &written);
     if (i < 0) {
-	erts_free(ERTS_ALC_T_TMP, (void *) buf);
 	if (i == -2) {
 	    BIF_ERROR(BIF_P, SYSTEM_LIMIT);
 	}
@@ -3234,7 +3233,6 @@ BIF_RETTYPE list_to_atom_1(BIF_ALIST_1)
     }
     res = erts_atom_put(buf, written, ERTS_ATOM_ENC_UTF8, 1);
     ASSERT(is_atom(res));
-    erts_free(ERTS_ALC_T_TMP, (void *) buf);
     BIF_RET(res);
 }
 
@@ -3242,24 +3240,17 @@ BIF_RETTYPE list_to_atom_1(BIF_ALIST_1)
  
 BIF_RETTYPE list_to_existing_atom_1(BIF_ALIST_1)
 {
-    byte *buf = (byte *) erts_alloc(ERTS_ALC_T_TMP, MAX_ATOM_SZ_LIMIT);
+    byte buf[MAX_ATOM_SZ_LIMIT];
     Sint written;
+    Eterm a;
     int i = erts_unicode_list_to_buf(BIF_ARG_1, buf, MAX_ATOM_SZ_LIMIT,
                                      MAX_ATOM_CHARACTERS, &written);
-    if (i < 0) {
-    error:
-	erts_free(ERTS_ALC_T_TMP, (void *) buf);
-	BIF_ERROR(BIF_P, BADARG);
-    } else {
-	Eterm a;
-	
-	if (erts_atom_get((char *) buf, written, &a, ERTS_ATOM_ENC_UTF8)) {
-	    erts_free(ERTS_ALC_T_TMP, (void *) buf);
-	    BIF_RET(a);
-	} else {
-	    goto error;
-	}
+
+    if (i >= 0 && erts_atom_get((char *) buf, written, &a, ERTS_ATOM_ENC_UTF8)) {
+        BIF_RET(a);
     }
+
+    BIF_ERROR(BIF_P, BADARG);
 }
 
 
