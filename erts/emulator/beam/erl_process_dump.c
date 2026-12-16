@@ -547,9 +547,6 @@ heap_dump(fmtfn_t to, void *to_arg, Eterm x)
 		erts_putc(to, to_arg, '|');
 		dump_element(to, to_arg, ptr[1]);
 		erts_putc(to, to_arg, '\n');
-		if (is_immed(ptr[1])) {
-		    ptr[1] = make_small(0);
-		}
 		x = ptr[0];
 		ptr[0] = (Eterm) next;
 		next = ptr + 1;
@@ -571,9 +568,6 @@ heap_dump(fmtfn_t to, void *to_arg, Eterm x)
 		    erts_print(to, to_arg, "t" ETERM_FMT ":", arity);
 		    for (i = 1; i <= arity; i++) {
 			dump_element(to, to_arg, ptr[i]);
-			if (is_immed(ptr[i])) {
-			    ptr[i] = make_small(0);
-			}
 			if (i < arity) {
 			    erts_putc(to, to_arg, ',');
 			}
@@ -642,9 +636,6 @@ heap_dump(fmtfn_t to, void *to_arg, Eterm x)
                         erts_putc(to, to_arg, ':');
                         for (i = 0; i < map_size; i++) {
                             dump_element(to, to_arg, values[i]);
-                            if (is_immed(values[i])) {
-                                values[i] = make_small(0);
-                            }
                             if (i < map_size-1) {
                                 erts_putc(to, to_arg, ',');
                             }
@@ -683,9 +674,6 @@ heap_dump(fmtfn_t to, void *to_arg, Eterm x)
                         *ptr = OUR_NIL;
                         for (i = 0; i < sz; i++) {
                             dump_element(to, to_arg, nodes[i]);
-                            if (is_immed(nodes[i])) {
-                                nodes[i] = make_small(0);
-                            }
                             if (i < sz-1) {
                                 erts_putc(to, to_arg, ',');
                             }
