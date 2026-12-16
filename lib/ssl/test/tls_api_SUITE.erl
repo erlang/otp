@@ -78,6 +78,10 @@
          tls_closed_in_passive_active_once/1,
          tls_closed_in_passive_send/0,
          tls_closed_in_passive_send/1,
+         recv_after_peer_close_notify/0,
+         recv_after_peer_close_notify/1,
+         recv_length_after_peer_close_notify/0,
+         recv_length_after_peer_close_notify/1,
          tls_password_incorrect/0,
          tls_password_incorrect/1,
          tls_password_correct/0,
@@ -154,6 +158,7 @@
 -export([upgrade_result/1,
          upgrade_result_new_opts/1,
          tls_downgrade_result/2,
+         peer_close_notify_server/2,
          tls_shutdown_result/2,
          tls_shutdown_write_result/2,
          tls_shutdown_both_result/2,
@@ -235,6 +240,8 @@ api_tests() ->
      tls_closed_in_passive_recv,
      tls_closed_in_passive_active_once,
      tls_closed_in_passive_send,
+     recv_after_peer_close_notify,
+     recv_length_after_peer_close_notify,
      tls_reset_in_active_once,
      tls_tcp_msg,
      tls_tcp_msg_big,
@@ -766,6 +773,82 @@ tls_closed_in_passive_send(Config) when is_list(Config) ->
     tls_closed_in_passive_cleanup(Socket, Server),
     {ok, "Hopp"} = PeerResult,
     {ok, "Hej"} = Result.
+
+%%--------------------------------------------------------------------
+recv_after_peer_close_notify() ->
+    [{doc,"Peer sends data and close_notify, then keeps the transport open "
+          "(downgrade close); a later passive recv should deliver the buffered "
+          "data and then answer {error, closed} without waiting for the "
+          "transport, letting the peer's downgrade close complete"}].
+recv_after_peer_close_notify(Config) when is_list(Config) ->
+    ClientOpts = ssl_test_lib:ssl_options(client_rsa_verify_opts, Config),
+    ServerOpts = ssl_test_lib:ssl_options(server_rsa_opts, Config),
+
+    {ClientNode, ServerNode, Hostname} = ssl_test_lib:run_where(Config),
+    Server  = ssl_test_lib:start_server([{node, ServerNode}, {port, 0},
+                                         {from, self()},
+                                         {mfa, {?MODULE, peer_close_notify_server,
+                                                ["hello"]}},
+                                         {options, [{active, false} | ServerOpts]}]),
+    Port = ssl_test_lib:inet_port(Server),
+    {_Client, #sslsocket{} = SslSocket} = ssl_test_lib:start_client([return_socket,
+                                                                     {node, ClientNode}, {port, Port},
+                                                                     {host, Hostname},
+                                                                     {from, self()},
+                                                                     {mfa, {ssl_test_lib, no_result, []}},
+                                                                     {options, [{active, false} | ClientOpts]}]),
+    %% Sleep so the alert is handled before recv starts; if it arrives
+    %% after recv has started, the test still passes but goes through the
+    %% old "recv already waiting" path rather than the new code. The
+    %% connection lingers since the transport is still open (downgrade
+    %% close).
+    ct:sleep(?SLEEP),
+    %% Buffered data must be delivered before the close is reported
+    {ok, "hello"} = ssl:recv(SslSocket, 0, 2000),
+    %% All data has been delivered; recv must answer {error, closed}
+    %% without waiting for the transport to die - the peer is still
+    %% waiting for our close_notify in its downgrade close
+    {error, closed} = ssl:recv(SslSocket, 0, 2000),
+    ok = ssl_test_lib:check_result(Server, {downgraded, ok}),
+    ssl_test_lib:close(Server),
+    ssl:close(SslSocket).
+
+%%--------------------------------------------------------------------
+recv_length_after_peer_close_notify() ->
+    [{doc,"Peer sends less data than the requested length and then "
+          "close_notify, keeping the transport open; a later recv(N) "
+          "should discard the partial data and answer {error, closed} "
+          "without waiting for the transport, letting the peer's "
+          "downgrade close complete"}].
+recv_length_after_peer_close_notify(Config) when is_list(Config) ->
+    ClientOpts = ssl_test_lib:ssl_options(client_rsa_verify_opts, Config),
+    ServerOpts = ssl_test_lib:ssl_options(server_rsa_opts, Config),
+
+    {ClientNode, ServerNode, Hostname} = ssl_test_lib:run_where(Config),
+    Server  = ssl_test_lib:start_server([{node, ServerNode}, {port, 0},
+                                         {from, self()},
+                                         {mfa, {?MODULE, peer_close_notify_server,
+                                                ["ab"]}},
+                                         {options, [{active, false} | ServerOpts]}]),
+    Port = ssl_test_lib:inet_port(Server),
+    {_Client, #sslsocket{} = SslSocket} = ssl_test_lib:start_client([return_socket,
+                                                                     {node, ClientNode}, {port, Port},
+                                                                     {host, Hostname},
+                                                                     {from, self()},
+                                                                     {mfa, {ssl_test_lib, no_result, []}},
+                                                                     {options, [{active, false} | ClientOpts]}]),
+    %% Sleep so the partial data and the close_notify are handled before
+    %% recv starts; if the alert arrives after recv has started, the test
+    %% still passes but goes through the old "recv already waiting" path
+    %% rather than the new code.
+    ct:sleep(?SLEEP),
+    %% The requested length can never be satisfied; the partial data is
+    %% discarded and recv must answer {error, closed} without waiting
+    %% for the transport to die
+    {error, closed} = ssl:recv(SslSocket, 10, 2000),
+    ok = ssl_test_lib:check_result(Server, {downgraded, ok}),
+    ssl_test_lib:close(Server),
+    ssl:close(SslSocket).
 
 %%--------------------------------------------------------------------
 tls_monitor_listener() ->
@@ -2370,6 +2453,17 @@ tls_downgrade_result(Socket, Pid) ->
 	    ok;
 	Fail ->
             ct:fail(Fail)
+    end.
+
+peer_close_notify_server(Socket, Data) ->
+    ok = ssl:send(Socket, Data),
+    %% Downgrade close: sends close_notify and keeps the transport open
+    %% while waiting for the peer's close_notify. The short timeout keeps
+    %% a failing test from leaving the server process blocked for long;
+    %% when the test passes, the close returns at once.
+    case ssl:close(Socket, {self(), 3000}) of
+        {ok, _} -> {downgraded, ok};
+        Other -> {downgraded, Other}
     end.
 
 tls_shutdown_result(Socket, server) ->
