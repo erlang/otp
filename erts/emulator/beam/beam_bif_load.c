@@ -2411,6 +2411,48 @@ erts_debug_foreach_release_literal_area_off_heap(void (*func)(ErlOffHeap *, void
     }
 }
 
+ErtsLiteralArea* erts_literal_area_alloc(Uint lit_size, Uint prolog,
+                                         bool dbg_page_align)
+{
+    Uint asize = prolog + ERTS_LITERAL_AREA_ALLOC_SIZE(lit_size);
+    byte* astart;
+    ErtsLiteralArea* lit_area;
+
+#ifdef DEBUG
+    if (dbg_page_align) {
+        /* erts_mem_guard requires the memory area to be page aligned.
+         * Overallocate and align the address to ensure that is the case. */
+        asize += sys_page_size * 2;
+    }
+#endif
+    astart = erts_alloc(ERTS_ALC_T_LITERAL, asize);
+
+#ifdef ERTS_HAVE_IS_IN_LITERAL_RANGE
+    ERTS_ASSERT(erts_is_in_literal_range(astart));
+    ERTS_ASSERT(erts_is_in_literal_range(astart + asize- 1));
+#endif
+
+#ifdef DEBUG
+    if (dbg_page_align) {
+        UWord address = (UWord) astart;
+        address = (address + (sys_page_size - 1)) & ~(sys_page_size - 1);
+        astart = (byte*) address;
+    }
+#endif
+
+    lit_area = (ErtsLiteralArea*) (astart + prolog);
+    lit_area->off_heap = NULL;
+    lit_area->end = &lit_area->start[0] + lit_size;
+
+#ifdef DEBUG
+    for (int i = 0; i < lit_size; i++) {
+        lit_area->start[i] = ERTS_HOLE_MARKER;
+    }
+#endif
+
+    return lit_area;
+}
+
 /*
  * Move code from current to old and null all export entries for the module
  */

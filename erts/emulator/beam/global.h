@@ -948,6 +948,9 @@ typedef struct ErtsLiteralArea_ {
     Eterm start[]; /* beginning of area */
 } ErtsLiteralArea;
 
+ErtsLiteralArea* erts_literal_area_alloc(Uint lit_size, Uint prolog,
+                                         bool dbg_page_align);
+
 void erts_queue_release_literals(Process *c_p, ErtsLiteralArea* literals);
 
 #define ERTS_LITERAL_AREA_ALLOC_SIZE(N) \

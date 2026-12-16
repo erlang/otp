@@ -730,7 +730,6 @@ static Eterm put_common(Process* c_p, Eterm key, Eterm term, Eterm new)
 
     {
         Uint term_size;
-        Uint lit_area_size;
         ErlOffHeap code_off_heap;
         ErtsLiteralArea* literal_area;
         erts_shcopy_t info;
@@ -747,10 +746,10 @@ static Eterm put_common(Process* c_p, Eterm key, Eterm term, Eterm new)
         info.copy_literals = 1;
         term_size = copy_shared_calculate(tmp_tuple, &info);
         ERTS_INIT_OFF_HEAP(&code_off_heap);
-        lit_area_size = ERTS_LITERAL_AREA_ALLOC_SIZE(term_size);
-        literal_area = erts_alloc(ERTS_ALC_T_LITERAL, lit_area_size);
+
+        literal_area = erts_literal_area_alloc(term_size, 0, false);
         ptr = &literal_area->start[0];
-        literal_area->end = ptr + term_size;
+
         ctx->tuple = copy_shared_perform(tmp_tuple, term_size, &info, &ptr, &code_off_heap);
         ASSERT(tuple_val(ctx->tuple) == literal_area->start);
         literal_area->off_heap = code_off_heap.first;
