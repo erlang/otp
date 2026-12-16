@@ -39,7 +39,7 @@
 struct hmac_context
 {
     ErlNifMutex* mtx;
-    int alive;
+    int finalized;
     HMAC_CTX* ctx;
 };
 
@@ -68,17 +68,14 @@ static void hmac_context_dtor(ErlNifEnv* env, struct hmac_context *obj)
     if (obj == NULL)
         return;
 
-    if (obj->alive) {
-        if (obj->ctx)
-            HMAC_CTX_free(obj->ctx);
-	obj->alive = 0;
-    }
+    if (obj->ctx)
+        HMAC_CTX_free(obj->ctx);
 
     if (obj->mtx != NULL)
         enif_mutex_destroy(obj->mtx);
 }
 
-ERL_NIF_TERM hmac_init_nif(ErlNifEnv* env, int argc, const ERL_NIF_TERM argv[])
+ERL_NIF_TERM hmac_init(ErlNifEnv* env, int argc, const ERL_NIF_TERM argv[])
 {/* (hmac, Type, Key) */
     struct digest_type_t *digp = NULL;
     ErlNifBinary         key;
@@ -89,23 +86,21 @@ ERL_NIF_TERM hmac_init_nif(ErlNifEnv* env, int argc, const ERL_NIF_TERM argv[])
 
     if ((digp = get_digest_type(argv[1])) == NULL)
         goto bad_arg;
-    if (!enif_inspect_iolist_as_binary(env, argv[2], &key))
+    if (!enif_inspect_binary(env, argv[2], &key))
         goto bad_arg;
     if (key.size > INT_MAX)
         goto bad_arg;
-
+    if (DIGEST_FORBIDDEN_IN_FIPS(digp))
+        goto bad_arg;
     if (digp->md.p == NULL)
         goto err;
 
     if ((obj = enif_alloc_resource(hmac_context_rtype, sizeof(struct hmac_context))) == NULL)
         goto err;
-    obj->ctx = NULL;
-    obj->mtx = NULL;
-    obj->alive = 0;
+    memset(obj, 0, sizeof(struct hmac_context));
 
     if ((obj->ctx = HMAC_CTX_new()) == NULL)
         goto err;
-    obj->alive = 1;
     if ((obj->mtx = enif_mutex_create("crypto.hmac")) == NULL)
         goto err;
 
@@ -134,7 +129,7 @@ ERL_NIF_TERM hmac_init_nif(ErlNifEnv* env, int argc, const ERL_NIF_TERM argv[])
     return ret;
 }
 
-ERL_NIF_TERM hmac_update_nif(ErlNifEnv* env, int argc, const ERL_NIF_TERM argv[])
+ERL_NIF_TERM hmac_update(ErlNifEnv* env, int argc, const ERL_NIF_TERM argv[])
 {/* (Context, Data) */
     ERL_NIF_TERM ret;
     ErlNifBinary data;
@@ -144,11 +139,12 @@ ERL_NIF_TERM hmac_update_nif(ErlNifEnv* env, int argc, const ERL_NIF_TERM argv[]
 
     if (!enif_get_resource(env, argv[0], (ErlNifResourceType*)hmac_context_rtype, (void**)&obj))
         goto bad_arg;
-    if (!enif_inspect_iolist_as_binary(env, argv[1], &data))
+    if (!enif_inspect_binary(env, argv[1], &data))
         goto bad_arg;
 
-    enif_mutex_lock(obj->mtx);
-    if (!obj->alive)
+    if (!lock_or_reschedule(env, obj->mtx, "hmac_update", hmac_update, argc, argv, &ret))
+        return ret;
+    if (obj->finalized)
         goto err;
 
 #if OPENSSL_VERSION_NUMBER >= PACKED_OPENSSL_VERSION_PLAIN(1,0,0)
@@ -174,28 +170,25 @@ ERL_NIF_TERM hmac_update_nif(ErlNifEnv* env, int argc, const ERL_NIF_TERM argv[]
     return ret;
 }
 
-ERL_NIF_TERM hmac_final_nif(ErlNifEnv* env, int argc, const ERL_NIF_TERM argv[])
-{/* (Context) or (Context, HashLen) */
+ERL_NIF_TERM hmac_final(ErlNifEnv* env, int argc, const ERL_NIF_TERM argv[])
+{/* (Context) */
     ERL_NIF_TERM ret;
     struct hmac_context* obj;
     unsigned char mac_buf[EVP_MAX_MD_SIZE];
     unsigned char * mac_bin;
-    unsigned int req_len = 0;
     unsigned int mac_len;
 
-    ASSERT(argc == 1 || argc == 2);
+    ASSERT(argc == 1);
 
     if (!enif_get_resource(env, argv[0], (ErlNifResourceType*)hmac_context_rtype, (void**)&obj))
         goto bad_arg;
-    if (argc == 2) {
-        if (!enif_get_uint(env, argv[1], &req_len))
-            goto bad_arg;
-    }
 
-    enif_mutex_lock(obj->mtx);
-    if (!obj->alive)
+    if (!lock_or_reschedule(env, obj->mtx, "hmac_final", hmac_final, argc, argv, &ret))
+        return ret;
+    if (obj->finalized)
         goto err;
 
+    obj->finalized = 1;
 #if OPENSSL_VERSION_NUMBER >= PACKED_OPENSSL_VERSION_PLAIN(1,0,0)
     if (!HMAC_Final(obj->ctx, mac_buf, &mac_len))
         goto err;
@@ -204,14 +197,6 @@ ERL_NIF_TERM hmac_final_nif(ErlNifEnv* env, int argc, const ERL_NIF_TERM argv[])
     HMAC_Final(obj->ctx, mac_buf, &mac_len);
 #endif
 
-    if (obj->ctx)
-        HMAC_CTX_free(obj->ctx);
-    obj->alive = 0;
-
-    if (argc == 2 && req_len < mac_len) {
-        /* Only truncate to req_len bytes if asked. */
-        mac_len = req_len;
-    }
     if ((mac_bin = enif_make_new_binary(env, mac_len, &ret)) == NULL)
         goto err;
 
@@ -258,6 +243,7 @@ int hmac_low_level(ErlNifEnv* env, const EVP_MD *md,
     *ret_bin_alloc = 1;
 
     memcpy(ret_bin->data, buff, size);
+    CONSUME_REDS(env, text);
                     
     return 1;
 }
