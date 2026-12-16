@@ -93,20 +93,20 @@ load_nif_mem_anon(SoBin) ->
 libname(no_init,API) -> libname(3,API);
 libname(Ver,API) when is_integer(Ver) ->
     "nif_mod." ++ integer_to_list(Ver) ++ API.
-    
+
 start() ->
     spawn_opt(?MODULE,loop,[],
 	      [link, monitor]).
-    
+
 loop() ->
-    receive 
-	{Pid,lib_version} ->
-	    Pid ! {self(),lib_version()},
-	    loop();
-	{Pid,upgrade} ->
-	    ?MODULE:upgrade(Pid);
-        die -> 
-	    void
+    receive
+        {Pid,lib_version} ->
+            Pid ! {self(),lib_version()},
+            loop();
+        {Pid,upgrade} ->
+            ?MODULE:upgrade(Pid);
+        die ->
+            void
     end.
 
 upgrade(Pid) ->
