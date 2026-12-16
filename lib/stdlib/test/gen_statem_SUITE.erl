@@ -41,7 +41,7 @@ all() ->
      {group, abnormal_handle_event},
      shutdown, loop_start_fail, stop_and_reply, state_enter, event_order,
      state_timeout, timeout_cancel_and_update,
-     event_types, generic_timers, code_change,
+     event_types, generic_timers, timeout_opts, code_change,
      {group, sys},
      hibernate, auto_hibernate, enter_loop, {group, undef_callbacks},
      undef_in_terminate, {group, format_log},
@@ -1261,6 +1261,110 @@ generic_timers(_Config) ->
 	    ok;
 	Other2 ->
 	    ct:fail({unexpected,Other2})
+    end.
+
+timeout_opts(_Config) ->
+    process_flag(trap_exit, true),
+
+    Machine =
+        #{init =>
+              fun () ->
+                      {ok, start, undefined}
+              end,
+          start =>
+              fun ({call, From}, go, undefined) ->
+                      {next_state, dup_false, From,
+                       {state_timeout, 10, dup_false,
+                        [{abs, false}, {abs, false}]}}
+              end,
+          dup_false =>
+              fun (state_timeout, dup_false, From) ->
+                      {next_state, override_false, From,
+                       {state_timeout, 10, override_false,
+                        [{abs, true}, {abs, false}]}}
+              end,
+          override_false =>
+              fun (state_timeout, override_false, From) ->
+                      T = erlang:monotonic_time(millisecond) + 50,
+                      {next_state, override_true, From,
+                       {{timeout, abs_override}, T, override_true,
+                        [{abs, false}, {abs, true}]}}
+              end,
+          override_true =>
+              fun ({timeout, abs_override}, override_true, From) ->
+                      T = erlang:monotonic_time(millisecond) + 50,
+                      {next_state, dup_true, From,
+                       {{timeout, abs_dup}, T, dup_true,
+                        [{abs, true}, {abs, true}]}}
+              end,
+          dup_true =>
+              fun ({timeout, abs_dup}, dup_true, From) ->
+                      {stop_and_reply, shutdown,
+                       [{reply, From, stopped}]}
+              end},
+    {ok, STM} =
+        gen_statem:start_link(
+          ?MODULE, {map_statem, Machine, []}, [{debug, [trace]}]),
+
+    stopped = gen_statem:call(STM, go),
+    receive
+        {'EXIT', STM, shutdown} ->
+            ok
+    after 500 ->
+            ct:fail(did_not_stop)
+    end,
+
+    %% Invalid option in multi-element list must still be rejected
+    BadAction = {state_timeout, 10, bad, [{abs, true}, {abs, not_a_bool}]},
+    BadMachine =
+        #{init =>
+              fun () ->
+                      {ok, start, undefined}
+              end,
+          start =>
+              fun ({call, _From}, go, undefined) ->
+                      {keep_state_and_data, BadAction}
+              end},
+    {ok, BadSTM} =
+        gen_statem:start_link(
+          ?MODULE, {map_statem, BadMachine, []}, []),
+    {{{bad_action_from_state_function, BadAction}, _}, _} =
+        ?EXPECT_FAILURE(gen_statem:call(BadSTM, go), Reason),
+    receive
+        {'EXIT', BadSTM, {{bad_action_from_state_function, BadAction}, _}} ->
+            ok
+    after 500 ->
+            ct:fail(did_not_exit)
+    end,
+
+    %% A negative relative time-out should be rejected
+    BadAction_2 = {state_timeout, -10, bad, [{abs, true}, {abs, false}]},
+    BadMachine_2 =
+        #{init =>
+              fun () ->
+                      {ok, start, undefined}
+              end,
+          start =>
+              fun ({call, _From}, go, undefined) ->
+                      {keep_state_and_data, BadAction_2}
+              end},
+    {ok, BadSTM_2} =
+        gen_statem:start_link(
+          ?MODULE, {map_statem, BadMachine_2, []}, []),
+    {{{bad_action_from_state_function, BadAction_2}, _}, _} =
+        ?EXPECT_FAILURE(gen_statem:call(BadSTM_2, go), Reason_2),
+    receive
+        {'EXIT', STM2b, {{bad_action_from_state_function, BadAction_2}, _}} ->
+            ok
+    after 500 ->
+            ct:fail(did_not_exit)
+    end,
+
+    case flush() of
+        [] ->
+            ok;
+        Other ->
+            ct:fail({unexpected, Other})
     end.
 
 
