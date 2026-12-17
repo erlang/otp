@@ -2733,6 +2733,28 @@ binary_io({open, B, _Opts}, _) when is_binary(B) ->
     {0, B};
 binary_io({open, Filename, _Opts}, _) when is_list(Filename) ->
     {0, <<>>};
+%% While creating an archive in memory the output state is {Pos, B}
+%% where B is either a binary or, between a write and the following
+%% seek to eof, a pair {Prefix, Tail}. Tail holds the entry currently
+%% being written so that the headers can be patched afterwards (see
+%% put_z_files/6) without copying the whole archive built so far.
+binary_io({pwrite, Pos, Data}, {OldPos, {P, T}}) when Pos >= byte_size(P) ->
+    {OldPos, {P, pwrite_binary(T, Pos - byte_size(P), Data)}};
+binary_io({write, Data}, {Pos, {P, T}}) when Pos >= byte_size(P) ->
+    {Pos + erlang:iolist_size(Data),
+     {P, pwrite_binary(T, Pos - byte_size(P), Data)}};
+binary_io({write, Data}, {Pos, B}) when is_binary(B), Pos =:= byte_size(B) ->
+    {Pos + erlang:iolist_size(Data), {B, erlang:iolist_to_binary(Data)}};
+binary_io({seek, bof, Pos}, {_OldPos, B}) ->
+    {Pos, B};
+binary_io({seek, cur, Pos}, {OldPos, B}) ->
+    {OldPos + Pos, B};
+binary_io({position, Loc, Adj}, File) ->
+    {Pos, _} = NewFile = binary_io({seek, Loc, Adj}, File),
+    {Pos, NewFile};
+binary_io(Op, {Pos, {P, T}}) ->
+    %% Any other operation: join the parts, appending to P is cheap
+    binary_io(Op, {Pos, <<P/binary, T/binary>>});
 binary_io({read, N}, {Pos, B}) when Pos >= byte_size(B) ->
     {eof, {Pos+N, B}};
 binary_io({read, N}, {Pos, B}) when Pos + N > byte_size(B) ->
@@ -2748,15 +2770,8 @@ binary_io({pread, Pos, N}, {OldPos, B}) ->
 binary_io({read, N}, {Pos, B}) ->
     <<_:Pos/binary, Read:N/binary, _/binary>> = B,
     {Read, {Pos+N, B}};
-binary_io({seek, bof, Pos}, {_OldPos, B}) ->
-    {Pos, B};
-binary_io({seek, cur, Pos}, {OldPos, B}) ->
-    {OldPos + Pos, B};
 binary_io({seek, eof, Pos}, {_OldPos, B}) ->
     {byte_size(B) + Pos, B};
-binary_io({position, Loc, Adj}, File) ->
-    {Pos, _} = NewFile = binary_io({seek, Loc, Adj}, File),
-    {Pos, NewFile};
 binary_io({pwrite, Pos, Data}, {OldPos, B}) ->
     {OldPos, pwrite_binary(B, Pos, Data)};
 binary_io({write, Data}, {Pos, B}) ->
