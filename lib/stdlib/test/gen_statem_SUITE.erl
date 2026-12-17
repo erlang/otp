@@ -23,8 +23,60 @@
 
 -include_lib("common_test/include/ct.hrl").
 
--compile([export_all, nowarn_export_all, nowarn_deprecated_callback]).
+%% Suppress warning for deprecated format_status/2
+-compile([nowarn_deprecated_callback]).
+
+%% Common Test callbacks
+-export(
+   [suite/0, all/0, groups/0,
+    init_per_suite/1, end_per_suite/1,
+    init_per_group/2, end_per_group/2,
+    init_per_testcase/2, end_per_testcase/2]).
+
+%% Test cases
+-export(
+   [start1/1, start2/1, start3/1, start4/1,
+    start5a/1, start5b/1, start6/1, start7/1, start8/1,
+    start9/1, start10/1, start11/1, start12/1,
+    stop1/1, stop2/1, stop3/1, stop4/1, stop5/1,
+    stop6/1, stop7/1, stop8/1, stop9/1, stop10/1,
+    abnormal1/1, abnormal1clean/1, abnormal1dirty/1,
+    abnormal2/1, abnormal3/1, abnormal4/1,
+    shutdown/1, loop_start_fail/1, stop_and_reply/1,
+    state_enter/1, event_order/1, state_timeout/1,
+    timeout_cancel_and_update/1, event_types/1,
+    generic_timers/1, timeout_opts/1,
+    sys1/1, code_change/1,
+    call_format_status/1, error_format_status/1,
+    terminate_crash_format/1, format_all_status/1,
+    get_state/1, replace_state/1,
+    hibernate/1, auto_hibernate/1, enter_loop/1,
+    undef_code_change/1, undef_terminate1/1,
+    undef_terminate2/1, undef_in_terminate/1,
+    pop_too_many/1, next_events/1,
+    format_log_1/1, format_log_2/1,
+    format_log_with_process_label/1,
+    reply_by_alias_with_payload/1,
+    send_request_receive_reqid_collection/1,
+    send_request_wait_reqid_collection/1,
+    send_request_check_reqid_collection/1]).
+
+%% test_server callbacks
+-export([do_msg/1, do_sync_msg/1]).
+
+%% proc_lib callbacks
+-export([enter_loop/2, enter_loop/3]).
+
 -behaviour(gen_statem).
+-export(
+   [init/1, callback_mode/0, terminate/3,
+    code_change/4, format_status/2,
+    %% State callbacks for callback_mode state_functions
+    idle/3, timeout/3, timeout2/3, wfor_conf/3, connected/3,
+    state0/3, hiber_idle/3, hiber_wakeup/3, next_events/3,
+    %% State callback for callback_mode handle_event_function
+    handle_event/4]).
+
 %%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%
 
 suite() ->
