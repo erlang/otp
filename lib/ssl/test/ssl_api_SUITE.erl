@@ -152,6 +152,8 @@
          handshake_continue/1,
          handshake_continue_timeout/0,
          handshake_continue_timeout/1,
+         handshake_hello_in_handshake_opts/0,
+         handshake_hello_in_handshake_opts/1,
          handshake_continue_change_verify/0,
          handshake_continue_change_verify/1,
          handshake_hello_postpone_opts_verify/0,
@@ -354,6 +356,7 @@ handshake_paus_tests() ->
     [
      handshake_continue, 
      handshake_continue_timeout,
+     handshake_hello_in_handshake_opts,
      handshake_continue_change_verify,
      handshake_hello_postpone_opts_verify,
      hello_client_cancel,
@@ -1086,6 +1089,42 @@ handshake_continue(Config) when is_list(Config) ->
     ssl_test_lib:close(Client).
 
 %%--------------------------------------------------------------------
+handshake_hello_in_handshake_opts() ->
+    [{doc, "Test that ssl:handshake/3 with {handshake, hello} on a socket from "
+      "ssl:transport_accept/1 returns {ok, SslSocket, Ext}, with the extension "
+      "values and not the extension records, as ssl:handshake/2 does when the "
+      "option is set in ssl:listen/2"}].
+handshake_hello_in_handshake_opts(Config) when is_list(Config) ->
+    ClientOpts = ssl_test_lib:ssl_options(client_rsa_opts, Config),
+    ServerOpts = ssl_test_lib:ssl_options(server_rsa_opts, Config),
+    {ok, ListenSocket} = ssl:listen(0, [{active, false}, binary, {reuseaddr, true} | ServerOpts]),
+    {ok, {_, Port}} = ssl:sockname(ListenSocket),
+    Me = self(),
+    Client = spawn_link(
+               fun() ->
+                       {ok, Socket} =
+                           ssl:connect("localhost", Port,
+                                       [{active, false},
+                                        {server_name_indication, "localhost"},
+                                        {alpn_advertised_protocols, [<<"h2">>]}
+                                        | ClientOpts], 5000),
+                       ok = ssl:send(Socket, <<"ping">>),
+                       Me ! {self(), client_done},
+                       receive {Me, close} -> ssl:close(Socket) end
+               end),
+    {ok, TransportSocket} = ssl:transport_accept(ListenSocket),
+    {ok, Socket, Ext} = ssl:handshake(TransportSocket, [{handshake, hello}], 5000),
+    ?CT_LOG("Ext: ~p", [Ext]),
+    "localhost" = maps:get(sni, Ext),
+    true = is_binary(maps:get(alpn, Ext)),
+    {ok, Socket} = ssl:handshake_continue(Socket, [], 5000),
+    {ok, <<"ping">>} = ssl:recv(Socket, 4, 5000),
+    receive {Client, client_done} -> ok end,
+    Client ! {Me, close},
+    ssl:close(Socket),
+    ssl:close(ListenSocket).
+
+%%--------------------------------------------------------------------
 handshake_continue_tls13_client() ->
     [{doc, "Test API function ssl:handshake_continue/3 with fixed TLS 1.3 client"}].
 handshake_continue_tls13_client(Config) when is_list(Config) ->
@@ -1241,8 +1280,9 @@ handshake_hello_postpone_opts_verify(Config) ->
     {ok,TlsListenSocket} = ssl:listen(Port, [binary, {active, false}, inet, {reuseaddr, true}]),
     spawn(fun() ->
                   {ok, ASocket} = ssl:transport_accept(TlsListenSocket),
-                  {ok, _Ext} = ssl:handshake(ASocket, [{handshake, hello}, {versions, [Version]}]),
-                  ssl:handshake_continue(ASocket, ServerOpts, 5000)
+                  {ok, HelloSocket, _Ext} =
+                      ssl:handshake(ASocket, [{handshake, hello}, {versions, [Version]}]),
+                  ssl:handshake_continue(HelloSocket, ServerOpts, 5000)
           end),
     {ok, Client} = ssl:connect(Host, Port, [{versions, [Version]} | ClientOpts]),
     ssl:close(Client).
