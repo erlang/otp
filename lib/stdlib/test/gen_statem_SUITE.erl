@@ -1354,7 +1354,7 @@ timeout_opts(_Config) ->
     {{{bad_action_from_state_function, BadAction_2}, _}, _} =
         ?EXPECT_FAILURE(gen_statem:call(BadSTM_2, go), Reason_2),
     receive
-        {'EXIT', STM2b, {{bad_action_from_state_function, BadAction_2}, _}} ->
+        {'EXIT', BadSTM_2, {{bad_action_from_state_function, BadAction_2}, _}} ->
             ok
     after 500 ->
             ct:fail(did_not_exit)
