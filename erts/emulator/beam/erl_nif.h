@@ -455,4 +455,23 @@ ERL_NIF_API_FUNC_DECL(ERL_NIF_TERM,erl_nif_user_trace_n,(ErlNifEnv* env, int arg
 
 #undef ERL_NIF_API_FUNC_DECL
 
+/* Inline API functions for high-performance type checking and inspection.
+ * Include after all types and function declarations to ensure the inlining
+ * can reference the external function versions as fallbacks.
+ */
+#ifdef ERL_NIF_USE_INLINE_API
+#  include "erl_nif_inline.h"
+#  define enif_is_atom(env, term) enif_is_atom_inline((env), (term))
+#  define enif_is_binary(env, term) enif_is_binary_inline((env), (term))
+#  define enif_is_empty_list(env, term) enif_is_empty_list_inline((env), (term))
+#  define enif_is_fun(env, term) enif_is_fun_inline((env), (term))
+#  define enif_is_pid(env, term) enif_is_pid_inline((env), (term))
+#  define enif_is_port(env, term) enif_is_port_inline((env), (term))
+#  define enif_is_ref(env, term) enif_is_ref_inline((env), (term))
+#  define enif_is_tuple(env, term) enif_is_tuple_inline((env), (term))
+#  define enif_is_list(env, term) enif_is_list_inline((env), (term))
+#  define enif_is_number(env, term) enif_is_number_inline((env), (term))
+#  define enif_is_identical(lhs, rhs) enif_is_identical_inline((lhs), (rhs))
+#endif
+
 #endif /* __ERL_NIF_H__ */
