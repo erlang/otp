@@ -23,9 +23,8 @@
 
 -include_lib("common_test/include/ct.hrl").
 
--compile([export_all, nowarn_export_all]).
+-compile([export_all, nowarn_export_all, nowarn_deprecated_callback]).
 -behaviour(gen_statem).
-
 %%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%
 
 suite() ->
