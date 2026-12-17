@@ -2355,8 +2355,7 @@ coverage_support() ->
     erlang:nif_error(undefined).
 
 -doc(#{since => <<"OTP 28.0">>}).
--spec get_debug_info(Module) -> DebugInfo when
-      Module :: module(),
-      DebugInfo :: debug_info().
+-spec get_debug_info(Module) -> 'none' | debug_info() when
+      Module :: module().
 get_debug_info(_Module) ->
     erlang:nif_error(undefined).

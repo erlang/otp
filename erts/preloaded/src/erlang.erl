@@ -281,6 +281,8 @@ A timeout value that can be passed to a
 -export_type([link_option/0]).
 -export_type([monitor_option/0]).
 -export_type([stacktrace/0]).
+-export_type([process_info_item/0]).
+-export_type([process_info_result_item/0]).
 -export_type([processes_iter_ref/0]).
 
 -type stacktrace_extrainfo() ::
