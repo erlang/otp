@@ -184,6 +184,10 @@ For high-security deployments, combine the `root` option
 with OS-level isolation mechanisms such as chroot jails, containers, or
 mandatory access control (SELinux, AppArmor).
 
+Symlinks inside the root that point outside it are not followed, unless the
+`follow_symlinks_outside_root` option is set. See
+[SFTP symlink risks](#sftp-symlink-risks).
+
 **Resource limits**
 
 When enabling the SFTP subsystem via `ssh_sftpd:subsystem_spec/1`, additional
@@ -314,6 +318,42 @@ longer chains and symlink loops make the operation fail.
 When an SFTP client creates a symlink, the daemon converts the target to an
 absolute path and clamps it to the configured root before writing the link.
 Such a link is then subject to the same resolution as any other symlink.
+SFTP clients can therefore not create a symlink that points outside the root.
+
+**Following symlinks outside the root**
+
+The `follow_symlinks_outside_root` option (see `m:ssh_sftpd`) makes the daemon
+follow symlinks inside the root that point outside it. SFTP clients can then
+access everything those symlinks lead to, also through further symlinks in
+the directories they point to. The root no longer limits access by itself:
+it is only as strong as the control over who can create or replace symlinks
+in the root and in every directory reachable through them. The option is
+temporary and will be removed in a future release.
+
+If the goal is to make one directory outside the root available, prefer a
+bind mount of that directory into the root (on Linux,
+`mount --bind /srv/shared /home/sftpuser/shared`). The directory is then
+inside the root, and `follow_symlinks_outside_root` is not needed.
+
+With `follow_symlinks_outside_root`, symlinks with a relative target (for
+example `../shared`) need extra care. A relative target is resolved from the
+directory that contains the symlink, so moving the symlink changes where it
+points:
+
+- **Renaming a symlink** - An SFTP client that can rename a symlink with a
+  relative target into another directory, for example from `/a/link` to
+  `/link`, makes `..` in the target refer to a different directory. The moved
+  symlink can then lead outside the root to a directory that no symlink
+  placed by the administrator leads to.
+
+- **Renaming a directory** - Renaming a directory moves all symlinks below
+  it. Each relative target that uses `..` to go above the moved directory
+  then refers to a different place, with the same effect.
+
+Use absolute targets for symlinks in the root and in every directory a
+symlink in the root leads to, or ensure that SFTP clients cannot rename
+entries there (for example with filesystem permissions). Symlinks created by
+SFTP clients always get an absolute target, see above.
 
 Resolving the path and operating on the file are separate steps. A process
 with other access to the root directory (shell access, another service,
@@ -327,11 +367,15 @@ Mitigations:
   outside the root.
 
 - **Control the root contents** - Ensure no other process can create or
-  replace symlinks inside the root while the daemon serves it.
+  replace symlinks inside the root while the daemon serves it. With
+  `follow_symlinks_outside_root`, this applies to every directory a symlink
+  in the root leads to as well.
 
 - **OS-level protections** - On Linux, mount the root directory with the
   `nosymfollow` mount option, or use filesystem namespaces to prevent
-  symlink traversal outside the root.
+  symlink traversal outside the root. With `follow_symlinks_outside_root`,
+  mount every directory a symlink in the root leads to with `nosymfollow`
+  as well.
 
 ## Client Connection Options
 
