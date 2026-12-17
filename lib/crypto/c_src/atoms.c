@@ -73,6 +73,7 @@ ERL_NIF_TERM atom_ccm_mode;
 ERL_NIF_TERM atom_xts_mode;
 ERL_NIF_TERM atom_wrap_mode;
 ERL_NIF_TERM atom_ocb_mode;
+ERL_NIF_TERM atom_gcm_siv_mode;
 ERL_NIF_TERM atom_stream_cipher;
 
 #if defined(HAVE_EC)
@@ -238,6 +239,7 @@ int init_atoms(ErlNifEnv *env) {
     atom_xts_mode = enif_make_atom(env,"xts_mode");
     atom_wrap_mode = enif_make_atom(env,"wrap_mode");
     atom_ocb_mode = enif_make_atom(env,"ocb_mode");
+    atom_gcm_siv_mode = enif_make_atom(env,"gcm_siv_mode");
     atom_stream_cipher = enif_make_atom(env,"stream_cipher");
 
 #if defined(HAVE_EC)
