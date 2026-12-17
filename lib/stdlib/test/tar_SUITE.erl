@@ -33,7 +33,8 @@
          roundtrip_metadata/1, apply_file_info_opts/1,
          incompatible_options/1, table_absolute_names/1,
          sparse_hole/1,
-         streamed_extract/1, symlink_parent_dir/1,
+         streamed_extract/1, extract_raw_file_operations/1,
+         symlink_parent_dir/1,
          streamed_extract/1, max_size/1, pax_record_length/1,
          ustar_prefix_length/1]).
 
@@ -52,7 +53,7 @@ all() ->
      sparse,init,leading_slash,dotdot,roundtrip_metadata,
      apply_file_info_opts,incompatible_options, table_absolute_names,
      sparse_hole,
-     streamed_extract, symlink_parent_dir,
+     streamed_extract, extract_raw_file_operations, symlink_parent_dir,
      max_size, pax_record_length, ustar_prefix_length].
 
 groups() -> 
@@ -1331,6 +1332,48 @@ streamed_extract(Config) ->
     SmallData = maps:get("small", MemMap),
 
     ok.
+
+%% Extracted files and their file info are written with raw file
+%% operations, so that extractions in different processes are not
+%% serialized through the file server.
+extract_raw_file_operations(Config) when is_list(Config) ->
+    PrivDir = proplists:get_value(priv_dir, Config),
+    Dir = filename:join(PrivDir, ?FUNCTION_NAME),
+    ok = file:make_dir(Dir),
+    TarName = filename:join(Dir, "files.tar"),
+    ok = erl_tar:create(TarName, [{"a", <<"a">>}, {"b", <<"b">>}]),
+
+    FileServer = whereis(file_server_2),
+    Self = self(),
+    Tracer = spawn_link(fun() -> file_server_requests(Self, []) end),
+    1 = erlang:trace(FileServer, true, ['receive', {tracer, Tracer}]),
+    try
+        ok = erl_tar:extract(TarName, [{cwd, Dir}]),
+        ok = erl_tar:extract(TarName, [{cwd, Dir}, keep_old_files])
+    after
+        erlang:trace(FileServer, false, ['receive'])
+    end,
+    Ref = erlang:trace_delivered(FileServer),
+    receive {trace_delivered, FileServer, Ref} -> ok end,
+    Tracer ! {done, Self},
+    Requests = receive {file_server_requests, Rs} -> Rs end,
+
+    {ok, <<"a">>} = file:read_file(filename:join(Dir, "a")),
+    {ok, <<"b">>} = file:read_file(filename:join(Dir, "b")),
+    PerFile = [open, read_file_info, write_file_info],
+    [] = [Request || Request <- Requests, lists:member(Request, PerFile)],
+    ok.
+
+file_server_requests(Caller, Acc) ->
+    receive
+        {trace, _, 'receive', {'$gen_call', {Caller, _}, Request}}
+          when is_tuple(Request) ->
+            file_server_requests(Caller, [element(1, Request) | Acc]);
+        {trace, _, 'receive', _} ->
+            file_server_requests(Caller, Acc);
+        {done, Caller} ->
+            Caller ! {file_server_requests, lists:reverse(Acc)}
+    end.
 
 max_size(Config) when is_list(Config) ->
     PrivDir = proplists:get_value(priv_dir, Config),
