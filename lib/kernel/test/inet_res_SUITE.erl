@@ -2038,6 +2038,25 @@ bad_decode_2(Config) when is_list(Config) ->
     {error,formerr} =
         inet_dns:decode(<< Start_NAPTR/binary, 255, Tail_NAPTR/binary >>),
 
+    %% RR types that decode_type/1 maps to atoms but that have
+    %% no specific data decoding should return the raw data
+    %% instead of crashing with function_clause
+    Header =
+        << ID:16,
+           QR:1, OPCODE:4, 0:1, 0:1, RD:1,
+           0:1, 0:3, RCODE:4,
+           0:16, 1:16, 0:16, 0:16 >>,
+    RData = <<1,2,3,4>>,
+    _ = [{ok, #dns_rec{ anlist = [#dns_rr{ type = Type, data = RData }] }} =
+             inet_dns:decode(
+               << Header/binary,
+                  0, TypeNum:16, 1:16, 0:32,
+                  (byte_size(RData)):16, RData/binary >>)
+         || {TypeNum, Type} <-
+                [{100, uinfo}, {101, uid}, {102, gid}, {103, unspec},
+                 {251, ixfr}, {252, axfr}, {253, mailb}, {254, maila},
+                 {255, any}]],
+
     ok.
 
 %% %%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%
