@@ -72,6 +72,9 @@ negative_zero(Config) when is_list(Config) ->
     <<16#8000000000000000:64>> = do_negative_zero('*', [-1, 0.0]),
     <<16#8000000000000000:64>> = do_negative_zero('*', [-1.0, 0.0]),
     <<16#8000000000000000:64>> = do_negative_zero('*', [-1.0, 0]),
+    <<16#8000000000000000:64>> = do_negative_zero('+', [-0.0]),
+    <<16#0000000000000000:64>> = do_negative_zero('+', [0.0]),
+
     ok.
 
 do_negative_zero(Op, Ops) ->
@@ -80,12 +83,15 @@ do_negative_zero(Op, Ops) ->
     %% Test the canonical op against its mixed-type instruction
     Res = <<(case {Op, Ops} of
                  {'-', [A]} -> -A;
+                 {'+', [A]} -> +A;
                  {'*', [A, B]} -> A * B
              end)/float>>,
 
     %% Test the canonical op against its type-specific instructions, if
     %% applicable
     Res = <<(case {Op, Ops} of
+                {'+', [C]} when is_float(C) -> +C;
+                {'+', [C]} -> +C;
                 {'-', [C]} when is_float(C) -> -C;
                 {'-', [C]} -> -C;
                 {'*', [C, D]} when is_float(C), is_float(D) -> C * D;
