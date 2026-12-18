@@ -1439,6 +1439,60 @@ bin_is_7bit(_Config) ->
     true = do_bin_is_7bit(~"abc"),
     false = do_bin_is_7bit(~"björn"),
     false = unicode:bin_is_7bit(<<0:7>>),
+
+    %% Test across SIMD chunk sizes (16 and 64 bytes) and every offset.
+    lists:foreach(
+      fun(Len) ->
+              Ascii = binary:copy(<<"a">>, Len),
+              true = do_bin_is_7bit(Ascii),
+              true = erts_debug:same(Ascii, unicode:characters_to_binary(Ascii, utf8)),
+              if
+                  Len > 0 ->
+                      NonAsciiEnd = <<(binary:copy(<<"a">>, Len - 1))/binary, 16#80>>,
+                      false = do_bin_is_7bit(NonAsciiEnd),
+                      NonAsciiMid = <<(binary:copy(<<"a">>, Len div 2))/binary, 16#FF,
+                                      (binary:copy(<<"a">>, Len - (Len div 2) - 1))/binary>>,
+                      false = do_bin_is_7bit(NonAsciiMid);
+                  true ->
+                      ok
+              end
+      end,
+      [0, 1, 7, 8, 15, 16, 17, 31, 32, 33, 63, 64, 65, 127, 128, 129, 257]),
+
+    %% Verify UTF-8 multibyte and error sequences straddling 16- and 64-byte boundaries.
+    lists:foreach(
+      fun(Off) ->
+              Pre = binary:copy(<<"x">>, Off),
+              Valid = <<Pre/binary, "é中🚀"/utf8, "yyyyyyyyyyyyyyyy">>,
+              Valid = unicode:characters_to_binary(Valid),
+              <<"p", Valid/binary>> = unicode:characters_to_binary([<<"p">>, Valid]),
+
+              %% Incomplete sequences at end
+              Inc2 = <<Pre/binary, 16#C3>>,
+              {incomplete, Pre, <<16#C3>>} = unicode:characters_to_binary(Inc2),
+              Inc3 = <<Pre/binary, 16#E2, 16#82>>,
+              {incomplete, Pre, <<16#E2, 16#82>>} = unicode:characters_to_binary(Inc3),
+              Inc4 = <<Pre/binary, 16#F0, 16#9F, 16#98>>,
+              {incomplete, Pre, <<16#F0, 16#9F, 16#98>>} = unicode:characters_to_binary(Inc4),
+
+              %% Overlong, surrogate, and > U+10FFFF errors
+              Errs = [<<16#C0, 16#80>>,
+                      <<16#C1, 16#BF>>,
+                      <<16#E0, 16#9F, 16#BF>>,
+                      <<16#ED, 16#A0, 16#80>>,
+                      <<16#F0, 16#8F, 16#BF, 16#BF>>,
+                      <<16#F4, 16#90, 16#80, 16#80>>,
+                      <<16#F5, 16#80, 16#80, 16#80>>,
+                      <<16#F0, 16#9F, 16#98, 16#20>>],
+              lists:foreach(
+                fun(Bad) ->
+                        Tail = <<Bad/binary, "zzzzzzzzzzzzzzzz">>,
+                        Input = <<Pre/binary, Tail/binary>>,
+                        {error, Pre, Tail} = unicode:characters_to_binary(Input)
+                end,
+                Errs)
+      end,
+      [0, 13, 14, 15, 16, 17, 61, 62, 63, 64, 65]),
     ok.
 
 do_bin_is_7bit(Bin) ->
