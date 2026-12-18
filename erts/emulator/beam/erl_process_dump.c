@@ -40,6 +40,7 @@
 #include "erl_proc_sig_queue.h"
 #include "beam_common.h"
 #include "erl_global_literals.h"
+#include "erl_record.h"
 
 #define PTR_FMT "%bpX"
 #define ETERM_FMT "%beX"
@@ -55,6 +56,7 @@ static Uint stack_element_dump(fmtfn_t to, void *to_arg, Eterm* sp,
 static void stack_trace_dump(fmtfn_t to, void *to_arg, Eterm* sp);
 static void print_function_from_pc(fmtfn_t to, void *to_arg, ErtsCodePtr x);
 static void heap_dump(fmtfn_t to, void *to_arg, Eterm x);
+static void dump_native_record(fmtfn_t to, void *arg, const ErtsRecordInstance*);
 static void dump_binaries(fmtfn_t to, void *to_arg, Binary* root);
 void erts_print_base64(fmtfn_t to, void *to_arg,
                        const byte* src, Uint size);
@@ -342,7 +344,11 @@ dump_element(fmtfn_t to, void *to_arg, Eterm x)
 		       port_channel_no(x), port_number(x));
 	} else if (is_nil(x)) {
 	    erts_putc(to, to_arg, 'N');
-	}
+        } else if (is_catch(x)) {
+            // Used for undefined record default values
+            erts_putc(to, to_arg, 'U');
+        }
+
     }
 }
 
@@ -547,9 +553,6 @@ heap_dump(fmtfn_t to, void *to_arg, Eterm x)
 		erts_putc(to, to_arg, '|');
 		dump_element(to, to_arg, ptr[1]);
 		erts_putc(to, to_arg, '\n');
-		if (is_immed(ptr[1])) {
-		    ptr[1] = make_small(0);
-		}
 		x = ptr[0];
 		ptr[0] = (Eterm) next;
 		next = ptr + 1;
@@ -571,9 +574,6 @@ heap_dump(fmtfn_t to, void *to_arg, Eterm x)
 		    erts_print(to, to_arg, "t" ETERM_FMT ":", arity);
 		    for (i = 1; i <= arity; i++) {
 			dump_element(to, to_arg, ptr[i]);
-			if (is_immed(ptr[i])) {
-			    ptr[i] = make_small(0);
-			}
 			if (i < arity) {
 			    erts_putc(to, to_arg, ',');
 			}
@@ -642,9 +642,6 @@ heap_dump(fmtfn_t to, void *to_arg, Eterm x)
                         erts_putc(to, to_arg, ':');
                         for (i = 0; i < map_size; i++) {
                             dump_element(to, to_arg, values[i]);
-                            if (is_immed(values[i])) {
-                                values[i] = make_small(0);
-                            }
                             if (i < map_size-1) {
                                 erts_putc(to, to_arg, ',');
                             }
@@ -683,9 +680,6 @@ heap_dump(fmtfn_t to, void *to_arg, Eterm x)
                         *ptr = OUR_NIL;
                         for (i = 0; i < sz; i++) {
                             dump_element(to, to_arg, nodes[i]);
-                            if (is_immed(nodes[i])) {
-                                nodes[i] = make_small(0);
-                            }
                             if (i < sz-1) {
                                 erts_putc(to, to_arg, ',');
                             }
@@ -696,6 +690,19 @@ heap_dump(fmtfn_t to, void *to_arg, Eterm x)
                         next = &nodes[sz-1];
                         continue;
                     }
+                } else if (is_record_header(hdr)) {
+                    ErtsRecordInstance *instance = (ErtsRecordInstance*) ptr;
+                    const Uint field_count = RECORD_INST_FIELD_COUNT(instance);
+
+                    dump_native_record(to, to_arg, instance);
+
+                    *ptr = OUR_NIL;
+                    x = instance->record_definition;
+                    if (field_count) {
+                        instance->record_definition = (Eterm)next;
+                        next = &(instance->values[field_count-1]);
+                    }
+                    continue;
 		} else {
 		    /*
 		     * All other we dump in the external term format.
@@ -711,6 +718,23 @@ heap_dump(fmtfn_t to, void *to_arg, Eterm x)
 	next--;
     }
     UnUseTmpHeapNoproc(1);
+}
+
+static void dump_native_record(fmtfn_t to, void *to_arg,
+                               const ErtsRecordInstance *instance)
+{
+    Uint field_count = RECORD_INST_FIELD_COUNT(instance);
+    
+    erts_print(to, to_arg, "Rn" ETERM_FMT ":", field_count);
+    dump_element(to, to_arg, instance->record_definition);
+    erts_putc(to, to_arg, ':');
+    for (Uint i = 0; i < field_count; i++) {
+        if (i > 0) {
+            erts_putc(to, to_arg, ',');
+        }
+        dump_element(to, to_arg, instance->values[i]);
+    }
+    erts_putc(to, to_arg, '\n');
 }
 
 static void
@@ -1014,6 +1038,8 @@ dump_module_literals(fmtfn_t to, void *to_arg, ErtsLiteralArea* lit_area)
                     }
                     erts_putc(to, to_arg, '\n');
                 }
+            } else if (is_record_header(w)) {
+                dump_native_record(to, to_arg, (ErtsRecordInstance*) htop);
             } else {
                 /* Dump everything else in the external format */
                 dump_externally(to, to_arg, term);
