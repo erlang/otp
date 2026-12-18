@@ -623,9 +623,15 @@ send(S, HdrAndData, OptList, Mref) ->
                     {error,closed}
             end
     catch error: _ ->
-	    ?DBG_FORMAT("prim_inet:send() -> {error,einval}~n", []),
             demonitor(Mref, [flush]),
-            {error,einval}
+            case erlang:port_info(S, connected) of
+                undefined ->
+                    ?DBG_FORMAT("prim_inet:send() -> {error,closed}~n", []),
+                    {error,closed};
+                _ ->
+                    ?DBG_FORMAT("prim_inet:send() -> {error,einval}~n", []),
+                    {error,einval}
+            end
     end.
 
 %%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%
