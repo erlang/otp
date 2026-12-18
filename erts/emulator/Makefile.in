@@ -761,7 +761,7 @@ else
 ## We cannot build a 'yielding_c_fun' that can be executed since we are
 ## cross compiling. A working bootstrap system of valid version *should*
 ## be in the path. Find 'yielding_c_fun' in the bootstrap system...
-YCF_EXECUTABLE_PATH=`utils/find_cross_ycf`
+YCF_EXECUTABLE_PATH = $(or $(shell utils/find_cross_ycf),$(error No yielding_c_fun found for cross compilation))
 endif
 
 $(DB_INSERT_LIST_OUTPUT): beam/erl_db.c $(ERTS_LIB)
