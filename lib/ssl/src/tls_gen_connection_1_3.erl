@@ -430,6 +430,10 @@ init_max_early_data_size(client) ->
 init_max_early_data_size(server) ->
     ssl_config:get_max_early_data_size().
 
+internal_active_n(#{ktls := true}, {'$socket', _}) ->
+    %% The socket NIF has no packet ssl_tls mode. Records are split in
+    %% Erlang and ktls_handover refuses a partial record.
+    1;
 internal_active_n(#{ktls := true}, Socket) ->
     inet:setopts(Socket, [{packet, ssl_tls}]),
     1;

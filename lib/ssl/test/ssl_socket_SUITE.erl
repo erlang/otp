@@ -27,6 +27,8 @@
 -include("ssl_test_lib.hrl").
 -include_lib("common_test/include/ct.hrl").
 -include_lib("public_key/include/public_key.hrl").
+-include_lib("ssl/src/ssl_api.hrl").
+-include_lib("ssl/src/ssl_record.hrl").
 
 %% Callback functions
 -export([all/0,
@@ -68,7 +70,13 @@
          watermark_options_upgrade/0,
          watermark_options_upgrade/1,
          send_after_close_returns_closed/0,
-         send_after_close_returns_closed/1
+         send_after_close_returns_closed/1,
+         ktls_handover/0,
+         ktls_handover/1,
+         ktls_handover_user_data/0,
+         ktls_handover_user_data/1,
+         ktls_handover_pending_record/0,
+         ktls_handover_pending_record/1
         ]).
 
 %% Apply export
@@ -90,7 +98,8 @@ all() ->
     [
      {group, tls},
      {group, dtls},
-     {group, transport_socket}
+     {group, transport_socket},
+     {group, ktls}
     ].
 
 groups() ->
@@ -98,7 +107,8 @@ groups() ->
      {tls,[], socket_tests() ++ raw_inet_opt() ++ shared_opts_tests()},
      {dtls,[], socket_tests()},
      {transport_socket, [], socket_tests() ++ raw_inet_opt() ++ shared_opts_tests()
-      ++ emulated_watermark_tests()}
+      ++ emulated_watermark_tests()},
+     {ktls, [], ktls_tests()}
     ].
 
 socket_tests() ->
@@ -135,6 +145,12 @@ emulated_watermark_tests() ->
      watermark_options_upgrade
     ].
 
+ktls_tests() ->
+    [
+     ktls_handover,
+     ktls_handover_user_data,
+     ktls_handover_pending_record
+    ].
 
 init_per_suite(Config0) ->
     catch application:stop(crypto),
@@ -156,7 +172,10 @@ init_per_group(dtls, Config) ->
 init_per_group(tls, Config) ->
     [{group_opts, [{protocol, tls}]} | proplists:delete(group_opts, Config)];
 init_per_group(transport_socket, Config) ->
-    [{group_opts, [{protocol, tls}, {cb_info, tls_socket_tcp:cb_info()}]}| Config].
+    [{group_opts, [{protocol, tls}, {cb_info, tls_socket_tcp:cb_info()}]}| Config];
+init_per_group(ktls, Config) ->
+    [{group_opts, [{protocol, tls}, {cb_info, tls_socket_tcp:cb_info()}]} |
+     proplists:delete(group_opts, Config)].
 
 end_per_group(_GroupName, Config) ->
     Config.
@@ -168,6 +187,14 @@ init_per_testcase(raw_inet_option, Config) ->
             Config;
         _ ->
             {skip, "Raw options are platform-specific"}
+    end;
+init_per_testcase(ktls_handover, Config) ->
+    ct:timetrap(?TIMEOUT),
+    case ktls_available() of
+        true ->
+            Config;
+        false ->
+            {skip, "kTLS is not available"}
     end;
 init_per_testcase(_TestCase, Config) ->
     ct:timetrap(?TIMEOUT),
@@ -654,6 +681,46 @@ send_after_close_returns_closed(Config) when is_list(Config) ->
     ok = ssl:close(Client).
 
 %%--------------------------------------------------------------------
+ktls_handover() ->
+    [{doc,"Hand over socket NIF sockets to kTLS and exchange data in the kernel"}].
+
+ktls_handover(Config) when is_list(Config) ->
+    {Server, Client} = connected_pair(Config, ktls_opts()),
+    ServerSocket = set_ktls(Server),
+    ClientSocket = set_ktls(Client),
+    ok = socket:send(ClientSocket, <<"client">>),
+    {ok, <<"client">>} = socket:recv(ServerSocket, 6, 5000),
+    ok = socket:send(ServerSocket, <<"server">>),
+    {ok, <<"server">>} = socket:recv(ClientSocket, 6, 5000),
+    ok = socket:close(ServerSocket),
+    ok = socket:close(ClientSocket).
+
+%%--------------------------------------------------------------------
+ktls_handover_user_data() ->
+    [{doc,"ktls_handover returns application data that was read and decrypted "
+      "with the end of the handshake"}].
+
+ktls_handover_user_data(Config) when is_list(Config) ->
+    {{ok, #{socket := Socket, user_data := <<"early">>}}, _} =
+        ktls_handover_after_finished(Config, whole),
+    ok = socket:close(Socket).
+
+%%--------------------------------------------------------------------
+ktls_handover_pending_record() ->
+    [{doc,"ktls_handover refuses to hand over a socket from which part of a "
+      "record was read, and stops the connection"}].
+
+ktls_handover_pending_record(Config) when is_list(Config) ->
+    {{error, ktls_pending_record}, Pid} =
+        ktls_handover_after_finished(Config, half),
+    Ref = monitor(process, Pid),
+    receive
+        {'DOWN', Ref, process, Pid, _} -> ok
+    after 5000 ->
+            ct:fail(connection_not_stopped)
+    end.
+
+%%--------------------------------------------------------------------
 %% Both ends of a TLS connection, owned by the calling process, passive and
 %% in binary mode.
 connected_pair(Config) ->
@@ -710,3 +777,107 @@ upgraded_pair(Config, ExtraOpts) ->
              end,
     ok = socket:close(Listen),
     {Server, Client}.
+
+ktls_opts() ->
+    [{ktls, true}, {versions, ['tlsv1.3']},
+     {ciphers, [#{key_exchange => any, cipher => aes_256_gcm,
+                  mac => aead, prf => sha384}]}].
+
+ktls_available() ->
+    {ok, Listen} = gen_tcp:listen(0, [{active, false}]),
+    {ok, Port} = inet:port(Listen),
+    {ok, Client} = gen_tcp:connect({127,0,0,1}, Port, [{active, false}]),
+    {ok, Server} = gen_tcp:accept(Listen),
+    try
+        maybe
+            {ok, OS} ?= ssl_test_lib:ktls_os(),
+            ok ?= ssl_test_lib:ktls_set_ulp(Client, OS),
+            ok ?= ssl_test_lib:ktls_set_cipher(Client, OS, tx, 11)
+        end
+    of
+        ok -> true;
+        _ -> false
+    after
+        _ = gen_tcp:close(Server),
+        _ = gen_tcp:close(Client),
+        _ = gen_tcp:close(Listen)
+    end.
+
+set_ktls(#sslsocket{connection_handler = Pid}) ->
+    {ok, #{socket := Socket, user_data := <<>>} = Info} =
+        ssl_gen_statem:ktls_handover(Pid),
+    ok = inet_tls_dist:set_ktls(
+           Info#{setopt_fun => fun socket:setopt_native/3,
+                 getopt_fun => fun socket:getopt_native/3}),
+    Socket.
+
+%% A kTLS server behind a relay that holds back the client Finished and
+%% writes it together with all or half of the first application data
+%% record, so the server reads past the end of the handshake.
+ktls_handover_after_finished(Config, Cut) ->
+    ClientOpts = ssl_test_lib:ssl_options(client_rsa_opts, Config),
+    ServerOpts = ssl_test_lib:ssl_options(server_rsa_opts, Config),
+    {_ClientNode, _ServerNode, Hostname} = ssl_test_lib:run_where(Config),
+    Common = [{versions, ['tlsv1.3']}, {active, false}, {mode, binary}],
+    {ok, Listen} = ssl:listen(0, [{cb_info, tls_socket_tcp:cb_info()}, {ktls, true} |
+                                  Common ++ ServerOpts]),
+    {ok, {_, Port}} = ssl:sockname(Listen),
+    {ok, RelayListen} = gen_tcp:listen(0, [binary, {active, false}]),
+    {ok, RelayPort} = inet:port(RelayListen),
+    Relay = spawn_link(fun() -> ktls_relay(RelayListen, Port, Cut) end),
+    Self = self(),
+    Client = spawn_link(
+               fun() ->
+                       {ok, C} = ssl:connect(Hostname, RelayPort,
+                                             Common ++ ClientOpts, 10000),
+                       ok = ssl:send(C, <<"early">>),
+                       Self ! client_sent,
+                       receive stop -> ok end
+               end),
+    {ok, Accepted} = ssl:transport_accept(Listen, 10000),
+    {ok, #sslsocket{connection_handler = Pid}} = ssl:handshake(Accepted, 10000),
+    receive client_sent -> ok end,
+    Result = ssl_gen_statem:ktls_handover(Pid),
+    [begin unlink(P), exit(P, kill) end || P <- [Relay, Client]],
+    ok = ssl:close(Listen),
+    ok = gen_tcp:close(RelayListen),
+    {Result, Pid}.
+
+ktls_relay(Listen, Port, Cut) ->
+    {ok, Client} = gen_tcp:accept(Listen),
+    {ok, Server} = gen_tcp:connect({127,0,0,1}, Port,
+                                   [binary, {active, false}, {nodelay, true}]),
+    _ = spawn_link(fun() -> ktls_relay_pump(Server, Client) end),
+    ktls_relay_hold(Client, Server, <<>>, undefined, Cut).
+
+ktls_relay_pump(From, To) ->
+    case gen_tcp:recv(From, 0) of
+        {ok, Data} ->
+            ok = gen_tcp:send(To, Data),
+            ktls_relay_pump(From, To);
+        {error, _} ->
+            ok
+    end.
+
+ktls_relay_hold(Client, Server,
+                <<Type, _:16, Len:16, _:Len/binary, Rest/binary>> = Buffer,
+                Finished, Cut) ->
+    Size = 5 + Len,
+    <<Record:Size/binary, _/binary>> = Buffer,
+    case {Type, Finished} of
+        {?APPLICATION_DATA, undefined} ->
+            ktls_relay_hold(Client, Server, Rest, Record, Cut);
+        {?APPLICATION_DATA, _} ->
+            Data = case Cut of
+                       whole -> Record;
+                       half -> binary:part(Record, 0, Size div 2)
+                   end,
+            ok = gen_tcp:send(Server, [Finished, Data]),
+            receive stop -> ok end;
+        _ ->
+            ok = gen_tcp:send(Server, Record),
+            ktls_relay_hold(Client, Server, Rest, Finished, Cut)
+    end;
+ktls_relay_hold(Client, Server, Buffer, Finished, Cut) ->
+    {ok, Data} = gen_tcp:recv(Client, 0),
+    ktls_relay_hold(Client, Server, <<Buffer/binary, Data/binary>>, Finished, Cut).
