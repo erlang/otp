@@ -68,7 +68,8 @@ when creating tar files, and path names are assumed to be encoded in UTF-8 when
 extracting tar files.
 
 If `file:native_name_encoding/0` returns `latin1`, no translation of path names
-is done.
+is done. With option `{name_encoding,utf8}`, `extract/2` writes path names
+encoded in UTF-8 with both file name encodings.
 
 Unicode metadata stored in PAX headers is preserved
 
@@ -321,6 +322,13 @@ The following options modify the defaults for the extraction as follows:
   fails with `{error, too_big}`. When extracting a compressed binary archive,
   the decompressed binary is also subject to this limit. Defaults to `infinity`
   (no limit).
+
+- **`{name_encoding,utf8}`** - Writes the names of extracted files and the
+  targets of symbolic links encoded in UTF-8, whatever
+  `file:native_name_encoding/0` returns. By default the names are encoded the
+  way `m:file` encodes a file name given as a string, so with the `latin1`
+  file name encoding a character above 255 cannot be written and other
+  characters are written as one byte each.
 
 > #### Warning {: .warning }
 >
@@ -2158,19 +2166,27 @@ write_extracted_element(#tar_header{name=Name0}=Header, Bin, Opts) ->
 
 make_safe_path([$/|Path], Opts) ->
     make_safe_path(Path, Opts);
-make_safe_path(Path0, #read_opts{cwd=Cwd}) ->
-    case filelib:safe_relative_path(Path0, Cwd) of
+make_safe_path(Path0, #read_opts{cwd=Cwd}=Opts) ->
+    case filelib:safe_relative_path(encode_name(Path0, Opts), Cwd) of
         unsafe -> throw({error,{Path0,unsafe_path}});
         Path -> filename:absname(Path, Cwd)
     end.
 
-safe_link_name(#tar_header{name=Name,linkname=Path0},#read_opts{cwd=Cwd} ) ->
-    ParentDir = filename:dirname(Name),
-    ResolvedTarget = filename:join(ParentDir, Path0),
+safe_link_name(#tar_header{name=Name,linkname=Path0},#read_opts{cwd=Cwd}=Opts) ->
+    Path1 = encode_name(Path0, Opts),
+    ParentDir = filename:dirname(encode_name(Name, Opts)),
+    ResolvedTarget = filename:join(ParentDir, Path1),
     case filelib:safe_relative_path(ResolvedTarget, Cwd) of
         unsafe -> throw({error,{Path0,unsafe_symlink}});
-        _Path -> Path0
+        _Path -> Path1
     end.
+
+%% A binary file name is passed to the file system as it is, with both
+%% file name encodings.
+encode_name(Name, #read_opts{name_encoding=utf8}) ->
+    unicode:characters_to_binary(Name);
+encode_name(Name, #read_opts{name_encoding=native}) ->
+    Name.
 
 create_regular(Name, NameInArchive, Bin, Opts) ->
     case write_extracted_file(Name, Bin, Opts) of
@@ -2466,6 +2482,8 @@ extract_opts([{chunks,N}|Rest], Opts) ->
     extract_opts(Rest, Opts#read_opts{chunk_size=N});
 extract_opts([{max_size,N}|Rest], Opts) ->
     extract_opts(Rest, Opts#read_opts{max_size=N});
+extract_opts([{name_encoding,utf8}|Rest], Opts) ->
+    extract_opts(Rest, Opts#read_opts{name_encoding=utf8});
 extract_opts([Other|Rest], Opts) ->
     extract_opts(Rest, read_opts([Other], Opts));
 extract_opts([], Opts) ->
