@@ -23,6 +23,29 @@ limitations under the License.
 
 This document describes the changes made to the ERTS application.
 
+## Erts 17.1.4
+
+### Fixed Bugs and Malfunctions
+
+- The order of checking `packet_size` and `line_length` was accidentally altered in OTP-20583, SHA 5857c1940, so lines violating both limits got through as truncated instead of being rejected.
+  
+  This bug has been fixed.
+  
+  The `inet_backend=socket` has been fixed to handle the `buffer` size option as `line_length`, like `inet_backend=inet` does.
+  
+  When a receive packet parsing  `emsgsize` error happens, the `inet_backend=socket` has been fixed to close the socket, like `inet_backend=inet` does.
+
+  Own Id: OTP-20626 Aux Id: OTP-20583, [GH-12394], [PR-12294]
+
+- Fixed a bug where sub-binaries extracted literals were not properly copied when sharing-preserving was enabled, either through the configure flag or in `persistent_term:put/2`.
+
+  Own Id: OTP-20641 Aux Id: [GH-12432], [PR-12434]
+
+[GH-12394]: https://github.com/erlang/otp/issues/12394
+[PR-12294]: https://github.com/erlang/otp/pull/12294
+[GH-12432]: https://github.com/erlang/otp/issues/12432
+[PR-12434]: https://github.com/erlang/otp/pull/12434
+
 ## Erts 17.1.3
 
 ### Fixed Bugs and Malfunctions

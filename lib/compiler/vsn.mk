@@ -1,4 +1,4 @@
-COMPILER_VSN = 10.0.9
+COMPILER_VSN = 10.0.10
 
 # %CopyrightBegin%
 #

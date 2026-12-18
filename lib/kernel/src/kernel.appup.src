@@ -66,7 +66,8 @@
   {<<"^11\\.0\\.1(?:\\.[0-9]+)*$">>,[restart_new_emulator]},
   {<<"^11\\.0\\.2(?:\\.[0-9]+)*$">>,[restart_new_emulator]},
   {<<"^11\\.0\\.3(?:\\.[0-9]+)*$">>,[restart_new_emulator]},
-  {<<"^11\\.0\\.4(?:\\.[0-9]+)*$">>,[restart_new_emulator]}],
+  {<<"^11\\.0\\.4(?:\\.[0-9]+)*$">>,[restart_new_emulator]},
+  {<<"^11\\.0\\.5(?:\\.[0-9]+)*$">>,[restart_new_emulator]}],
  [{<<"^10\\.0$">>,[restart_new_emulator]},
   {<<"^10\\.0\\.0(?:\\.[0-9]+)+$">>,[restart_new_emulator]},
   {<<"^10\\.0\\.1(?:\\.[0-9]+)*$">>,[restart_new_emulator]},
@@ -103,4 +104,5 @@
   {<<"^11\\.0\\.1(?:\\.[0-9]+)*$">>,[restart_new_emulator]},
   {<<"^11\\.0\\.2(?:\\.[0-9]+)*$">>,[restart_new_emulator]},
   {<<"^11\\.0\\.3(?:\\.[0-9]+)*$">>,[restart_new_emulator]},
-  {<<"^11\\.0\\.4(?:\\.[0-9]+)*$">>,[restart_new_emulator]}]}.
+  {<<"^11\\.0\\.4(?:\\.[0-9]+)*$">>,[restart_new_emulator]},
+  {<<"^11\\.0\\.5(?:\\.[0-9]+)*$">>,[restart_new_emulator]}]}.

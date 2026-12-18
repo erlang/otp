@@ -23,6 +23,16 @@ limitations under the License.
 
 This document describes the changes made to the Compiler application.
 
+## Compiler 10.0.10
+
+### Fixed Bugs and Malfunctions
+
+- Previously, if a tuple record had 255 or more fields, an optimization pass in compiler's `sys_core_fold` would crash. Now, we give up optimization to avoid crash when a data constructor has 255 or more fields.
+
+  Own Id: OTP-20616 Aux Id: [PR-12359], ERIERL-1389
+
+[PR-12359]: https://github.com/erlang/otp/pull/12359
+
 ## Compiler 10.0.9
 
 ### Fixed Bugs and Malfunctions

@@ -21,6 +21,18 @@ limitations under the License.
 -->
 # SSH Release Notes
 
+## Ssh 6.1.1
+
+### Improvements and New Features
+
+- The new `ssh_sftpd:subsystem_spec/1` option `follow_symlinks_outside_root` makes an SFTP daemon with the `root` option follow symlinks inside the root that point outside it. By default such symlinks are not followed. The option is temporary and will be removed in a future release. See [SFTP symlink risks](hardening.md#sftp-symlink-risks) in the Hardening guide before enabling it.
+  
+  In paths handled by an SFTP daemon with the `root` option, `.` or `..` after a path component that is not a directory now makes the operation fail, as in POSIX. Without the `root` option, this applies to `SSH_FXP_REALPATH` only.
+
+  Own Id: OTP-20643 Aux Id: [PR-12442], ERIERL-1393
+
+[PR-12442]: https://github.com/erlang/otp/pull/12442
+
 ## Ssh 6.1
 
 ### Fixed Bugs and Malfunctions
