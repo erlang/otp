@@ -74,6 +74,187 @@
 #include <limits.h>
 #include <stddef.h> /* offsetof */
 
+#ifdef USE_SIMD_BIGINT
+#if defined(__x86_64__) || defined(__i386__)
+#include <cpuid.h>
+#include <immintrin.h>
+#elif defined(__aarch64__) || defined(__arm__)
+#include <arm_neon.h>
+#ifdef __linux__
+#include <sys/auxv.h>
+#include <asm/hwcap.h>
+#endif
+#endif
+#endif
+
+/* ========================================================================
+   SIMD Bigint Implementation (transparent, internal to erl_nif.c)
+   ======================================================================== */
+
+#ifdef USE_SIMD_BIGINT
+
+typedef struct {
+    int has_sse2;
+    int has_avx2;
+    int has_neon;
+} SIMDCapabilities;
+
+static SIMDCapabilities erl_nif_simd_caps = {0};
+
+static inline int erl_nif_init_simd_caps(void) {
+#if defined(__x86_64__) || defined(__i386__)
+    unsigned int eax, ebx, ecx, edx;
+
+    if (__get_cpuid(1, &eax, &ebx, &ecx, &edx)) {
+        erl_nif_simd_caps.has_sse2 = (edx >> 26) & 1;
+        erl_nif_simd_caps.has_avx2 = (ecx >> 28) & 1;
+    }
+
+    if (__get_cpuid(7, &eax, &ebx, &ecx, &edx)) {
+        erl_nif_simd_caps.has_avx2 = (ebx >> 5) & 1;
+    }
+
+#elif defined(__aarch64__) || defined(__arm__)
+    /* ARM: Check for NEON support */
+    #ifdef __linux__
+    unsigned long hwcap = getauxval(AT_HWCAP);
+    #ifdef HWCAP_NEON
+    erl_nif_simd_caps.has_neon = (hwcap & HWCAP_NEON) != 0;
+    #endif
+    #ifdef HWCAP_ASIMD  /* ARMv8 SIMD (NEON for 64-bit) */
+    erl_nif_simd_caps.has_neon = (hwcap & HWCAP_ASIMD) != 0;
+    #endif
+    #else
+    /* Fallback: assume NEON is available on ARM (most modern systems) */
+    erl_nif_simd_caps.has_neon = 1;
+    #endif
+
+#endif
+
+    return 1;
+}
+
+/* Initialize SIMD capabilities at module load time */
+static const int erl_nif_simd_caps_initialized = erl_nif_init_simd_caps();
+
+#ifdef HAVE_AVX2
+
+static int erl_nif_find_leading_nonzero_avx2(UWord val,
+                                              unsigned char* buf,
+                                              size_t buf_size) {
+    if (val == 0) {
+        return 0;
+    }
+
+    int leading_zeros = __builtin_clzll(val);
+    int start_byte = leading_zeros / 8;
+    int num_bytes = 8 - start_byte;
+
+    if (num_bytes > (int)buf_size) {
+        num_bytes = buf_size;
+    }
+
+    for (int i = 0; i < num_bytes; i++) {
+        buf[i] = (val >> (8 * (7 - start_byte - i))) & 0xFF;
+    }
+
+    return num_bytes;
+}
+
+#endif /* HAVE_AVX2 */
+
+#ifdef HAVE_NEON
+
+static int erl_nif_find_leading_nonzero_neon(UWord val,
+                                              unsigned char* buf,
+                                              size_t buf_size) {
+    if (val == 0) {
+        return 0;
+    }
+
+    int leading_zeros = __builtin_clzll(val);
+    int start_byte = leading_zeros / 8;
+    int num_bytes = 8 - start_byte;
+
+    if (num_bytes > (int)buf_size) {
+        num_bytes = buf_size;
+    }
+
+    for (int i = 0; i < num_bytes; i++) {
+        buf[i] = (val >> (8 * (7 - start_byte - i))) & 0xFF;
+    }
+
+    return num_bytes;
+}
+
+#endif /* HAVE_NEON */
+
+static int erl_nif_find_leading_nonzero_scalar(UWord val,
+                                                unsigned char* buf,
+                                                size_t buf_size) {
+    if (val == 0) {
+        return 0;
+    }
+
+    int idx = 0;
+    int found_nonzero = 0;
+
+    for (int i = 7; i >= 0 && idx < (int)buf_size; i--) {
+        unsigned char byte = (val >> (i * 8)) & 0xFF;
+        if (byte != 0 || found_nonzero) {
+            buf[idx++] = byte;
+            found_nonzero = 1;
+        }
+    }
+    return idx;
+}
+
+static int erl_nif_find_leading_nonzero(UWord val,
+                                         unsigned char* buf,
+                                         size_t buf_size) {
+    (void)erl_nif_simd_caps_initialized;  /* Ensure initialization is used */
+
+#ifdef HAVE_AVX2
+    if (erl_nif_simd_caps.has_avx2) {
+        return erl_nif_find_leading_nonzero_avx2(val, buf, buf_size);
+    }
+#endif
+
+#ifdef HAVE_NEON
+    if (erl_nif_simd_caps.has_neon) {
+        return erl_nif_find_leading_nonzero_neon(val, buf, buf_size);
+    }
+#endif
+
+    return erl_nif_find_leading_nonzero_scalar(val, buf, buf_size);
+}
+
+#else  /* !USE_SIMD_BIGINT */
+
+static int erl_nif_find_leading_nonzero(UWord val,
+                                         unsigned char* buf,
+                                         size_t buf_size) {
+    int idx = 0;
+    int found_nonzero = 0;
+    int i;
+    unsigned char byte;
+
+    if (val == 0) {
+        return 0;
+    }
+
+    for (i = 7; i >= 0 && idx < (int)buf_size; i--) {
+        byte = (val >> (i * 8)) & 0xFF;
+        if (byte != 0 || found_nonzero) {
+            buf[idx++] = byte;
+            found_nonzero = 1;
+        }
+    }
+    return idx;
+}
+
+#endif /* USE_SIMD_BIGINT */
+
 #define ERTS_NIF_HALT_INFO_FLAG_BLOCK               (1 << 0)
 #define ERTS_NIF_HALT_INFO_FLAG_HALTING             (1 << 1)
 #define ERTS_NIF_HALT_INFO_FLAG_WAITING             (1 << 2)
@@ -4428,6 +4609,190 @@ int enif_ioq_peek_head(ErlNifEnv *env, ErlNifIOQueue *q, size_t *size, ERL_NIF_T
 SysIOVec *enif_ioq_peek(ErlNifIOQueue *q, int *iovlen)
 {
     return erts_ioq_peekq(q, iovlen);
+}
+
+/***************************************************************************
+ **                       Bigint Encode/Decode API                        **
+ ***************************************************************************/
+
+int enif_inspect_bigint(ErlNifEnv* env, ERL_NIF_TERM term,
+                        int* sign, unsigned char* buffer, size_t buffer_size)
+{
+  SWord small_val;
+  UWord val;
+  int idx;
+  Eterm* bigp;
+  Eterm header;
+  Eterm* digit_start;
+  size_t num_digits;
+  size_t bytes_needed;
+  int is_neg;
+  unsigned char small_buffer[16];
+  int is_zero;
+
+  /* Check for small integer */
+  if (is_small(term)) {
+    small_val = signed_val(term);
+    is_zero = (small_val == 0);
+
+    if (is_zero) {
+      *sign = 0;
+      bytes_needed = 1;
+    } else {
+      if (small_val < 0) {
+        *sign = -1;
+        small_val = -small_val;
+      } else {
+        *sign = 1;
+      }
+
+      val = (UWord)small_val;
+      idx = erl_nif_find_leading_nonzero(val, small_buffer, sizeof(small_buffer));
+      bytes_needed = idx;
+    }
+
+    if (bytes_needed <= buffer_size && buffer_size > 0) {
+      if (is_zero) {
+        buffer[0] = 0;
+      } else if (bytes_needed > 0) {
+        memcpy(buffer, small_buffer, bytes_needed);
+      }
+    }
+
+    return (int)bytes_needed;
+  }
+
+  /* Check for big integer (boxed) */
+  if (is_big(term)) {
+    bigp = big_val(term);
+    header = *bigp;
+    digit_start = bigp + 1;
+    num_digits = big_arity(header);
+    is_neg = bignum_header_is_neg(header);
+    bytes_needed = num_digits * sizeof(ErtsDigit);
+
+    *sign = is_neg ? -1 : 1;
+
+    if (bytes_needed <= buffer_size && buffer_size > 0) {
+      memcpy(buffer, (unsigned char*)digit_start, bytes_needed);
+    }
+
+    return (int)bytes_needed;
+  }
+
+  return 0;  /* Not an integer */
+}
+
+int enif_get_bigint_binary(ErlNifEnv* env, ERL_NIF_TERM term,
+                           int* sign, ErlNifBinary* bin)
+{
+  int bytes_needed;
+  int result;
+
+  /* First call with buffer_size=0 to get the needed size */
+  bytes_needed = enif_inspect_bigint(env, term, sign, NULL, 0);
+  if (bytes_needed == 0) {
+    /* Not an integer */
+    return 0;
+  }
+
+  /* Allocate binary with the needed size */
+  if (!enif_alloc_binary(bytes_needed, bin)) {
+    return 0;
+  }
+
+  /* Second call with allocated buffer to fill it */
+  result = enif_inspect_bigint(env, term, sign, bin->data, bytes_needed);
+  if (result != bytes_needed) {
+    enif_release_binary(bin);
+    return 0;
+  }
+
+  return 1;
+}
+
+ERL_NIF_TERM enif_make_bigint_binary(ErlNifEnv* env, int sign,
+                                      const ErlNifBinary* bin)
+{
+  size_t num_digits;
+  size_t heap_sz;
+  Eterm* hp;
+  Eterm* base_hp;
+  ErtsDigit* digits;
+  dsize_t digit_count = 0;
+  size_t i;
+  size_t digit_idx;
+  size_t byte_offset;
+  int is_neg;
+  SWord small_val;
+
+  if (bin->size == 0) {
+    return make_small(0);
+  }
+
+  /* Allocate heap for bigint (sized for maximum needed) */
+  num_digits = (bin->size + sizeof(ErtsDigit) - 1) / sizeof(ErtsDigit);
+  heap_sz = BIG_NEED_SIZE(num_digits);
+
+  hp = alloc_heap(env, heap_sz);
+  if (hp == NULL) {
+    return enif_make_badarg(env);
+  }
+
+  /* Convert from big-endian bytes to Erlang bigint format (little-endian digits) */
+  base_hp = hp;
+  digits = (ErtsDigit*)(hp + 1);
+
+  memset(digits, 0, num_digits * sizeof(ErtsDigit));
+
+  /* Process bytes from most significant to least significant */
+  for (i = 0; i < bin->size; i++) {
+    digit_idx = i / sizeof(ErtsDigit);
+    byte_offset = i % sizeof(ErtsDigit);
+    digits[digit_idx] |= ((ErtsDigit)bin->data[bin->size - 1 - i]) <<
+                         (byte_offset * 8);
+  }
+
+  /* Count significant digits (excluding leading zeros) */
+  for (i = 0; i < num_digits; i++) {
+    if (digits[i] != 0) {
+      digit_count = i + 1;
+    }
+  }
+
+  if (digit_count == 0) {
+    return make_small(0);
+  }
+
+  /* Check if fits in small integer
+   * Note: sign semantics are: positive (>0), zero (0), negative (<0)
+   * IS_USMALL expects: 0 for positive, non-zero for negative */
+  is_neg = (sign < 0) ? 1 : 0;
+  if (digit_count == 1 && IS_USMALL(is_neg, digits[0])) {
+    small_val = (SWord)digits[0];
+    if (is_neg) small_val = -small_val;
+    return make_small(small_val);
+  }
+
+  /* Create bigint header */
+  if (is_neg) {
+    *base_hp = make_neg_bignum_header(digit_count);
+  } else {
+    *base_hp = make_pos_bignum_header(digit_count);
+  }
+
+  return make_big(base_hp);
+}
+
+ERL_NIF_TERM enif_make_bigint_bytes(ErlNifEnv* env, int sign,
+                                     const unsigned char* bytes,
+                                     size_t num_bytes)
+{
+  ErlNifBinary bin;
+  bin.data = (unsigned char*)bytes;
+  bin.size = num_bytes;
+
+  return enif_make_bigint_binary(env, sign, &bin);
 }
 
 /***************************************************************************

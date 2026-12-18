@@ -63,9 +63,11 @@
 **            enif_make_new_atom_len, ERL_NIF_UTF8
 ** 2.18: 29.0 enif_term_size, enif_get_atom_cache_index,
 **            enif_max_atom_cache_index
+** 2.19: 31.0 enif_inspect_bigint, enif_get_bigint_binary,
+**            enif_make_bigint_binary, enif_make_bigint_bytes
 */
 #define ERL_NIF_MAJOR_VERSION 2
-#define ERL_NIF_MINOR_VERSION 18
+#define ERL_NIF_MINOR_VERSION 19
 
 /*
  * WHEN CHANGING INTERFACE VERSION, also replace erts version below with
