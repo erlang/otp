@@ -306,30 +306,36 @@ int packet_get_length(enum PacketParseType htype,
     case TCP_PB_LINE_LF: {
         /* TCP_PB_LINE_LF:  [Data ... Delimiter]  */
         const char* ptr2;
+        unsigned len;
         if ((ptr2 = sys_memchr(ptr, delimiter, n)) == NULL) {
-            if (trunc_len && n >= trunc_len) { /* buffer full */
-                DEBUGF((" => line buffer full (no NL)=%u\r\n", n));
-                plen = trunc_len;
-                goto done;
-            }
-            goto more;
+            len = n;
         }
         else {
-            unsigned len = (ptr2 - ptr);
-            if (len >= INT_MAX) {
-                DEBUGF((" => packet_size %u exceeded INT_MAX\r\n", n));
-                goto error;
-            }
-
-            if (trunc_len && len >= trunc_len) {
-                DEBUGF((" => truncated line=%u\r\n", trunc_len));
-                plen = trunc_len;
-                goto done;
-            }
-            plen = len + 1; /* including newline */
-            DEBUGF((" => nothing remain packet=%u\r\n", plen));
-            goto done;
+            n   = ptr2 - ptr;
+            len = n;
         }
+        if (len >= INT_MAX) {
+            DEBUGF((" => line=%u exceeded INT_MAX\r\n", len));
+            goto error;
+        }
+        else {
+            len++; /* Length including newline */
+        }
+        if (max_plen && len > max_plen) {
+            DEBUGF((" => line=%u exceeded %u (NL=%d)\r\n",
+                    len, max_plen, (ptr2 != NULL)));
+            goto error;
+        }
+        if (trunc_len && n >= trunc_len) {
+            DEBUGF((" => line=%u truncated %u (NL=%d)\r\n",
+                    len, trunc_len, (ptr2 != NULL)));
+            return trunc_len;
+        }
+        if (ptr2 == NULL) {
+            return 0; /* more */
+        }
+        DEBUGF((" => line=%u\r\n", len));
+        return len;
     }
 
     case TCP_PB_ASN1: {
