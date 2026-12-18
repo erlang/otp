@@ -86,6 +86,10 @@ badargs(Config) when is_list(Config) ->
     badarg = ?MASK_ERROR(binary:matches(<<>>,foobar)),
     badarg = ?MASK_ERROR(binary:matches(<<"abc">>,foobar,
                                         [{scope,{0,0}}])),
+    badarg = ?MASK_ERROR(binary:match(<<"abc">>,<<"b">>,
+                                      [{scope,{0,3}}|foobar])),
+    badarg = ?MASK_ERROR(binary:matches(<<"abc">>,<<"b">>,
+                                        [{scope,{0,3}}|foobar])),
     badarg = ?MASK_ERROR(binary:replace(<<>>,foobar,<<>>)),
     badarg = ?MASK_ERROR(binary:replace(<<"abc">>,foobar,<<>>,
                                         [{scope,{0,0}}])),
@@ -256,6 +260,11 @@ badargs(Config) when is_list(Config) ->
 
     badarg = ?MASK_ERROR(binary:split(<<>>,foobar)),
     badarg = ?MASK_ERROR(binary:split(<<"abc">>,foobar,[{scope,{0,0}}])),
+    badarg = ?MASK_ERROR(binary:split(<<"abc">>,<<"b">>,[global|foobar])),
+    badarg = ?MASK_ERROR(binary:split(<<"abc">>,<<"b">>,[trim|foobar])),
+    badarg = ?MASK_ERROR(binary:split(<<"abc">>,<<"b">>,[trim_all|foobar])),
+    badarg = ?MASK_ERROR(binary:split(<<"abc">>,<<"b">>,
+                                      [{scope,{0,3}}|foobar])),
 
     badarg = ?MASK_ERROR(binary:encode_hex("abc")),
     badarg = ?MASK_ERROR(binary:encode_hex(123)),
