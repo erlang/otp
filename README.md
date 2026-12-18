@@ -39,7 +39,11 @@ Learn more about the Erlang syntax of [modules](http://erlang.org/doc/reference_
 Erlang/OTP is available as pre-built binary packages by most OS package managers.
 
 ```sh
+# Debian/Ubuntu
 apt-get install erlang
+
+# openSUSE
+zypper install erlang
 ```
 
 ### Compiling from source

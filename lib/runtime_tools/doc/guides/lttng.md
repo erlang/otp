@@ -45,6 +45,12 @@ On Ubuntu this can be installed via `aptitude`:
 $ sudo aptitude install lttng-tools liblttng-ust-dev
 ```
 
+On openSUSE:
+
+```text
+$ sudo zypper install lttng-tools lttng-ust-devel
+```
+
 See [Installing LTTng](http://lttng.org/docs/#doc-installing-lttng) for more
 information on how to install LTTng on your system.
 
