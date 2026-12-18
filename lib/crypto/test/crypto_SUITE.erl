@@ -91,6 +91,8 @@
          hash/1,
          hash_xof/0,
          hash_xof/1,
+         hash_xof_non_xof/0,
+         hash_xof_non_xof/1,
          hash_info/0,
          hash_info/1,
          hmac/0,
@@ -268,6 +270,7 @@ all() ->
      info,
      cipher_info,
      hash_info,
+     hash_xof_non_xof,
      hash_equals,
      concurrent_access,
      pbkdf2_hmac,
@@ -2092,6 +2095,56 @@ hash_info(Config) when is_list(Config) ->
     {'EXIT',_} = (catch crypto:hash_info(not_a_hash)),
     lists:foreach(fun(H) -> crypto:hash_info(H) end,
         proplists:get_value(hashs, crypto:supports())).
+
+%%--------------------------------------------------------------------
+hash_xof_non_xof() ->
+    [{doc, "hash_xof/3 and hash_final_xof/2 must reject digests that are "
+      "not extendable-output functions (XOFs) instead of returning a "
+      "binary of the requested length"}].
+hash_xof_non_xof(Config) when is_list(Config) ->
+    Hashs = proplists:get_value(hashs, crypto:supports()),
+    Xofs = [shake128, shake256],
+    case {crypto:info_fips(), [H || H <- Xofs, lists:member(H, Hashs)]} of
+        {enabled, _} ->
+            {skip, "Not run in FIPS mode"};
+        {_, []} ->
+            {skip, "No XOF digest supported by the cryptolib"};
+        _ ->
+            NonXofs = Hashs -- Xofs,
+            Lengths = [8, 256, 1000, 8192],
+            Msg = <<"abc">>,
+            Results =
+                [{H, L, Api, non_xof_result(Fun)}
+                 || H <- NonXofs,
+                    L <- Lengths,
+                    {Api, Fun} <-
+                        [{hash_xof,
+                          fun() -> crypto:hash_xof(H, Msg, L) end},
+                         {hash_final_xof,
+                          fun() ->
+                                  S0 = crypto:hash_init(H),
+                                  S1 = crypto:hash_update(S0, Msg),
+                                  crypto:hash_final_xof(S1, L)
+                          end}]],
+            ct:log("Checked ~p non-XOF digests: ~p", [length(NonXofs), NonXofs]),
+            case [R || {_, _, _, Res} = R <- Results, Res =/= badarg] of
+                [] ->
+                    ok;
+                NotRejected ->
+                    ct:fail({non_xof_digest_not_rejected, NotRejected})
+            end
+    end.
+
+non_xof_result(Fun) ->
+    try Fun() of
+        Bin when is_binary(Bin) ->
+            {returned, byte_size(Bin)}
+    catch
+        error:{badarg, _, _} ->
+            badarg;
+        Class:Reason ->
+            {Class, Reason}
+    end.
 
 %%--------------------------------------------------------------------
 %% Internal functions ------------------------------------------------
