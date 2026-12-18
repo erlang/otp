@@ -701,6 +701,11 @@ struct ErtsSchedulerData_ {
     Uint dirty_no;  /* Scheduler number for dirty schedulers */
     int flxctr_slot_no; /* slot nr when a flxctr is used */
     struct enif_environment_t *current_nif;
+    struct {
+        erts_atomic32_t pending;
+        void (*func)(void *);
+        void *arg;
+    } dirty_sched_job;
     Process *dirty_shadow_process;
     Port *current_port;
     ErtsRunQueue *run_queue;
@@ -2137,6 +2142,9 @@ void erts_schedule_multi_misc_aux_work(int ignore_self,
 				       int max_tid,
 				       void (*func)(void *),
 				       void *arg);
+void erts_schedule_dirty_sched_job(ErtsSchedulerData *esdp,
+                                   void (*func)(void *),
+                                   void *arg);
 erts_aint32_t erts_set_aux_work_timeout(int, erts_aint32_t, int);
 void erts_aux_work_timeout_late_init(ErtsSchedulerData *esdp);
 void erts_sched_notify_check_cpu_bind(void);
