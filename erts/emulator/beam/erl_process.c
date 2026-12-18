@@ -8030,7 +8030,7 @@ suspend_scheduler(ErtsSchedulerData *esdp)
 	    schdlr_sspnd_resume_procs(sched_type, &resume);
 
 	    while (1) {
-		if (sched_type != ERTS_SCHED_NORMAL) {
+                if (sched_type != ERTS_SCHED_NORMAL) {
                     (void) execute_dirty_sched_job(esdp);
                     suspend_scheduler_sleep(esdp, 0, 0, 0);
                 }
