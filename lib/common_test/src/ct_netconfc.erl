@@ -1841,7 +1841,7 @@ versions(Opts) ->
 
 handle_capx(#state{hello_status = received, capabilities = Caps} = S) ->
     Remote = [V || ?NETCONF_BASE_CAP ++ X <- Caps,
-                   [V|_] <- [string:lexemes(X, "? \t\r\n")]],
+                   [V|_] <- [string:lexemes(X, [$?,$\s,$\t,$\r,$\n,[$\r,$\n]])]],
     Local = erase(?KEY(protocol_vsn)),
     case protocol_vsn(Local, Remote) of
         false when Remote == [] ->

@@ -94,7 +94,7 @@
     "sasl-2.5",
     "snmp-5.1.2",
     "ssh-4.0",
-    "stdlib-8.0",
+    "stdlib-@OTP-20598@",
     "syntax_tools-1.7",
     "tools-3.2",
     "xmerl-1.3.8"

@@ -630,7 +630,7 @@ failed_anal_msg(Reason, LogCache) ->
 %%
 format_log_cache(LogCache) ->
     Str = lists:append(lists:reverse(LogCache)),
-    lists:join("\n  ", string:lexemes(Str, "\n")).
+    lists:join("\n  ", string:lexemes(Str, [$\n, "\r\n"])).
 
 -spec store_warnings(#incremental_state{}, [raw_warning()]) -> #incremental_state{}.
 
