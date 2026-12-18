@@ -488,6 +488,71 @@ calling NIF API functions. Functions exist for the following functionality:
     such as process heap and process control block, is delayed until the dirty
     NIF has completed.
 
+## Inline API Functions for Type Checking
+
+For performance-critical code that frequently performs type checks, inline
+versions of type-checking functions are available starting from OTP 30.0. These
+inline functions are inlined directly at the call site by the C compiler,
+avoiding function call overhead and enabling better compiler optimizations.
+
+To use the inline API, define the `ERL_NIF_USE_INLINE_API` preprocessor macro
+before including `erl_nif.h`:
+
+```c
+#define ERL_NIF_USE_INLINE_API
+#include <erl_nif.h>
+
+static ERL_NIF_TERM process_list(ErlNifEnv* env, int argc, const ERL_NIF_TERM argv[])
+{
+    ERL_NIF_TERM list = argv[0];
+    int atom_count = 0;
+
+    // Type checks are now inlined for better performance
+    while (enif_is_list(list)) {
+        ERL_NIF_TERM head, tail;
+        if (!enif_get_list_cell(env, list, &head, &tail)) break;
+
+        if (enif_is_atom(head)) {
+            atom_count++;
+        }
+        list = tail;
+    }
+
+    return enif_make_int(env, atom_count);
+}
+```
+
+The following functions are available as inline versions:
+
+- [`enif_is_atom/2`](erl_nif.md#enif_is_atom)
+- [`enif_is_binary/2`](erl_nif.md#enif_is_binary)
+- [`enif_is_empty_list/2`](erl_nif.md#enif_is_empty_list)
+- [`enif_is_fun/2`](erl_nif.md#enif_is_fun)
+- [`enif_is_pid/2`](erl_nif.md#enif_is_pid)
+- [`enif_is_port/2`](erl_nif.md#enif_is_port)
+- [`enif_is_ref/2`](erl_nif.md#enif_is_ref)
+- [`enif_is_tuple/2`](erl_nif.md#enif_is_tuple)
+- [`enif_is_list/2`](erl_nif.md#enif_is_list)
+- [`enif_is_number/2`](erl_nif.md#enif_is_number)
+- [`enif_is_identical/2`](erl_nif.md#enif_is_identical)
+
+The inline versions have identical behavior to the regular API functions. If the
+inline API is not available on a particular platform, the regular external
+functions are used automatically, ensuring backward compatibility.
+
+> #### Note {: .info }
+>
+> Inline API functions require knowledge of Erlang's internal term representation.
+> When using inline API, NIFs must be recompiled if the Erlang/OTP version
+> changes (this typically happens only once per major version cycle). For long-term
+> compatibility, consider using the regular external API functions or compile-time
+> feature detection to conditionally use inline functions.
+
+Performance benefits are typically most noticeable in tight loops with repeated
+type checks, where the elimination of function call overhead combines with better
+compiler optimization opportunities such as dead code elimination and constant
+folding.
+
 ## Initialization
 
 - **`ERL_NIF_INIT(MODULE, ErlNifFunc funcs[], load, NULL, upgrade, unload)`**{: #ERL_NIF_INIT } -
@@ -1878,6 +1943,11 @@ int enif_is_atom(
 
 Returns `true` if `term` is an atom.
 
+> #### Note {: .info }
+>
+> An inline version of this function is available. See [Inline API Functions for
+> Type Checking](erl_nif.md#inline-api-functions-for-type-checking).
+
 Available since OTP R13B04
 
 ## enif_is_binary()
@@ -1889,6 +1959,11 @@ int enif_is_binary(
 ```
 
 Returns `true` if `term` is a binary.
+
+> #### Note {: .info }
+>
+> An inline version of this function is available. See [Inline API Functions for
+> Type Checking](erl_nif.md#inline-api-functions-for-type-checking).
 
 ## enif_is_current_process_alive()
 
@@ -1915,6 +1990,11 @@ int enif_is_empty_list(
 
 Returns `true` if `term` is an empty list.
 
+> #### Note {: .info }
+>
+> An inline version of this function is available. See [Inline API Functions for
+> Type Checking](erl_nif.md#inline-api-functions-for-type-checking).
+
 Available since OTP R13B04
 
 ## enif_is_exception()
@@ -1939,6 +2019,11 @@ int enif_is_fun(
 
 Returns `true` if `term` is a fun.
 
+> #### Note {: .info }
+>
+> An inline version of this function is available. See [Inline API Functions for
+> Type Checking](erl_nif.md#inline-api-functions-for-type-checking).
+
 Available since OTP R13B04
 
 ## enif_is_identical()
@@ -1952,6 +2037,11 @@ int enif_is_identical(
 Returns `true` if the two terms are identical. Corresponds to the Erlang
 operators `=:=` and `=/=`.
 
+> #### Note {: .info }
+>
+> An inline version of this function is available. See [Inline API Functions for
+> Type Checking](erl_nif.md#inline-api-functions-for-type-checking).
+
 Available since OTP R13B04
 
 ## enif_is_list()
@@ -1963,6 +2053,11 @@ int enif_is_list(
 ```
 
 Returns `true` if `term` is a list.
+
+> #### Note {: .info }
+>
+> An inline version of this function is available. See [Inline API Functions for
+> Type Checking](erl_nif.md#inline-api-functions-for-type-checking).
 
 Available since OTP R14B
 
@@ -1988,6 +2083,11 @@ int enif_is_number(
 
 Returns `true` if `term` is a number.
 
+> #### Note {: .info }
+>
+> An inline version of this function is available. See [Inline API Functions for
+> Type Checking](erl_nif.md#inline-api-functions-for-type-checking).
+
 Available since OTP R15B
 
 ## enif_is_pid()
@@ -1999,6 +2099,11 @@ int enif_is_pid(
 ```
 
 Returns `true` if `term` is a pid.
+
+> #### Note {: .info }
+>
+> An inline version of this function is available. See [Inline API Functions for
+> Type Checking](erl_nif.md#inline-api-functions-for-type-checking).
 
 Available since OTP R13B04
 
@@ -2023,6 +2128,11 @@ int enif_is_port(
 ```
 
 Returns `true` if `term` is a port.
+
+> #### Note {: .info }
+>
+> An inline version of this function is available. See [Inline API Functions for
+> Type Checking](erl_nif.md#inline-api-functions-for-type-checking).
 
 Available since OTP R13B04
 
@@ -2064,6 +2174,11 @@ int enif_is_ref(
 
 Returns `true` if `term` is a reference.
 
+> #### Note {: .info }
+>
+> An inline version of this function is available. See [Inline API Functions for
+> Type Checking](erl_nif.md#inline-api-functions-for-type-checking).
+
 Available since OTP R13B04
 
 ## enif_is_tuple()
@@ -2075,6 +2190,11 @@ int enif_is_tuple(
 ```
 
 Returns `true` if `term` is a tuple.
+
+> #### Note {: .info }
+>
+> An inline version of this function is available. See [Inline API Functions for
+> Type Checking](erl_nif.md#inline-api-functions-for-type-checking).
 
 Available since OTP R14B
 
