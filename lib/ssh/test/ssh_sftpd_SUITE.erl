@@ -71,7 +71,17 @@
          symlink_loop_root/1,
          link_count_root/1,
          outward_link_root/1,
-         unresolved_root/1
+         unresolved_root/1,
+         ops_root_follow/1,
+         follow_outside_root_confined/1,
+         follow_outside_root_bad_value/1,
+         follow_outside_root_files/1,
+         follow_outside_root_realpath/1,
+         follow_outside_root_readlink/1,
+         follow_outside_root_chains/1,
+         follow_outside_root_swapped_root/1,
+         outward_link_root_unchanged/1,
+         dot_after_file_root/1
         ]).
 
 -include_lib("common_test/include/ct.hrl").
@@ -143,7 +153,17 @@ all() ->
      symlink_loop_root,
      link_count_root,
      outward_link_root,
-     unresolved_root].
+     unresolved_root,
+     ops_root_follow,
+     follow_outside_root_confined,
+     follow_outside_root_bad_value,
+     follow_outside_root_files,
+     follow_outside_root_realpath,
+     follow_outside_root_readlink,
+     follow_outside_root_chains,
+     follow_outside_root_swapped_root,
+     outward_link_root_unchanged,
+     dot_after_file_root].
 
 groups() -> 
     [].
@@ -223,6 +243,8 @@ init_per_testcase(TestCase, Config0) ->
     end.
 
 end_per_testcase(relative_root, _Config) ->
+    ssh:stop();
+end_per_testcase(follow_outside_root_bad_value, _Config) ->
     ssh:stop();
 end_per_testcase(access_attributes_outside_root, Config) ->
     Sftpd = proplists:get_value(sftpd, Config),
@@ -1143,6 +1165,503 @@ ops_root(Config) when is_list(Config) ->
     end.
 
 %%--------------------------------------------------------------------
+%% follow_symlinks_outside_root: symlinks below root are followed out of
+%% root, as without root (ops/1).
+ops_root_follow(Config) when is_list(Config) ->
+    Root = filename:join(proplists:get_value(priv_dir, Config), ?FUNCTION_NAME),
+    try
+        run_ops(Config, Root, true)
+    after
+        file:del_dir_r(Root)
+    end.
+
+%%--------------------------------------------------------------------
+%% follow_symlinks_outside_root: .. after a symlink must not reach a
+%% directory outside root that no symlink points to.
+follow_outside_root_confined(Config) when is_list(Config) ->
+    {Cm, Channel} = proplists:get_value(sftp, Config),
+    PrivDir = proplists:get_value(priv_dir, Config),
+    Root = filename:join(PrivDir, follow_outside_root_confined),
+    Outside = filename:join(PrivDir, follow_confined_outside),
+    Secret = filename:join(PrivDir, follow_confined_secret),
+    SecretFile = filename:join(Secret, "secret"),
+    ok = filelib:ensure_path(Outside),
+    ok = filelib:ensure_path(Secret),
+    ok = file:write_file(filename:join(Outside, "file"), <<"outside">>),
+    ok = file:write_file(SecretFile, <<"secret">>),
+    ok = file:make_symlink(Outside, filename:join(Root, "out")),
+    try
+        ?assertEqual(<<"outside">>, sftp_read("/out/file", Cm, Channel)),
+        UpToFsRoot = lists:append(
+                       lists:duplicate(length(filename:split(Outside)), "/..")),
+        SecretDirs = ["/out/../follow_confined_secret",
+                      "/out" ++ UpToFsRoot ++ Secret],
+        Flags = ?SSH_FILEXFER_ATTR_PERMISSIONS,
+        Probes =
+            lists:append(
+              [[{open, D ++ "/secret",
+                 fun(P, R) -> open_file(P, Cm, Channel, R, ?ACE4_READ_DATA,
+                                        ?SSH_FXF_OPEN_EXISTING) end},
+                {stat, D ++ "/secret",
+                 fun(P, R) -> retrive_attributes_file(P, Flags, Cm, Channel, R) end},
+                {opendir, D,
+                 fun(P, R) -> open_dir(P, Cm, Channel, R) end},
+                {create, D ++ "/created",
+                 fun(P, R) -> open_file(P, Cm, Channel, R, ?ACE4_WRITE_DATA,
+                                        ?SSH_FXF_OPEN_OR_CREATE) end},
+                {mkdir, D ++ "/new_dir",
+                 fun(P, R) -> mkdir(P, Cm, Channel, R) end},
+                {remove, D ++ "/secret",
+                 fun(P, R) -> remove(P, Cm, Channel, R) end}]
+               || D <- SecretDirs]),
+        Results = [{Op, P, reply_status(F(P, R))}
+                   || {Op, P, F} <- Probes, R <- [next_reqid()]],
+        ?CT_LOG("Results: ~p~n", [Results]),
+        ?assertEqual([], [Res || {_, _, Status} = Res <- Results,
+                                 Status =/= ?SSH_FX_NO_SUCH_FILE]),
+        ?assertEqual({ok, <<"secret">>}, file:read_file(SecretFile)),
+        [?assertEqual({error, enoent},
+                      file:read_link_info(filename:join(Secret, N)))
+         || N <- ["created", "new_dir"]],
+        ok
+    after
+        file:del_dir_r(Outside),
+        file:del_dir_r(Secret),
+        file:del_dir_r(Root)
+    end.
+
+%%--------------------------------------------------------------------
+%% follow_symlinks_outside_root: non-boolean values are refused.
+follow_outside_root_bad_value(Config) when is_list(Config) ->
+    PrivDir = proplists:get_value(priv_dir, Config),
+    Root = filename:join(PrivDir, ?FUNCTION_NAME),
+    ok = filelib:ensure_path(Root),
+    try
+        [?assertMatch({error, {eoptions, _}},
+                      start_daemon([{root, Root}, {follow_symlinks_outside_root, V}], Config))
+         || V <- [yes, "true", 1, undefined]],
+        %% The option requires the root option: true without root is refused,
+        %% the default false without root is accepted
+        ?assertMatch({error, {eoptions, _}},
+                     start_daemon([{follow_symlinks_outside_root, true}], Config)),
+        [begin
+             {ok, Sftpd} = start_daemon(Args, Config),
+             ok = ssh:stop_daemon(Sftpd)
+         end || Args <- [[{root, Root}, {follow_symlinks_outside_root, true}],
+                         [{root, Root}, {follow_symlinks_outside_root, false}],
+                         [{follow_symlinks_outside_root, false}]]],
+        ok
+    after
+        file:del_dir_r(Root)
+    end.
+
+start_daemon(SftpdArgs, Config) ->
+    PrivDir = proplists:get_value(priv_dir, Config),
+    Spec = ssh_sftpd:subsystem_spec(SftpdArgs),
+    Res = ssh:daemon(0, [{system_dir, filename:join(PrivDir, system)},
+                         {user_dir, PrivDir},
+                         {user_passwords, [{?USER, ?PASSWD}]},
+                         {pwdfun, fun(_, _) -> true end},
+                         {subsystems, [Spec]}]),
+    ?CT_LOG("sftpd args ~p: ~p", [SftpdArgs, Res]),
+    Res.
+
+%%--------------------------------------------------------------------
+%% follow_symlinks_outside_root: REALPATH returns a client visible path
+%% that resolves to the same file as the original path.
+follow_outside_root_realpath(Config) when is_list(Config) ->
+    {Cm, Channel} = proplists:get_value(sftp, Config),
+    PrivDir = proplists:get_value(priv_dir, Config),
+    Root = filename:join(PrivDir, follow_outside_root_realpath),
+    Outside = filename:join(PrivDir, follow_realpath_outside),
+    Other = filename:join(PrivDir, follow_realpath_other),
+    ok = filelib:ensure_path(filename:join(Root, "dir")),
+    ok = filelib:ensure_path(filename:join(Outside, "dir")),
+    ok = filelib:ensure_path(Other),
+    [ok = file:write_file(F, F) || F <- [filename:join(Outside, "file"),
+                                         filename:join([Outside, "dir", "file"]),
+                                         filename:join(Other, "file")]],
+    ok = file:make_symlink(Outside, filename:join(Root, "out")),
+    ok = file:make_symlink(filename:join(Outside, "file"), filename:join(Root, "flink")),
+    ok = file:make_symlink("dir", filename:join(Root, "indir")),
+    ok = file:make_symlink(Other, filename:join(Outside, "nested")),
+    ok = file:make_symlink(filename:join(Outside, "dir"), filename:join(Other, "back")),
+    try
+        Expected = [{"/out",                        "/out"},
+                    {"/out/dir",                    "/out/dir"},
+                    {"/out/..",                     "/"},
+                    {"/out/file",                   "/out/file"},
+                    {"/out/nested",                 "/out/nested"},
+                    {"/out/nested/..",              "/out"},
+                    {"/out/nested/../..",           "/"},
+                    {"/out/nested/../dir",          "/out/dir"},
+                    {"/out/nested/file",            "/out/nested/file"},
+                    {"/out/nested/back",            "/out/nested/back"},
+                    {"/out/nested/back/..",         "/out/nested"},
+                    {"/out/nested/back/../../..",   "/"},
+                    {"/out/nested/back/file",       "/out/nested/back/file"},
+                    {"/flink",                      "/flink"},
+                    {"/indir/..",                   "/"},
+                    {"/dir/../out/dir",             "/out/dir"},
+                    {"/",                           "/"}],
+        Stat = fun(P) ->
+                       expect_attrs(fun(R) -> retrive_attributes_file(
+                                                P, ?SSH_FILEXFER_ATTR_SIZE,
+                                                Cm, Channel, R) end)
+               end,
+        Results = [{P, realpath_name(P, Cm, Channel)} || {P, _} <- Expected],
+        ?CT_LOG("Results: ~p~n", [Results]),
+        ?assertEqual(Expected, Results),
+        [?assertEqual({P, Stat(P)}, {P, Stat(V)}) || {P, V} <- Results],
+        ok
+    after
+        file:del_dir_r(Outside),
+        file:del_dir_r(Other),
+        file:del_dir_r(Root)
+    end.
+
+realpath_name(Path, Cm, Channel) ->
+    R = next_reqid(),
+    case real_path(Path, Cm, Channel, R) of
+        {ok, <<?SSH_FXP_NAME, ?UINT32(R), ?UINT32(_), ?UINT32(Len),
+               Name:Len/binary, _/binary>>, _} ->
+            binary_to_list(Name);
+        Other ->
+            reply_status(Other)
+    end.
+
+%%--------------------------------------------------------------------
+%% follow_symlinks_outside_root: READLINK returns the target as a client
+%% visible path. A target with no visible path (the symlink itself leads
+%% out of root) is refused.
+follow_outside_root_readlink(Config) when is_list(Config) ->
+    {Cm, Channel} = proplists:get_value(sftp, Config),
+    PrivDir = proplists:get_value(priv_dir, Config),
+    Root = filename:join(PrivDir, follow_outside_root_readlink),
+    Outside = filename:join(PrivDir, follow_readlink_outside),
+    Other = filename:join(PrivDir, follow_readlink_other),
+    ok = filelib:ensure_path(filename:join([Outside, "dir", "sub"])),
+    ok = filelib:ensure_path(Other),
+    ok = file:write_file(filename:join([Outside, "dir", "marker"]), <<"outside_dir">>),
+    ok = file:write_file(filename:join([Outside, "dir", "file"]), <<"dir_file">>),
+    ok = file:write_file(filename:join(Outside, "file"), <<"outside_file">>),
+    ok = file:write_file(filename:join(Root, "file"), <<"root_file">>),
+    ok = file:make_symlink(filename:join(Root, "file"), filename:join(Root, "inlink")),
+    ok = file:make_symlink(Outside, filename:join(Root, "out")),
+    ok = file:make_symlink(filename:join(Outside, "dir"), filename:join(Outside, "x")),
+    %% Admin targets climbing above root, and decoys where .. at root would
+    %% lead if they were resolved as client paths
+    ok = file:make_symlink("../follow_readlink_outside", filename:join(Root, "esc")),
+    ok = file:make_symlink("../follow_outside_root_readlink/file", filename:join(Root, "back")),
+    ok = filelib:ensure_path(filename:join(Root, "follow_readlink_outside")),
+    ok = filelib:ensure_path(filename:join(Root, "follow_outside_root_readlink")),
+    ok = file:write_file(filename:join([Root, "follow_outside_root_readlink", "file"]), <<"decoy">>),
+    ok = file:make_symlink("dir", filename:join(Outside, "relx")),
+    ok = file:make_symlink(Other, filename:join(Outside, "nested")),
+    ok = file:make_symlink(filename:join(Outside, "dir"), filename:join(Other, "back")),
+    %% Target through a further symlink (nested) that leads to a new tree
+    ok = file:make_symlink(filename:join([Outside, "nested", "back"]), filename:join(Outside, "nlink")),
+    %% a/../file is Outside/dir/file physically, Outside/file lexically
+    ok = file:make_symlink(filename:join([Outside, "dir", "sub"]), filename:join(Outside, "a")),
+    ok = file:make_symlink("a/../file", filename:join(Outside, "plink")),
+    %% Unresolvable targets whose text without . and .. leads to a file
+    ok = file:make_symlink("missing/../file", filename:join(Outside, "dotdot")),
+    ok = file:make_symlink("file/.", filename:join(Root, "dotlink")),
+    try
+        %% A symlink created by the client, with a target through "out"
+        expect_status(?SSH_FX_OK,
+                      fun(R) -> create_link("/mk", "/out/dir", Cm, Channel, R) end),
+        Expected = [{"/inlink",           "/file"},
+                    {"/out/x",            "/out/dir"},
+                    {"/out/relx",         "/out/dir"},
+                    {"/out/nested/back",  "/out/dir"},
+                    {"/out/nlink",        "/out/nested/back"},
+                    {"/out/plink",        "/out/dir/file"},
+                    {"/mk",               "/out/dir"},
+                    {"/back",             "/file"},
+                    {"/esc",              ?SSH_FX_PERMISSION_DENIED},
+                    {"/out/dotdot",       ?SSH_FX_NO_SUCH_FILE},
+                    {"/dotlink",          ?SSH_FX_NO_SUCH_FILE},
+                    {"/out",              ?SSH_FX_PERMISSION_DENIED},
+                    {"/out/nested",       ?SSH_FX_PERMISSION_DENIED}],
+        Results = [{P, readlink_name(P, Cm, Channel)} || {P, _} <- Expected],
+        ?CT_LOG("Results: ~p~n", [Results]),
+        ?assertEqual(Expected, Results),
+        [?assertEqual(nomatch, string:find(Name, PrivDir))
+         || {_, Name} <- Results, is_list(Name)],
+        %% A visible target is a canonical client path and leads to the same
+        %% file or directory as the symlink (possibly under another visible name)
+        Targets = [{P, Name} || {P, Name} <- Results, is_list(Name), P =/= "/inlink"],
+        [?assertEqual({P, Name}, {P, realpath_name(Name, Cm, Channel)})
+         || {P, Name} <- Targets],
+        FileLinks = ["/out/plink", "/back"],
+        [?assertEqual({P, sftp_read(P ++ "/marker", Cm, Channel)},
+                      {P, sftp_read(Name ++ "/marker", Cm, Channel)})
+         || {P, Name} <- Targets, not lists:member(P, FileLinks)],
+        [?assertEqual({P, sftp_read(P, Cm, Channel)}, {P, sftp_read(Name, Cm, Channel)})
+         || {P, Name} <- Targets, lists:member(P, FileLinks)],
+        ?assertEqual(<<"outside_dir">>, sftp_read("/out/dir/marker", Cm, Channel)),
+        ?assertEqual(<<"dir_file">>, sftp_read("/out/plink", Cm, Channel)),
+        ok
+    after
+        file:del_dir_r(Outside),
+        file:del_dir_r(Other),
+        file:del_dir_r(Root)
+    end.
+
+readlink_name(Path, Cm, Channel) ->
+    R = next_reqid(),
+    case read_link(Path, Cm, Channel, R) of
+        {ok, <<?SSH_FXP_NAME, ?UINT32(R), ?UINT32(_), ?UINT32(Len),
+               Name:Len/binary, _/binary>>, _} ->
+            binary_to_list(Name);
+        Other ->
+            reply_status(Other)
+    end.
+
+%%--------------------------------------------------------------------
+%% follow_symlinks_outside_root: symlinks from outside root back into
+%% root, and chains of symlinks outside root.
+follow_outside_root_chains(Config) when is_list(Config) ->
+    {Cm, Channel} = proplists:get_value(sftp, Config),
+    PrivDir = proplists:get_value(priv_dir, Config),
+    Root = filename:join(PrivDir, follow_outside_root_chains),
+    Outside = filename:join(PrivDir, follow_chains_outside),
+    Data = filename:join(PrivDir, follow_chains_data),
+    Real = filename:join(Data, "real"),
+    ok = filelib:ensure_path(filename:join(Root, "dir")),
+    ok = filelib:ensure_path(Outside),
+    ok = filelib:ensure_path(Real),
+    ok = file:write_file(filename:join([Root, "dir", "df"]), <<"root_dir_file">>),
+    ok = file:write_file(filename:join(Real, "rf"), <<"real_file">>),
+    ok = file:write_file(filename:join(Data, "realfile"), <<"data_file">>),
+    Links = [{Outside, filename:join(Root, "out")},
+             {filename:join(Root, "dir"), filename:join(Outside, "back_in")},
+             {Real, filename:join(Data, "l1")},
+             {filename:join(Data, "l1"), filename:join(Root, "chain")},
+             {filename:join(Data, "realfile"), filename:join(Data, "l2")},
+             {filename:join(Data, "l2"), filename:join(Root, "fchain")},
+             {filename:join(Root, "dir"), filename:join(Data, "l3")},
+             {filename:join(Data, "l3"), filename:join(Root, "inchain")}],
+    [ok = file:make_symlink(T, L) || {T, L} <- Links],
+    try
+        RealPaths = [{"/out/back_in",     "/dir"},
+                     {"/out/back_in/..",  "/"},
+                     {"/chain",           "/chain"},
+                     {"/chain/rf",        "/chain/rf"},
+                     {"/chain/..",        "/"},
+                     {"/fchain",          "/fchain"},
+                     {"/inchain",         "/dir"}],
+        RealResults = [{P, realpath_name(P, Cm, Channel)} || {P, _} <- RealPaths],
+        ?CT_LOG("REALPATH: ~p~n", [RealResults]),
+        ?assertEqual(RealPaths, RealResults),
+
+        Reads = [{"/out/back_in/df", <<"root_dir_file">>},
+                 {"/chain/rf",       <<"real_file">>},
+                 {"/fchain",         <<"data_file">>},
+                 {"/inchain/df",     <<"root_dir_file">>},
+                 {"/fchain/x",       ?SSH_FX_FAILURE},
+                 {"/fchain/..",      ?SSH_FX_FAILURE}],
+        ReadResults = [{P, sftp_read(P, Cm, Channel)} || {P, _} <- Reads],
+        ?CT_LOG("Reads: ~p~n", [ReadResults]),
+        ?assertEqual(Reads, ReadResults),
+
+        %% The intermediate symlinks Data/l1, l2, l3 have no visible path
+        ReadLinks = [{"/out/back_in", "/dir"},
+                     {"/chain",       ?SSH_FX_PERMISSION_DENIED},
+                     {"/fchain",      ?SSH_FX_PERMISSION_DENIED},
+                     {"/inchain",     ?SSH_FX_PERMISSION_DENIED}],
+        ReadLinkResults = [{P, readlink_name(P, Cm, Channel)} || {P, _} <- ReadLinks],
+        ?CT_LOG("READLINK: ~p~n", [ReadLinkResults]),
+        ?assertEqual(ReadLinks, ReadLinkResults),
+        ok
+    after
+        file:del_dir_r(Outside),
+        file:del_dir_r(Data),
+        file:del_dir_r(Root)
+    end.
+
+%%--------------------------------------------------------------------
+%% follow_symlinks_outside_root: a root path component replaced by a
+%% symlink after the session is started must not be followed.
+follow_outside_root_swapped_root(Config) when is_list(Config) ->
+    {Cm, Channel} = proplists:get_value(sftp, Config),
+    Base = proplists:get_value(swap_base, Config),
+    Swap = filename:join(Base, "swap"),
+    Evil = filename:join(Base, "evil"),
+    ok = file:write_file(filename:join([Swap, "root", "file"]), <<"root_file">>),
+    ?assertEqual(<<"root_file">>, sftp_read("/file", Cm, Channel)),
+    ok = filelib:ensure_path(filename:join(Evil, "root")),
+    ok = file:write_file(filename:join([Evil, "root", "file"]), <<"evil_file">>),
+    ok = file:rename(Swap, filename:join(Base, "swap_old")),
+    ok = file:make_symlink(Evil, Swap),
+    try
+        ?assertEqual(?SSH_FX_NO_SUCH_FILE, sftp_read("/file", Cm, Channel)),
+        ?assertEqual(?SSH_FX_NO_SUCH_FILE, realpath_name("/", Cm, Channel)),
+        ok
+    after
+        file:del_dir_r(Base)
+    end.
+
+%%--------------------------------------------------------------------
+%% Without follow_symlinks_outside_root, a symlink pointing outside root
+%% is not followed, and REALPATH and READLINK reply as before.
+outward_link_root_unchanged(Config) when is_list(Config) ->
+    {Cm, Channel} = proplists:get_value(sftp, Config),
+    PrivDir = proplists:get_value(priv_dir, Config),
+    Root = filename:join(PrivDir, outward_link_root_unchanged),
+    Outside = filename:join(PrivDir, unchanged_outside),
+    ok = filelib:ensure_path(Outside),
+    ok = filelib:ensure_path(filename:join(Outside, "exists")),
+    ok = file:write_file(filename:join(Outside, "file"), <<"outside_file">>),
+    ok = file:make_symlink(Outside, filename:join(Root, "out")),
+    ok = file:make_symlink(filename:join(Outside, "file"), filename:join(Root, "fout")),
+    try
+        ?assertEqual(?SSH_FX_NO_SUCH_FILE, realpath_name("/out", Cm, Channel)),
+        ?assertEqual(?SSH_FX_NO_SUCH_FILE, sftp_read("/out/file", Cm, Channel)),
+        [?assertEqual({P, ?SSH_FX_NO_SUCH_FILE},
+                      {P, reply_status(retrive_attributes_file(
+                                         P, ?SSH_FILEXFER_ATTR_PERMISSIONS,
+                                         Cm, Channel, next_reqid()))})
+         || P <- ["/out/x", "/fout/x"]],
+        ?assertEqual("/", readlink_name("/out", Cm, Channel)),
+        #ssh_xfer_attr{type = symlink} =
+            expect_attrs(fun(R) -> retrive_attributes_file_or_link(
+                                     "/out", ?SSH_FILEXFER_ATTR_PERMISSIONS,
+                                     Cm, Channel, R) end),
+        %% READLINK of client created symlinks through the outward symlink
+        %% must not depend on what exists outside root
+        [expect_status(?SSH_FX_OK,
+                       fun(R) -> create_link(L, T, Cm, Channel, R) end)
+         || {L, T} <- [{"/mk_exists", "/out/exists/z"},
+                       {"/mk_missing", "/out/missing/z"}]],
+        ?assertEqual({"/out/exists/z", "/out/missing/z"},
+                     {readlink_name("/mk_exists", Cm, Channel),
+                      readlink_name("/mk_missing", Cm, Channel)}),
+        ok
+    after
+        file:del_dir_r(Outside),
+        file:del_dir_r(Root)
+    end.
+
+%%--------------------------------------------------------------------
+%% . and .. after a non-directory fail with enotdir, also as the last
+%% path component, as in POSIX ("ls file/." and "ls file/..").
+dot_after_file_root(Config) when is_list(Config) ->
+    {Cm, Channel} = proplists:get_value(sftp, Config),
+    PrivDir = proplists:get_value(priv_dir, Config),
+    Root = filename:join(PrivDir, dot_after_file_root),
+    ok = filelib:ensure_path(filename:join(Root, "dir")),
+    ok = file:write_file(filename:join(Root, "file"), <<"root_file">>),
+    ok = file:make_symlink(filename:join(Root, "file"), filename:join(Root, "inlink")),
+    try
+        Name = {reply, ?SSH_FXP_NAME},
+        Attr = {reply, ?SSH_FXP_ATTRS},
+        Hndl = {reply, ?SSH_FXP_HANDLE},
+        Fail = ?SSH_FX_FAILURE,
+        check_path_ops(
+          [%% Last component after a file
+           {"/file/.",       [Fail, Fail, Fail, Fail]},
+           {"/file/..",      [Fail, Fail, Fail, Fail]},
+           {"/inlink/.",     [Fail, Fail, Fail, Fail]},
+           {"/inlink/..",    [Fail, Fail, Fail, Fail]},
+           %% More components after a file
+           {"/file/./x",     [Fail, Fail, Fail, Fail]},
+           {"/file/../x",    [Fail, Fail, Fail, Fail]},
+           %% After a directory . and .. work as before
+           {"/dir/.",        [Name, Attr, Hndl, Fail]},
+           {"/dir/..",       [Name, Attr, Hndl, Fail]},
+           {"/dir/../file",  [Name, Attr, Fail, Hndl]}], Cm, Channel)
+    after
+        file:del_dir_r(Root)
+    end.
+
+%% Expected is [{Path, [Realpath, Stat, Opendir, Open]}] replies
+check_path_ops(Expected, Cm, Channel) ->
+    Attrs = ?SSH_FILEXFER_ATTR_PERMISSIONS,
+    Ops = [fun(P, R) -> real_path(P, Cm, Channel, R) end,
+           fun(P, R) -> retrive_attributes_file(P, Attrs, Cm, Channel, R) end,
+           fun(P, R) -> open_dir(P, Cm, Channel, R) end,
+           fun(P, R) -> open_file(P, Cm, Channel, R, ?ACE4_READ_DATA,
+                                  ?SSH_FXF_OPEN_EXISTING) end],
+    Results = [{P, [reply_status(F(P, next_reqid())) || F <- Ops]}
+               || {P, _} <- Expected],
+    ?CT_LOG("Results: ~p~n", [Results]),
+    ?assertEqual(Expected, Results).
+
+%% File contents, or the status code if it can not be read
+sftp_read(Path, Cm, Channel) ->
+    R = next_reqid(),
+    case open_file(Path, Cm, Channel, R, ?ACE4_READ_DATA, ?SSH_FXF_OPEN_EXISTING) of
+        {ok, <<?SSH_FXP_HANDLE, ?UINT32(R), Handle/binary>>, _} ->
+            R2 = next_reqid(),
+            {ok, <<?SSH_FXP_DATA, ?UINT32(R2), ?UINT32(Len), Data:Len/binary>>, _} =
+                read_file(Handle, 100, 0, Cm, Channel, R2),
+            close_handle(Handle, Cm, Channel),
+            Data;
+        Other ->
+            reply_status(Other)
+    end.
+
+%%--------------------------------------------------------------------
+%% follow_symlinks_outside_root: a symlink to a non-directory outside
+%% root may only be the last path component.
+follow_outside_root_files(Config) when is_list(Config) ->
+    {Cm, Channel} = proplists:get_value(sftp, Config),
+    PrivDir = proplists:get_value(priv_dir, Config),
+    Root = filename:join(PrivDir, follow_outside_root_files),
+    Outside = filename:join(PrivDir, follow_files_outside),
+    OutFile = filename:join(Outside, "file"),
+    Sibling = filename:join(Outside, "sibling"),
+    Dangling = filename:join(Outside, "new"),
+    ok = filelib:ensure_path(Outside),
+    ok = file:write_file(OutFile, <<"outside_file">>),
+    ok = file:write_file(Sibling, <<"sibling">>),
+    ok = file:write_file(filename:join(Root, "file"), <<"root_file">>),
+    ok = file:make_symlink(OutFile, filename:join(Root, "flink")),
+    ok = file:make_symlink(filename:join(Root, "file"), filename:join(Root, "inlink")),
+    ok = file:make_symlink(Dangling, filename:join(Root, "dlink")),
+    %% A symlink to a file within the tree another symlink leads to
+    ok = file:make_symlink(Outside, filename:join(Root, "out")),
+    ok = file:make_symlink(OutFile, filename:join(Outside, "tflink")),
+    try
+        ?assertEqual(<<"outside_file">>, sftp_read("/flink", Cm, Channel)),
+        ?assertEqual(<<"outside_file">>, sftp_read("/out/tflink", Cm, Channel)),
+        #ssh_xfer_attr{type = regular, size = 12} =
+            expect_attrs(fun(R) -> retrive_attributes_file(
+                                     "/flink", ?SSH_FILEXFER_ATTR_SIZE,
+                                     Cm, Channel, R) end),
+        Fail = ?SSH_FX_FAILURE,
+        check_path_ops(
+          [{"/flink/x",               [Fail, Fail, Fail, Fail]},
+           {"/flink/..",              [Fail, Fail, Fail, Fail]},
+           {"/flink/../sibling",      [Fail, Fail, Fail, Fail]},
+           {"/out/tflink/x",          [Fail, Fail, Fail, Fail]},
+           {"/out/tflink/..",         [Fail, Fail, Fail, Fail]},
+           {"/out/tflink/../sibling", [Fail, Fail, Fail, Fail]},
+           {"/inlink/..",             [Fail, Fail, Fail, Fail]},
+           {"/inlink/../file",        [Fail, Fail, Fail, Fail]}], Cm, Channel),
+        expect_status(?SSH_FX_NO_SUCH_FILE,
+                      fun(R) -> open_file("/dlink/x", Cm, Channel, R, ?ACE4_WRITE_DATA,
+                                          ?SSH_FXF_OPEN_OR_CREATE) end),
+        ?assertEqual({error, enoent}, file:read_link_info(Dangling)),
+        %% Dangling symlink as last component creates its target, as open(O_CREAT)
+        close_handle(
+          expect_handle(
+            fun(R) -> open_file("/dlink", Cm, Channel, R, ?ACE4_WRITE_DATA,
+                                ?SSH_FXF_OPEN_OR_CREATE) end),
+          Cm, Channel),
+        ?assert(filelib:is_regular(Dangling)),
+
+        ?assertEqual({ok, <<"outside_file">>}, file:read_file(OutFile)),
+        ?assertEqual({ok, <<"sibling">>}, file:read_file(Sibling)),
+        ok
+    after
+        file:del_dir_r(Outside),
+        file:del_dir_r(Root)
+    end.
+
+%%--------------------------------------------------------------------
 %% A dangling symlink as the last path component may be followed to
 %% create its target (as POSIX open(O_CREAT) does). A dangling symlink
 %% in the middle of a path must not resolve, even when the last
@@ -1816,6 +2335,37 @@ prep_sftpd(unresolved_root = TestCase, Config) ->
             Root = filename:join([Base, "x", "..", "late"]),
             {ssh_sftpd:subsystem_spec([{root, Root}]), Config}
     end;
+prep_sftpd(TestCase, Config) when TestCase =:= ops_root_follow;
+                                  TestCase =:= follow_outside_root_confined;
+                                  TestCase =:= follow_outside_root_files;
+                                  TestCase =:= follow_outside_root_realpath;
+                                  TestCase =:= follow_outside_root_readlink;
+                                  TestCase =:= follow_outside_root_chains;
+                                  TestCase =:= follow_outside_root_swapped_root;
+                                  TestCase =:= outward_link_root_unchanged;
+                                  TestCase =:= dot_after_file_root ->
+    case os:type() of
+        {win32, _} ->
+            {skip, "Links are not fully supported by windows"};
+        _ ->
+            %% follow_outside_root_swapped_root replaces Base/swap of root
+            %% Base/swap/root with a symlink after the session is started
+            Base = filename:join(proplists:get_value(priv_dir, Config), TestCase),
+            RootDir = case TestCase of
+                          follow_outside_root_swapped_root ->
+                              filename:join([Base, "swap", "root"]);
+                          _ ->
+                              Base
+                      end,
+            ok = filelib:ensure_path(RootDir),
+            Follow = not lists:member(TestCase, [outward_link_root_unchanged,
+                                                 dot_after_file_root]),
+            {ssh_sftpd:subsystem_spec([{root, RootDir}, {cwd, RootDir},
+                                       {follow_symlinks_outside_root, Follow}]),
+             [{swap_base, Base} | Config]}
+    end;
+prep_sftpd(follow_outside_root_bad_value, Config) ->
+    Config;
 prep_sftpd(_TestCase, Config) ->
     {ssh_sftpd:subsystem_spec([{max_handles, ?MAX_HANDLES}, {max_path, ?MAX_PATH}]), Config}.
 
