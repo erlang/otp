@@ -138,6 +138,8 @@
          tls13_reject_missing_key_share/1,
          tls13_reject_unoffered_key_share_group/0,
          tls13_reject_unoffered_key_share_group/1,
+         tls13_reject_invalid_key_share/0,
+         tls13_reject_invalid_key_share/1,
          tls_reject_non_null_compression/0,
          tls_reject_non_null_compression/1,
          tls_reject_unsolicited_alpn/0,
@@ -276,6 +278,7 @@ rogue_server_tests_1_3() ->
     [tls13_reject_unsolicited_psk,
      tls13_reject_missing_key_share,
      tls13_reject_unoffered_key_share_group,
+     tls13_reject_invalid_key_share,
      tls13_reject_unsolicited_alpn,
      tls13_reject_unadvertised_alpn].
 
@@ -1434,6 +1437,45 @@ tls13_reject_unoffered_key_share_group(Config) when is_list(Config) ->
     NotSupported = {?TLS13_GROUP_X448, crypto:strong_rand_bytes(56)},
     ok = rogue_unoffered_key_share_group(ClientOpts, SupportedNotOffered),
     ok = rogue_unoffered_key_share_group(ClientOpts, NotSupported).
+
+%%--------------------------------------------------------------------
+tls13_reject_invalid_key_share() ->
+    [{doc, "A malicious/on-path server sends a (non-HRR) TLS-1.3 ServerHello "
+      "with a key_share for the one group the client offered, but the share "
+      "content is invalid (low order point, wrong size, not on the curve, "
+      "malformed ML-KEM or hybrid share). The error is only detected when "
+      "the shared secret is calculated. RFC 8446 4.2.8.2 and 7.4.2 requires "
+      "the client to abort, illegal_parameter. ssl:connect must return an "
+      "error and not exit with an uncaught crypto exception (OTP-20648)."}].
+tls13_reject_invalid_key_share(Config) when is_list(Config) ->
+    ClientOpts0 = ssl_test_lib:ssl_options(client_rsa_verify_opts, Config),
+    Supported = ssl:groups(),
+    Classic =
+        [{x25519, <<0:256>>},                       %% low order point
+         {x25519, crypto:strong_rand_bytes(31)},    %% wrong size
+         {x448, crypto:strong_rand_bytes(55)},      %% wrong size
+         {secp256r1, <<4, 1, 2, 3>>},               %% wrong size
+         {secp256r1, <<4, 0:512>>}],                %% not on the curve
+    Hybrid =
+        [{x25519mlkem768, crypto:strong_rand_bytes(1088 + 31)},
+         {secp256r1mlkem768, crypto:strong_rand_bytes(65 + 1088 - 1)},
+         {secp384r1mlkem1024, crypto:strong_rand_bytes(97 + 1568 - 1)},
+         {mlkem768, crypto:strong_rand_bytes(1087)}],
+    Cases = [Case || {Group, _} = Case <- Classic ++ Hybrid,
+                     lists:member(Group, Supported)],
+    [ok = rogue_invalid_key_share(ClientOpts0, Case) || Case <- Cases],
+    ok.
+
+rogue_invalid_key_share(ClientOpts0, {Group, KeyExchange}) ->
+    %% Only one group, so the client has sent a key_share entry for it
+    ClientOpts = [{versions, ['tlsv1.3']},
+                  {ciphers, ["TLS_AES_128_GCM_SHA256"]},
+                  {supported_groups, [Group]},
+                  {server_name_indication, disable},
+                  {active, false} | ClientOpts0],
+    GroupEnum = tls_v1:group_to_enum(Group),
+    ct:log("Group ~p, share size ~p", [Group, byte_size(KeyExchange)]),
+    rogue_unoffered_key_share_group(ClientOpts, {GroupEnum, KeyExchange}).
 
 %% Forge a minimal TLS-1.3 ServerHello that selects TLS-1.3 but carries NO
 %% key_share extension (only supported_versions). The client must abort on
