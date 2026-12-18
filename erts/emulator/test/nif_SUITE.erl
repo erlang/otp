@@ -35,6 +35,7 @@
 	 init_per_testcase/2, end_per_testcase/2,
          basic/1, reload_error/1, upgrade/1, heap_frag/1,
          t_on_load/1,
+         t_on_unload_thread/1,
          t_nifs_attrib/1,
          t_load_race/1,
          t_call_nif_early/1,
@@ -235,6 +236,7 @@ all() ->
      t_load_race,
      t_call_nif_early,
      load_traced_nif,
+     t_on_unload_thread,
      binaries, get_string, get_string_length,
      get_atom, get_atom_length, make_new_atoms, make_existing_atoms,
      maps, api_macros, from_array,
@@ -540,6 +542,40 @@ upgrade(Config) when is_list(Config) ->
     true = lists:member(?MODULE, erlang:system_info(taints)),
     true = lists:member(nif_mod, erlang:system_info(taints)),
     verify_tmpmem(TmpMem),
+    ok.
+
+%% Test that the on_unload_thread callback is called by all scheduler types
+t_on_unload_thread(Config) when is_list(Config) ->
+    DirtyCPUOnline = erlang:system_info(dirty_cpu_schedulers_online),
+    erlang:system_flag(dirty_cpu_schedulers_online, 1),
+    try
+        test_on_unload_thread(Config)
+    after
+        erlang:system_flag(dirty_cpu_schedulers_online, DirtyCPUOnline)
+    end.
+
+test_on_unload_thread(Config) ->
+    Data = proplists:get_value(data_dir, Config),
+    File = filename:join(Data, "nif_mod"),
+    {ok,nif_mod,Bin} = compile:file(File, [binary,return_errors]),
+    {module,nif_mod} = erlang:load_module(nif_mod,Bin),
+
+    ok = nif_mod:load_nif_lib(Config, 1, [{tester,self()},
+                                          {on_unload_thread,true}]),
+    true = erlang:delete_module(nif_mod),
+    true = erlang:purge_module(nif_mod),
+
+    Counts = receive {on_unload_thread, CN, CDCPU, CDIO} -> {CN,CDCPU,CDIO}
+             after 5000 -> ct:fail(on_unload_thread_timeout)
+             end,
+    receive unloaded -> ok
+    after 5000 -> ct:fail(unload_timeout)
+    end,
+
+    Normal = erlang:system_info(schedulers),
+    DirtyCPU = erlang:system_info(dirty_cpu_schedulers),
+    DirtyIO = erlang:system_info(dirty_io_schedulers),
+    {Normal,DirtyCPU,DirtyIO} = Counts,
     ok.
 
 %% Test loading/upgrade in on_load
