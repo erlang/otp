@@ -1378,6 +1378,18 @@ check_subsystem({"sftp", {ssh_sftpd, Args}}) ->
             error_in_check(
               {"sftp", {ssh_sftpd, Args}},
               io_lib:format("SFTP root option must be an absolute path, got: ~p", [Root]))
+    end,
+    case proplists:get_value(follow_symlinks_outside_root, Args, false) of
+        Bool when not is_boolean(Bool) ->
+            error_in_check(
+              {"sftp", {ssh_sftpd, Args}},
+              io_lib:format("SFTP follow_symlinks_outside_root must be a boolean, got: ~p", [Bool]));
+        true when Root =:= "" ->
+            error_in_check(
+              {"sftp", {ssh_sftpd, Args}},
+              "SFTP follow_symlinks_outside_root requires the root option");
+        _Bool ->
+            true
     end;
 check_subsystem(_) ->
     true.
