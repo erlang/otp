@@ -291,7 +291,7 @@ typedef struct TTBEncodeContext_ {
     Binary *result_bin;
     byte *cptr;
     Sint vlen;
-    Uint size;
+    size_t size;
     byte *payload_ixp;
     byte *hopeful_ixp;
     SysIOVec* iov;
@@ -374,7 +374,11 @@ typedef struct erts_dsig_send_context {
     Eterm ctl;
     Eterm msg;
     Eterm from;
+#if HALFWORD_HEAP
+    Eterm *ctl_heap;
+#else
     Eterm ctl_heap[8]; /* 7-tuple (SPAWN_REQUEST_TT) */
+#endif
     Eterm return_term;
 
     DistEntry *dep;
@@ -451,6 +455,15 @@ extern Sint erts_abort_pending_connection_rwunlock(DistEntry *dep, int *);
 extern void erts_debug_dist_seq_tree_foreach(
     DistEntry *dep,
     int (*func)(DistSeqNode *, void*, Sint), void *args);
+
+#if HALFWORD_HEAP
+// erts_dsig_ctx_init() needed if erts_dsig_prepare() not called before fini
+#  define erts_dsig_ctx_init(CTX) do { (CTX)->ctl_heap = NULL; } while (0)
+#  define erts_dsig_ctx_fini(CTX) erts_free(ERTS_ALC_T_TMP, (CTX)->ctl_heap)
+#else
+#  define erts_dsig_ctx_init(CTX) (void)0
+#  define erts_dsig_ctx_fini(CTX) (void)0
+#endif
 
 extern int erts_dsig_prepare(ErtsDSigSendContext *,
                              DistEntry*,
