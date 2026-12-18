@@ -19,8 +19,9 @@ forum.
 
 Instead, report it at https://github.com/erlang/otp/security where we
 will triage the issue to determine whether it's a vulnerability, or create an
-ordinary bug report instead. As a last resort if you do not have a github
-account, you can send a mail to `erlang-security` (at) `erlang.org` instead.
+ordinary bug report instead. As *a last resort*, if you do not have a github
+account, you can instead send the report in an encrypted email to our CNA:
+https://cna.erlef.org/contact
 
 ## Supported Versions
 
