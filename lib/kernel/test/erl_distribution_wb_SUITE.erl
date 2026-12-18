@@ -29,7 +29,7 @@
 
 -export([init_per_testcase/2, end_per_testcase/2, whitebox/1, 
 	 switch_options/1, missing_compulsory_dflags/1,
-         dflag_mandatory_25/1]).
+         dflag_mandatory_25/1, dyn_name_too_long_host/1]).
 
 
 -define(to_port(Socket, Data),
@@ -58,6 +58,7 @@
 -define(DFLAG_MAP_TAG,               16#20000).
 -define(DFLAG_BIG_CREATION,          16#40000).
 -define(DFLAG_HANDSHAKE_23,        16#1000000).
+-define(DFLAG_NAME_ME,             (16#02 bsl 32)).
 -define(DFLAG_UNLINK_ID,           16#2000000).
 -define(DFLAG_MANDATORY_25_DIGEST, 16#4000000).
 -define(DFLAG_V4_NC,             16#400000000).
@@ -117,7 +118,8 @@ suite() ->
      {timetrap,{minutes,1}}].
 
 all() -> 
-    [whitebox, switch_options, missing_compulsory_dflags, dflag_mandatory_25].
+    [whitebox, switch_options, missing_compulsory_dflags, dflag_mandatory_25,
+     dyn_name_too_long_host].
 
 groups() -> 
     [].
@@ -466,6 +468,31 @@ dflag_mandatory_25(_Config) ->
               ?DFLAG_MANDATORY_25_DIGEST bor ?DFLAGS_MANDATORY_26),
     ok = recv_status(SocketA),
     gen_tcp:close(SocketA),
+    peer:stop(Peer),
+    ok.
+
+%% An over-long host in a dynamic name (DFLAG_NAME_ME) handshake must be
+%% rejected without crashing net_kernel (and thereby the whole node).
+dyn_name_too_long_host(_Config) ->
+    {ok, Peer, Node} = ?CT_PEER(),
+    {NA,NB} = split(Node),
+    {port,PortNo,_} = erl_epmd:port_please(NA, NB),
+    Flags = ?COMPULSORY_DFLAGS bor ?DFLAG_MANDATORY_25_DIGEST
+        bor ?DFLAGS_MANDATORY_26 bor ?DFLAG_NAME_ME,
+    SendHost =
+        fun(HostLen) ->
+                {ok, S} = gen_tcp:connect(atom_to_list(NB), PortNo,
+                                          [{active,false},{packet,2}]),
+                ok = gen_tcp:send(S, [<<$N, Flags:64, 1:32, HostLen:16>>,
+                                      lists:duplicate(HostLen, $a)]),
+                Res = gen_tcp:recv(S, 0, 5000),
+                gen_tcp:close(S),
+                Res
+        end,
+    %% Longest host that fits: 13 generated chars + "@" + 241 = 255
+    {ok, "snamed:" ++ _} = SendHost(241),
+    [{error, closed} = SendHost(Len) || Len <- [242, 300, 65000]],
+    pong = net_adm:ping(Node),
     peer:stop(Peer),
     ok.
 

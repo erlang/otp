@@ -52,6 +52,10 @@
 -endif.
 
 
+%% An atom holds at most 255 characters. For a dynamic node name,
+%% net_kernel generates up to 13 characters plus "@" in front of the host.
+-define(MAX_DYN_HOST_LEN, (255 - 14)).
+
 -define(int16(X), [((X) bsr 8) band 16#ff, (X) band 16#ff]).
 
 -define(int32(X), 
@@ -803,7 +807,9 @@ is_name_ok(NodeOrHost, Flags) ->
                 andalso (not string:is_empty(Name));
 
         {[Host], dynamic} ->
-            not string:is_empty(Host);
+            %% net_kernel prepends a generated name and "@" to the host
+            (not string:is_empty(Host))
+                andalso length(Host) =< ?MAX_DYN_HOST_LEN;
 
         _ ->
             false
