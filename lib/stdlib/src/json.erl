@@ -1085,12 +1085,13 @@ number_minus(_Rest, Original, Skip, Acc, Stack, Decode) ->
 number_zero(<<$., Rest/bits>>, Original, Skip, Acc, Stack, Decode, Len) ->
     number_frac(Rest, Original, Skip, Acc, Stack, Decode, Len + 1);
 number_zero(<<E, Rest/bits>>, Original, Skip, Acc, Stack, Decode, Len) when E =:= $E; E =:= $e ->
-    number_exp_copy(Rest, Original, Skip, Acc, Stack, Decode, Len + 1, <<"0">>);
+    Prefix = binary_part(Original, Skip, Len),
+    number_exp_copy(Rest, Original, Skip, Acc, Stack, Decode, Len + 1, Prefix);
 number_zero(<<>>, Original, Skip, Acc, Stack, Decode, Len) ->
-    Value = (Decode#decode.integer)(<<"0">>),
+    Value = (Decode#decode.integer)(binary_part(Original, Skip, Len)),
     unexpected(Original, Skip, Acc, Stack, Decode, Len, 0, {number, Value});
 number_zero(Rest, Original, Skip, Acc, Stack, Decode, Len) ->
-    Value = (Decode#decode.integer)(<<"0">>),
+    Value = (Decode#decode.integer)(binary_part(Original, Skip, Len)),
     continue(Rest, Original, Skip+Len, Acc, Stack, Decode, Value).
 
 number(<<Num, Rest/bits>>, Original, Skip, Acc, Stack, Decode, Len) when ?is_0_to_9(Num) ->
