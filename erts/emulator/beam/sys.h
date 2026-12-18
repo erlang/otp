@@ -220,6 +220,14 @@ typedef ERTS_SYS_FD_TYPE ErtsSysFdType;
 #  define ERTS_DECLARE_DUMMY(X) X
 #endif
 
+/* Keeps a symbol in the dynamic symbol table, despite -fvisibility=hidden, so
+ * that debuggers and profilers can find it in stripped executables. */
+#ifdef __GNUC__
+#  define ERTS_TOOL_EXPORT __attribute__ ((visibility("default")))
+#else
+#  define ERTS_TOOL_EXPORT
+#endif
+
 #if !defined(__func__)
 #  if !defined(__STDC_VERSION__) || __STDC_VERSION__ < 199901L
 #    if !defined(__GNUC__) ||  __GNUC__ < 2
