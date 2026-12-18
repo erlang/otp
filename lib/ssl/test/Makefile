@@ -124,9 +124,6 @@ INCLUDES = -I.
 
 DATADIRS = ssl_basic_SUITE_data
 
-EMAKEFILE=Emakefile
-MAKE_EMAKE = $(wildcard $(ERL_TOP)/make/make_emakefile)
-
 COVER_FILE = ssl.cover
 
 # ----------------------------------------------------
@@ -146,20 +143,11 @@ ERL_COMPILE_FLAGS := $(filter-out +deterministic,$(ERL_COMPILE_FLAGS))
 # Targets
 # ----------------------------------------------------
 
-tests $(TYPES): $(BUILDTARGET)
+tests $(TYPES):
 
 targets: $(TARGET_FILES)
 
-.PHONY: emakebuild
-
-emakebuild: $(EMAKEFILE)
-
-$(EMAKEFILE): 
-	$(MAKE_EMAKE) $(ERL_COMPILE_FLAGS) -o$(EBIN) '*_SUITE_make' | grep -v Warning > $(EMAKEFILE)
-	$(MAKE_EMAKE) $(ERL_COMPILE_FLAGS) -o$(EBIN) $(MODULES) | grep -v Warning >> $(EMAKEFILE)
-
 clean:
-	rm -f $(EMAKEFILE)
 	rm -f $(TARGET_FILES)
 	rm -f core *~
 
