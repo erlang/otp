@@ -119,6 +119,7 @@
          send_block_unblock/1,
          prim_inet_recv_marker/1,
          prim_inet_send_closed/1,
+         prim_inet_send_invalid/1,
          otp_20257/1,
          cve_2026_75538/1,
          cve_2026_128875/1,
@@ -226,7 +227,8 @@ inet_backend_default_cases() ->
     all_std_cases().
 
 inet_backend_inet_cases() ->
-    [prim_inet_recv_marker, prim_inet_send_closed] ++ all_std_cases().
+    [prim_inet_recv_marker, prim_inet_send_closed,
+     prim_inet_send_invalid] ++ all_std_cases().
 
 inet_backend_socket_cases() ->
     all_std_cases().
@@ -10093,6 +10095,27 @@ prim_inet_send_closed(_Config) ->
     ok = gen_tcp:close(C),
     ok = gen_tcp:close(L),
     ?assertEqual({error, closed}, Result),
+    ok.
+
+%% Test that prim_inet:send keeps reporting invalid input as einval.
+%% This distinguishes bad input on an open socket from a closed port.
+prim_inet_send_invalid(_Config) ->
+    {ok, L} = gen_tcp:listen(0, [{inet_backend, inet},
+                                 {ip, loopback},
+                                 binary, {active, false}]),
+    {ok, {Addr, Port}} = inet:sockname(L),
+    {ok, C} = gen_tcp:connect(Addr, Port,
+                              [{inet_backend, inet},
+                               {ip, loopback},
+                               binary, {active, false}]),
+    {ok, S} = gen_tcp:accept(L),
+    DataResult = prim_inet:send(S, bad_atom),
+    OptsResult = prim_inet:send(S, <<"x">>, [bad_option]),
+    ok = gen_tcp:close(S),
+    ok = gen_tcp:close(C),
+    ok = gen_tcp:close(L),
+    ?assertEqual({error, einval}, DataResult),
+    ?assertEqual({error, einval}, OptsResult),
     ok.
 
 %%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%

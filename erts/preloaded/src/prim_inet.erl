@@ -622,16 +622,45 @@ send(S, HdrAndData, OptList, Mref) ->
                        [S,_Reason]),
                     {error,closed}
             end
-    catch error: _ ->
+    catch
+        error:badarg ->
             demonitor(Mref, [flush]),
-            case erlang:port_info(S, connected) of
-                undefined ->
+            %% Valid input can only cause badarg if the port was
+            %% closed before the command could be executed. Probing
+            %% the port here can race with the close operation.
+            case valid_send_input(HdrAndData, OptList) of
+                true ->
                     ?DBG_FORMAT("prim_inet:send() -> {error,closed}~n", []),
                     {error,closed};
-                _ ->
+                false ->
                     ?DBG_FORMAT("prim_inet:send() -> {error,einval}~n", []),
                     {error,einval}
-            end
+            end;
+        error:_ ->
+            demonitor(Mref, [flush]),
+            ?DBG_FORMAT("prim_inet:send() -> {error,einval}~n", []),
+            {error,einval}
+    end.
+
+valid_send_input(HdrAndData, OptList) ->
+    valid_send_opts(OptList) andalso valid_iodata(HdrAndData).
+
+valid_send_opts([]) ->
+    true;
+valid_send_opts([force | Opts]) ->
+    valid_send_opts(Opts);
+valid_send_opts([nosuspend | Opts]) ->
+    valid_send_opts(Opts);
+valid_send_opts(_) ->
+    false.
+
+valid_iodata(Data) ->
+    try erlang:iolist_size(Data) of
+        _ ->
+            true
+    catch
+        error:badarg ->
+            false
     end.
 
 %%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%
