@@ -2538,6 +2538,7 @@ static ErtsStaticNif* is_static_nif_module(Eterm mod_atom);
 static void close_dynlib_aux(void* lib);
 static void call_on_unload_thr(void* lib);
 static void really_close_dynlib(struct erl_module_nif* lib);
+static void really_close_dynlib_aux(void* lib);
 
 static void close_dynlib(struct erl_module_nif* lib)
 {
@@ -2559,6 +2560,7 @@ static void close_dynlib(struct erl_module_nif* lib)
 static void close_dynlib_aux(void* vlib)
 {
     struct erl_module_nif* lib = vlib;
+    Uint ix;
 
     /* Seize code modification permission to avoid unload-load race.
      * Once we are commited to unload, we must run all unload callbacks
@@ -2577,12 +2579,25 @@ static void close_dynlib_aux(void* vlib)
     }
 
     /* Run all thread specific unload handlers first */
-    erts_atomic_set_nob(&lib->unload_thr_counter, erts_no_schedulers);
+    erts_atomic_set_nob(&lib->unload_thr_counter,
+                        (erts_aint_t) (erts_no_schedulers
+                                       + erts_no_dirty_cpu_schedulers
+                                       + erts_no_dirty_io_schedulers));
     erts_schedule_multi_misc_aux_work(0,
                                       1,
                                       erts_no_schedulers,
                                       call_on_unload_thr,
                                       (void *) lib);
+    for (ix = 0; ix < erts_no_dirty_cpu_schedulers; ix++) {
+        erts_schedule_dirty_sched_job(ERTS_DIRTY_CPU_SCHEDULER_IX(ix),
+                                      call_on_unload_thr,
+                                      (void *) lib);
+    }
+    for (ix = 0; ix < erts_no_dirty_io_schedulers; ix++) {
+        erts_schedule_dirty_sched_job(ERTS_DIRTY_IO_SCHEDULER_IX(ix),
+                                      call_on_unload_thr,
+                                      (void *) lib);
+    }
 }
 
 static void call_on_unload_thr(void* vlib)
@@ -2595,8 +2610,18 @@ static void call_on_unload_thr(void* vlib)
     lib->unload_thr_callback(lib->priv_data);
 
     if (erts_atomic_dec_read_nob(&lib->unload_thr_counter) == 0) {
-        really_close_dynlib(lib);
+        /* Code modification permission handover requires a normal scheduler. */
+        ErtsSchedulerData *esdp = erts_get_scheduler_data();
+        if (esdp && esdp->type == ERTS_SCHED_NORMAL)
+            really_close_dynlib(lib);
+        else
+            erts_schedule_misc_aux_work(1, really_close_dynlib_aux, lib);
     }
+}
+
+static void really_close_dynlib_aux(void* vlib)
+{
+    really_close_dynlib((struct erl_module_nif*) vlib);
 }
 
 static void really_close_dynlib(struct erl_module_nif* lib)

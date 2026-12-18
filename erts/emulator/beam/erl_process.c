@@ -3724,6 +3724,22 @@ dio_sched_ix_wake(Uint ix)
 }
 #endif
 
+/* The caller must ensure that no more than one job per scheduler is
+ * pending at a time. */
+void
+erts_schedule_dirty_sched_job(ErtsSchedulerData *esdp,
+                              void (*func)(void *),
+                              void *arg)
+{
+    ASSERT(esdp && ERTS_SCHEDULER_IS_DIRTY(esdp));
+    ASSERT(func);
+    ASSERT(!erts_atomic32_read_nob(&esdp->dirty_sched_job.pending));
+
+    esdp->dirty_sched_job.func = func;
+    esdp->dirty_sched_job.arg = arg;
+    erts_atomic32_set_relb(&esdp->dirty_sched_job.pending, 1);
+    ssi_wake(esdp->ssi);
+}
 
 static void
 wake_scheduler(ErtsRunQueue *rq)
@@ -6044,6 +6060,9 @@ init_scheduler_data(ErtsSchedulerData* esdp, int num,
     esdp->current_process = NULL;
     esdp->current_port = NULL;
     esdp->current_nif = NULL;
+    erts_atomic32_init_nob(&esdp->dirty_sched_job.pending, 0);
+    esdp->dirty_sched_job.func = NULL;
+    esdp->dirty_sched_job.arg = NULL;
 
     esdp->virtual_reds = 0;
     esdp->cpu_id = -1;
@@ -7786,6 +7805,25 @@ suspend_scheduler_sleep(ErtsSchedulerData *esdp,
     }
 }
 
+static int
+execute_dirty_sched_job(ErtsSchedulerData *esdp)
+{
+    void (*func)(void *);
+    void *arg;
+
+    if (!erts_atomic32_read_acqb(&esdp->dirty_sched_job.pending))
+        return 0;
+
+    func = esdp->dirty_sched_job.func;
+    arg = esdp->dirty_sched_job.arg;
+    ASSERT(func);
+
+    erts_atomic32_set_relb(&esdp->dirty_sched_job.pending, 0);
+    func(arg);
+
+    return 1;
+}
+
 static void
 suspend_scheduler(ErtsSchedulerData *esdp)
 {
@@ -7992,8 +8030,10 @@ suspend_scheduler(ErtsSchedulerData *esdp)
 	    schdlr_sspnd_resume_procs(sched_type, &resume);
 
 	    while (1) {
-		if (sched_type != ERTS_SCHED_NORMAL)
+		if (sched_type != ERTS_SCHED_NORMAL) {
+                    (void) execute_dirty_sched_job(esdp);
                     suspend_scheduler_sleep(esdp, 0, 0, 0);
+                }
 		else
                 {
                     ErtsMonotonicTime current_time, timeout_time;
@@ -9797,6 +9837,14 @@ Process *erts_schedule(ErtsSchedulerData *esdp, Process *p, int calls)
  check_activities_to_run: {
 	ErtsMigrationPaths *mps;
 	ErtsMigrationPath *mp;
+
+        if (!is_normal_sched
+            && erts_atomic32_read_acqb(&esdp->dirty_sched_job.pending)) {
+            erts_runq_unlock(rq);
+            (void) execute_dirty_sched_job(esdp);
+            erts_runq_lock(rq);
+            goto check_activities_to_run;
+        }
 
 	if (is_normal_sched) {
 
