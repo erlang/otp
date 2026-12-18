@@ -194,6 +194,9 @@ copy_terms(Config) when is_list(Config) ->
 		end
 	end,
     test_terms(F),
+
+    copy_shared_literal(),
+
     ok.
 
 copy_server(Parent) ->
@@ -202,6 +205,45 @@ copy_server(Parent) ->
 	    Parent ! Term,
 	    copy_server(Parent)
     end.
+
+%% GH-12432: Non-literal sub-binaries of literal BinRefs resulted in a
+%% non-owning copy of the latter when sharing-preserving is enabled, such as in
+%% `persistent_term`.
+copy_shared_literal() ->
+    Refc = binary:copy(<<0:(512 * 8)>>),
+
+    try
+        erts_debug:set_internal_state(available_internal_state, true),
+
+        {refc_binary, 512, RefcInfo, 1} = 
+            erts_debug:get_internal_state({binary_info, Refc}),
+        persistent_term:put({?MODULE, refc}, Refc),
+
+        RefcLiteral = persistent_term:get({?MODULE, refc}),
+        0 = erts_debug:size_shared(RefcLiteral),
+
+        <<Sub:(256 * 8)/bits, _/bits>> = RefcLiteral,
+        true = erts_debug:size_shared(Sub) > 0,
+
+        {refc_binary, 256, RefcInfo, 2} =
+            erts_debug:get_internal_state({binary_info, Sub}),
+        persistent_term:put({?MODULE, sub}, Sub),
+
+        SubLiteral = persistent_term:get({?MODULE, sub}),
+        0 = erts_debug:size_shared(SubLiteral),
+    
+        {refc_binary, 256, RefcInfo, 3} =
+            erts_debug:get_internal_state({binary_info, SubLiteral}),
+
+        id(Refc),
+        id(Sub)
+    after
+        erts_debug:set_internal_state(available_internal_state, false),
+        persistent_term:erase({?MODULE, refc}),
+        persistent_term:erase({?MODULE, sub})
+    end,
+
+    ok.
 
 %% Tests list_to_binary/1, binary_to_list/1 and size/1,
 %% using flat lists.

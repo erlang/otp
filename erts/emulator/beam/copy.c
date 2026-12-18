@@ -1690,15 +1690,29 @@ Uint copy_shared_perform_x(Eterm obj, Uint size, erts_shcopy_t *info,
                     ErlSubBits *to_sb;
 
                     to_sb = (ErlSubBits*)hp;
-
-                    EQUEUE_PUT_UNCHECKED(s, from_sb->orig);
-
                     *to_sb = *from_sb;
                     to_sb->thing_word = hdr;
-                    to_sb->orig = HEAP_ELEM_TO_BE_FILLED;
 
                     *resp = make_bitstring(to_sb);
                     hp += ERL_SUB_BITS_SIZE;
+
+                    /* If we've taken a sub-binary of a literal, make sure to
+                     * copy it separately as `copy_struct_x` does not handle
+                     * naked BinRefs by design. */
+                    if (erts_is_literal(from_sb->orig, underlying) &&
+                        (copy_literals || in_literal_purge_area(underlying))) {
+                        to_sb->orig = copy_shallow_obj_x(from_sb->orig,
+                                                         ERL_BIN_REF_SIZE,
+                                                         &hp,
+                                                         off_heap
+#ifdef ERTS_COPY_REGISTER_LOCATION
+                                                         , file, line
+#endif
+                                                    );
+                    } else {
+                        EQUEUE_PUT_UNCHECKED(s, from_sb->orig);
+                        to_sb->orig = HEAP_ELEM_TO_BE_FILLED;
+                    }
                 } else {
                     /* This is a match context referring to an on-heap
                      * bitstring.
@@ -1819,7 +1833,9 @@ Uint copy_shared_perform_x(Eterm obj, Uint size, erts_shcopy_t *info,
                                 hscan += offsetof(ErlSubBits, orig) / sizeof(Eterm);
                                 remaining = 1;
                             } else {
-                                ASSERT(erl_sub_bits_is_match_context(sb));
+                                /* This is either a match context, or we've
+                                 * copied a literal BinRef. Leave `sb->orig`
+                                 * alone. */
                                 hscan += ERL_SUB_BITS_SIZE;
                             }
                             break;

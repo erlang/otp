@@ -4772,11 +4772,14 @@ BIF_RETTYPE erts_debug_get_internal_state_1(BIF_ALIST_1)
                     ERTS_GET_BITSTRING_REF(bin, br_flags, br, base, offset, size);
 
                     if (br != NULL) {
-                        const Binary *refc_binary = br->val;
+                        Binary *refc_binary = br->val;
                         Eterm SzTerm, BinInfoTerm;
                         DECL_AM(refc_binary);
+                        ethr_sint_t refc;
                         Uint heap_size;
                         Eterm* hp;
+
+                        refc = erts_refc_read(&refc_binary->intern.refc, 0);
 
                         heap_size = 3 + 5;
 
@@ -4791,9 +4794,11 @@ BIF_RETTYPE erts_debug_get_internal_state_1(BIF_ALIST_1)
 
                         /* Info about the binary itself */
                         SzTerm = erts_bld_uint(&hp, NULL, NBYTES(size));
-                        BIF_RET(TUPLE4(hp, AM_refc_binary, SzTerm,
+                        BIF_RET(TUPLE4(hp,
+                                       AM_refc_binary,
+                                       SzTerm,
                                        BinInfoTerm,
-                                       make_small(refc_binary->intern.flags)));
+                                       make_small(refc)));
                     } else {
                         DECL_AM(heap_binary);
                         BIF_RET(AM_heap_binary);
