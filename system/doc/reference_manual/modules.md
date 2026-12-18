@@ -107,6 +107,9 @@ Pre-defined module attributes are to be placed before any function declaration.
 - **`-on_load(Function).`** - This attribute names a function that is to be run
   automatically when a module is loaded. For more information, see
   [Running a Function When a Module is Loaded](code_loading.md#on_load).
+  The forms `-on_load(nif).` and `-on_load({nif, Function}).` load a NIF library
+  from the `priv` directory of the application. For more information, see
+  [Loading a NIF Library from the priv Directory](code_loading.md#on_load_nif).
 
 - **`-nifs(Functions).`{: #nifs_attribute }** - Specifies which of the
   functions, defined within the module, may be loaded as NIFs with
