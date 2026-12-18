@@ -30,7 +30,7 @@
 .SUFFIXES: .java
 
 
-JAVAC = @JAVAC@
+JAVAC = $(or @JAVAC@,$(error No Java compiler configured))
 ERLC = erlc
 
 JINTERFACE_CLASSPATH = @jinterface_classpath@

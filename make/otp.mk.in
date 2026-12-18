@@ -185,7 +185,7 @@ $(SNMP_HRL_TARGET_DIR)/%.hrl: $(SNMP_BIN_TARGET_DIR)/%.bin
 # ----------------------------------------------------
 #	Java language section
 # ----------------------------------------------------
-JAVA= @JAVAC@
+JAVA = $(or @JAVAC@,$(error No Java compiler configured))
 
 ifneq (,$(findstring $(origin JAVA_DEST_ROOT),$(DUBIOUS_ORIGINS)))
 JAVA_DEST_ROOT = ../priv/
