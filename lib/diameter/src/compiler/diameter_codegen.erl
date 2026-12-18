@@ -860,9 +860,10 @@ tu(C) when C >= $a, C =< $z ->
 tu(C) ->
     C.
 
+%% The marker is split so that this module is not itself seen as generated.
 header() ->
     ("%% -------------------------------------------------------------------\n"
-     "%% This is a generated file.\n"
+     "%% This is a @" "generated file.\n"
      "%% -------------------------------------------------------------------\n"
      "\n").
 
