@@ -999,6 +999,134 @@ static void bm_init_find_first_match(BinaryFindContext *ctx)
     state->len = ctx->hsend;
 }
 
+#if ERTS_HAVE_BYTE_SET_SIMD
+#  if defined(ERTS_BYTE_SET_SIMD_NEON) && (defined(__aarch64__) || defined(_M_ARM64)) && !defined(__AARCH64EB__)
+#    define ERTS_BM_SIMD_NEON 1
+typedef uint8x16_t bm_simd_vec_t;
+typedef Uint64 bm_simd_mask_t;
+#  elif defined(ERTS_BYTE_SET_SIMD_SSE2)
+#    define ERTS_BM_SIMD_SSE2 1
+typedef __m128i bm_simd_vec_t;
+typedef unsigned int bm_simd_mask_t;
+#  endif
+#endif
+
+#if defined(ERTS_BM_SIMD_NEON)
+static ERTS_INLINE bm_simd_vec_t bm_simd_splat(byte b)
+{
+    return vdupq_n_u8(b);
+}
+
+static ERTS_INLINE int bm_simd_any2_32(const byte *p, Sint needle_last,
+                                       bm_simd_vec_t first_v,
+                                       bm_simd_vec_t last_v)
+{
+    uint8x16_t eq0 = vandq_u8(vceqq_u8(vld1q_u8(p), first_v),
+                              vceqq_u8(vld1q_u8(p + needle_last), last_v));
+    uint8x16_t eq1 = vandq_u8(vceqq_u8(vld1q_u8(p + 16), first_v),
+                              vceqq_u8(vld1q_u8(p + 16 + needle_last), last_v));
+    return vmaxvq_u8(vorrq_u8(eq0, eq1)) != 0;
+}
+
+static ERTS_INLINE bm_simd_mask_t bm_simd_movemask(uint8x16_t eq)
+{
+    uint64_t mask = vget_lane_u64(
+        vreinterpret_u64_u8(vshrn_n_u16(vreinterpretq_u16_u8(eq), 4)), 0);
+    return (Uint64)mask & ((Uint64)0x1111111111111111ULL);
+}
+
+static ERTS_INLINE bm_simd_mask_t bm_simd_match1(const byte *p,
+                                                 bm_simd_vec_t first_v)
+{
+    uint8x16_t eq = vceqq_u8(vld1q_u8(p), first_v);
+    return bm_simd_movemask(eq);
+}
+
+static ERTS_INLINE bm_simd_mask_t bm_simd_match2(const byte *p,
+                                                 Sint needle_last,
+                                                 bm_simd_vec_t first_v,
+                                                 bm_simd_vec_t last_v)
+{
+    uint8x16_t eq = vandq_u8(vceqq_u8(vld1q_u8(p), first_v),
+                             vceqq_u8(vld1q_u8(p + needle_last), last_v));
+    return bm_simd_movemask(eq);
+}
+
+static ERTS_INLINE Uint bm_simd_first_lane(bm_simd_mask_t mask)
+{
+#  if defined(_MSC_VER)
+    unsigned long idx;
+    _BitScanForward64(&idx, mask);
+    return (Uint)(idx >> 2);
+#  else
+    return (Uint)(__builtin_ctzll(mask) >> 2);
+#  endif
+}
+#elif defined(ERTS_BM_SIMD_SSE2)
+static ERTS_INLINE bm_simd_vec_t bm_simd_splat(byte b)
+{
+    return _mm_set1_epi8((char)b);
+}
+
+static ERTS_INLINE int bm_simd_any2_32(const byte *p, Sint needle_last,
+                                       bm_simd_vec_t first_v,
+                                       bm_simd_vec_t last_v)
+{
+    __m128i eq0 = _mm_and_si128(
+        _mm_cmpeq_epi8(_mm_loadu_si128((const __m128i *)p), first_v),
+        _mm_cmpeq_epi8(_mm_loadu_si128((const __m128i *)(p + needle_last)), last_v));
+    __m128i eq1 = _mm_and_si128(
+        _mm_cmpeq_epi8(_mm_loadu_si128((const __m128i *)(p + 16)), first_v),
+        _mm_cmpeq_epi8(_mm_loadu_si128((const __m128i *)(p + 16 + needle_last)), last_v));
+    return _mm_movemask_epi8(_mm_or_si128(eq0, eq1)) != 0;
+}
+
+static ERTS_INLINE bm_simd_mask_t bm_simd_match1(const byte *p,
+                                                 bm_simd_vec_t first_v)
+{
+    __m128i eq = _mm_cmpeq_epi8(_mm_loadu_si128((const __m128i *)p), first_v);
+    return (unsigned int)_mm_movemask_epi8(eq);
+}
+
+static ERTS_INLINE bm_simd_mask_t bm_simd_match2(const byte *p,
+                                                 Sint needle_last,
+                                                 bm_simd_vec_t first_v,
+                                                 bm_simd_vec_t last_v)
+{
+    __m128i eq = _mm_and_si128(
+        _mm_cmpeq_epi8(_mm_loadu_si128((const __m128i *)p), first_v),
+        _mm_cmpeq_epi8(_mm_loadu_si128((const __m128i *)(p + needle_last)), last_v));
+    return (unsigned int)_mm_movemask_epi8(eq);
+}
+
+static ERTS_INLINE Uint bm_simd_first_lane(bm_simd_mask_t mask)
+{
+#  if defined(_MSC_VER)
+    unsigned long idx;
+    _BitScanForward(&idx, mask);
+    return (Uint)idx;
+#  else
+    return (Uint)__builtin_ctz(mask);
+#  endif
+}
+#endif
+
+static FindallData *bm_grow_matches(FindallData *out, Uint *allocatedp)
+{
+    Uint allocated = *allocatedp;
+    if (!allocated) {
+        allocated = 10;
+        out = erts_alloc(ERTS_ALC_T_BINARY_FIND,
+                         sizeof(FindallData) * allocated);
+    } else {
+        allocated *= 2;
+        out = erts_realloc(ERTS_ALC_T_BINARY_FIND, out,
+                           sizeof(FindallData) * allocated);
+    }
+    *allocatedp = allocated;
+    return out;
+}
+
 static BFReturn bm_find_first_match(BinaryFindContext *ctx,
                                     const byte *haystack)
 {
@@ -1022,6 +1150,63 @@ static BFReturn bm_find_first_match(BinaryFindContext *ctx,
     if (mem_read <= 0) {
         return BF_NOT_FOUND;
     }
+
+#if defined(ERTS_BM_SIMD_NEON) || defined(ERTS_BM_SIMD_SSE2)
+    if (blen >= 2 && len - blen - j >= 15) {
+        Sint last_start = len - blen;
+        Uint blocks = 0;
+        Uint false_positives = 0;
+        const bm_simd_vec_t first_v = bm_simd_splat(needle[0]);
+        const bm_simd_vec_t last_v = bm_simd_splat(needle[needle_last]);
+
+        while (j + 15 <= last_start) {
+            bm_simd_mask_t mask;
+
+            while (j + 31 <= last_start && reds > 2 &&
+                   !bm_simd_any2_32(haystack + j, needle_last, first_v, last_v)) {
+                j += 32;
+                reds -= 2;
+                blocks += 2;
+            }
+            if (j + 15 > last_start) {
+                break;
+            }
+
+            reds--;
+            blocks++;
+            mask = bm_simd_match2(haystack + j, needle_last, first_v, last_v);
+            while (mask != 0) {
+                Uint k = bm_simd_first_lane(mask);
+                mask &= mask - 1;
+                if (blen == 2 ||
+                    sys_memcmp(haystack + j + k + 1, needle + 1, blen - 2) == 0) {
+                    *reductions = reds;
+                    *mpos = (Uint)(j + k);
+                    *mlen = (Uint)blen;
+                    return BF_OK;
+                }
+                false_positives++;
+            }
+            j += 16;
+
+            if (reds == 0) {
+                state->pos = j;
+                return BF_RESTART;
+            }
+            /* Bail out to O(N) Boyer-Moore on adversarial periodic inputs. */
+            if (blen > 4 && blocks >= 8 && false_positives > blocks * 4) {
+                break;
+            }
+        }
+
+        if (j > last_start) {
+            *reductions = reds;
+            return BF_NOT_FOUND;
+        }
+        mem_read = len - needle_last - j;
+        ASSERT(mem_read > 0);
+    }
+#endif
 
     /* Save at least one reduction for the loop below. */
     mem_read = MIN(mem_read, 1 + (reds - 1) * MC_LOOP_FACTOR);
@@ -1104,6 +1289,88 @@ static BFReturn bm_find_all_non_overlapping(BinaryFindContext *ctx,
     Sint needle_last = blen - 1;
     Sint mem_read;
 
+#if defined(ERTS_BM_SIMD_NEON) || defined(ERTS_BM_SIMD_SSE2)
+    if (blen == 1 && len - j >= 16) {
+        const bm_simd_vec_t first_v = bm_simd_splat(needle[0]);
+
+        while (j + 16 <= len) {
+            bm_simd_mask_t mask;
+
+            reds--;
+            mask = bm_simd_match1(haystack + j, first_v);
+            while (mask != 0) {
+                Uint k = bm_simd_first_lane(mask);
+                mask &= mask - 1;
+                if (ERTS_UNLIKELY(m >= allocated)) {
+                    out = bm_grow_matches(out, &allocated);
+                }
+                out[m].pos = (Uint)(j + k);
+                out[m].len = 1;
+                ++m;
+            }
+            j += 16;
+
+            if (reds == 0) {
+                state->pos = j;
+                state->m = m;
+                state->allocated = allocated;
+                state->out = out;
+                return BF_RESTART;
+            }
+        }
+    } else if (blen >= 2 && len - blen - j >= 15) {
+        Sint last_start = len - blen;
+        Uint blocks = 0;
+        Uint false_positives = 0;
+        const bm_simd_vec_t first_v = bm_simd_splat(needle[0]);
+        const bm_simd_vec_t last_v = bm_simd_splat(needle[needle_last]);
+
+        while (j + 15 <= last_start) {
+            bm_simd_mask_t mask;
+            Sint min_next_k = 0;
+
+            reds--;
+            blocks++;
+            mask = bm_simd_match2(haystack + j, needle_last, first_v, last_v);
+            while (mask != 0) {
+                Sint k = (Sint)bm_simd_first_lane(mask);
+                mask &= mask - 1;
+                if (k < min_next_k) {
+                    continue;
+                }
+                if (blen == 2 ||
+                    sys_memcmp(haystack + j + k + 1, needle + 1, blen - 2) == 0) {
+                    if (ERTS_UNLIKELY(m >= allocated)) {
+                        out = bm_grow_matches(out, &allocated);
+                    }
+                    out[m].pos = (Uint)(j + k);
+                    out[m].len = (Uint)blen;
+                    ++m;
+                    min_next_k = k + blen;
+                    if (min_next_k >= 16) {
+                        break;
+                    }
+                } else {
+                    false_positives++;
+                }
+            }
+            j += (min_next_k > 16) ? min_next_k : 16;
+
+            if (reds == 0) {
+                state->pos = j;
+                state->m = m;
+                state->allocated = allocated;
+                state->out = out;
+                return BF_RESTART;
+            }
+            /* Bail out to O(N) Boyer-Moore on adversarial periodic inputs. */
+            if (blen > 4 && blocks >= 8 && false_positives > blocks * 4) {
+                break;
+            }
+        }
+    }
+#endif
+
     for(;;) {
 	if (i < 0) {
 	    mem_read = len - needle_last - j;
@@ -1135,19 +1402,11 @@ static BFReturn bm_find_all_non_overlapping(BinaryFindContext *ctx,
 	for (i = needle_last; i >= 0 && needle[i] == haystack[i + j]; --i)
 	    ;
 	if (i < 0) { /* found */
-	    if (m >= allocated) {
-		if (!allocated) {
-		    allocated = 10;
-		    out = erts_alloc(ERTS_ALC_T_BINARY_FIND,
-				     sizeof(FindallData) * allocated);
-		} else {
-		    allocated *= 2;
-		    out = erts_realloc(ERTS_ALC_T_BINARY_FIND, out,
-				       sizeof(FindallData) * allocated);
-		}
+	    if (ERTS_UNLIKELY(m >= allocated)) {
+		out = bm_grow_matches(out, &allocated);
 	    }
-	    out[m].pos = j;
-	    out[m].len = blen;
+	    out[m].pos = (Uint)j;
+	    out[m].len = (Uint)blen;
 	    ++m;
 	    j += blen;
 	} else {
