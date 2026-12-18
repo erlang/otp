@@ -39,6 +39,7 @@ Specifies a channel process to handle an SFTP subsystem.
 -include("ssh_xfer.hrl").
 -include("ssh_connect.hrl"). %% For ?DEFAULT_PACKET_SIZE and ?DEFAULT_WINDOW_SIZE
 
+-define(ROOT_BASE(Root), {Root, "/", undefined}).
 
 %%--------------------------------------------------------------------
 %% External exports
@@ -51,18 +52,19 @@ Specifies a channel process to handle an SFTP subsystem.
 
 
 -record(state, {
-                xf,             % [{channel,ssh_xfer states}...]
-                cwd,            % current dir (on first connect)
-                root,           % root dir
-                root_resolved,  % flag whether root was successfully resolved in init
-                pending,        % binary()
-                file_handler,   % atom() - callback module
-                file_state,     % state for the file callback module
-                max_files,      % integer >= 0 max no files sent during READDIR
-                max_handles,    % integer > 0  - max number of file handles
-                max_path,       % integer > 0 - max length of path
-                options,        % from the subsystem declaration
-                handles         % list of open handles
+                xf,                           % [{channel,ssh_xfer states}...]
+                cwd,                          % current dir (on first connect)
+                root,                         % root dir
+                root_resolved,                % flag whether root was successfully resolved in init
+                follow_symlinks_outside_root, % allow to exit root via symlink
+                pending,                      % binary()
+                file_handler,                 % atom() - callback module
+                file_state,                   % state for the file callback module
+                max_files,                    % integer >= 0 max no files sent during READDIR
+                max_handles,                  % integer > 0  - max number of file handles
+                max_path,                     % integer > 0 - max length of path
+                options,                      % from the subsystem declaration
+                handles                       % list of open handles
                 %% handle is either {<int>, directory, {AbsPath, unread|eof}} or
                 %% {<int>, file, {AbsPath, IoDevice}}
                }).
@@ -118,6 +120,28 @@ Options:
   [SFTP subsystem](hardening.md#sftp-subsystem) section in the Hardening guide
   for deployment recommendations.
 
+- **`follow_symlinks_outside_root`** - Only used together with `root`. The
+  default value is `false`: a symlink inside the root that points outside it
+  is not followed, and the operation fails as if the path did not exist. The
+  option is temporary and will be removed in a future release.
+
+  If set to `true`, such symlinks are followed. The client can then access the
+  file or directory tree the symlink points to, including further symlinks in
+  that tree. In a client supplied path, `..` never goes above the root. At the
+  target of a symlink that leads out of the root, or out of the directory tree
+  reached through such a symlink, `..` goes back to the directory holding the
+  symlink; elsewhere it goes to the parent directory. A symlink to a file
+  outside the root can only be the last component of a path.
+  `SSH_FXP_REALPATH` returns the path as seen by the client, for example
+  `/link/dir`. `SSH_FXP_READLINK` returns the target in the same form, or fails
+  with `SSH_FX_PERMISSION_DENIED` if the client cannot see the target.
+
+  Warning: with `true`, the root only protects files that no symlink leads to.
+  Whoever can create, replace or move symlinks inside the root, or inside a
+  directory tree a symlink points to, can give SFTP clients access to any file
+  the OS process running the Erlang emulator can access. See
+  [SFTP symlink risks](hardening.md#sftp-symlink-risks) in the Hardening guide.
+
 - **`sftpd_vsn`** - Sets the SFTP version to use. Defaults to 5. Version 6 is
   under development and limited.
 """.
@@ -128,6 +152,7 @@ Options:
                    {max_handles, integer()} |
                    {max_path, integer()} |
                    {root, string()} |
+                   {follow_symlinks_outside_root, boolean()} |
                    {sftpd_vsn, integer()}
                  ],
       Spec :: {Name, {CbMod,Options}},
@@ -167,24 +192,26 @@ init(Options) ->
     %% otherwise the realpath call won't work). But since symbolic links
     %% isn't supported on all platforms we have to use the root property
     %% supplied by the user.
-    {Root, State} = 
-	case resolve_symlinks(Root0, 
-                              false,
-                              false,
-			      #state{root = Root0,
-				     file_handler = FileMod, 
-				     file_state = FS1}) of
-	    {{ok, Root1}, State0} ->
+    {Root, State} =
+        case get_abs_path(resolve_symlinks(Root0,
+                                           false,
+                                           false,
+                                           #state{root = Root0,
+                                                  file_handler = FileMod,
+                                                  file_state = FS1})) of
+            {{ok, Root1}, State0} ->
                 {Root1, State0#state{root_resolved = true}};
-	    {{error, _}, State0} ->
+            {{error, _}, State0} ->
                 {Root0, State0#state{root_resolved = false}}
-	end,
+        end,
+    FollowSymlinksOutsideRoot = proplists:get_value(follow_symlinks_outside_root, Options, false),
     MaxLength = proplists:get_value(max_files, Options, 0),
     MaxHandles = proplists:get_value(max_handles, Options, 1000),
     MaxPath = proplists:get_value(max_path, Options, 4096),
     Vsn = proplists:get_value(sftpd_vsn, Options, 5),
     {ok,  State#state{cwd = CWD,
                       root = Root,
+                      follow_symlinks_outside_root = FollowSymlinksOutsideRoot,
                       max_files = MaxLength,
                       max_handles = MaxHandles,
                       max_path = MaxPath,
@@ -345,17 +372,16 @@ handle_op(?SSH_FXP_REALPATH, ReqId,
           State0) ->
     Res = case State0#state.root of
               "" ->
-                  resolve_symlinks(relate_file_name(RPath, State0, false),
-                                   false, false, State0);
+                  get_abs_path(resolve_symlinks(relate_file_name(RPath, State0, false),
+                                                false, false, State0));
               _ ->
-                  resolve_in_root(RPath, false, true, State0)
+                  get_vis_path(resolve_in_root(RPath, false, true, State0))
           end,
     case Res of
         {{ok, AbsPath}, State} ->
-            NewAbsPath = chroot_filename(AbsPath, State),
             XF = State#state.xf,
             Attr = #ssh_xfer_attr{type=directory},
-            ssh_xfer:xf_send_name(XF, ReqId, NewAbsPath, Attr),
+            ssh_xfer:xf_send_name(XF, ReqId, AbsPath, Attr),
             State;
         {{error, _} = Error, State} ->
             send_status(Error, ReqId, State)
@@ -365,7 +391,7 @@ handle_op(?SSH_FXP_OPENDIR, ReqId,
 	  State0 = #state{xf = #ssh_xfer{vsn = Vsn},
                           max_handles = MaxHandles}) ->
     
-    case resolve_in_root(RPath, false, true, State0) of
+    case get_abs_path(resolve_in_root(RPath, false, true, State0)) of
         {{ok, AbsPath}, State1 = #state{file_handler = FileMod, file_state = FS0}} ->
             XF = State1#state.xf,
             {IsDir, FS1} = FileMod:is_dir(AbsPath, FS0),
@@ -456,25 +482,32 @@ handle_op(?SSH_FXP_WRITE, ReqId,
     end;
 handle_op(?SSH_FXP_READLINK, ReqId, <<?UINT32(PLen), RelPath:PLen/binary>>, State0) ->
     case resolve_in_root(RelPath, false, false, State0) of
-        {{ok, AbsPath}, State = #state{file_handler = FileMod, file_state = FS0}} ->
-            {Res, FS1} = FileMod:read_link(AbsPath, FS0),
-            case Res of
+        {{ok, AbsPath, _VisPath, Base}, State1 = #state{file_handler = FileMod, file_state = FS0}} ->
+            {Res1, FS1} = FileMod:read_link(AbsPath, FS0),
+            case Res1 of
                 {ok, NewPath} ->
-                    AbsTarget = filename:absname(NewPath, filename:dirname(AbsPath)),
-                    ChrootedPath = chroot_filename(canonicalize_filename(AbsTarget), State),
-                    ssh_xfer:xf_send_name(State#state.xf, ReqId, ChrootedPath,
-                                          #ssh_xfer_attr{type=regular});
+                    State2 = State1#state{file_state = FS1},
+                    case readlink_name(AbsPath, NewPath, Base, State2) of
+                        {{ok, ChrootedPath}, State} ->
+                            ssh_xfer:xf_send_name(State#state.xf, ReqId, ChrootedPath,
+                                                  #ssh_xfer_attr{type=regular}),
+                            State;
+                        {{error, Error}, State} ->
+                            ssh_xfer:xf_send_status(State#state.xf, ReqId,
+                                                    ssh_xfer:encode_erlang_status(Error)),
+                            State
+                    end;
                 {error, Error} ->
-                    ssh_xfer:xf_send_status(State#state.xf, ReqId,
-                                            ssh_xfer:encode_erlang_status(Error))
-            end,
-            State#state{file_state = FS1};
+                    ssh_xfer:xf_send_status(State1#state.xf, ReqId,
+                                            ssh_xfer:encode_erlang_status(Error)),
+                    State1#state{file_state = FS1}
+            end;
         {{error, _} = Error, State} ->
             send_status(Error, ReqId, State)
     end;
 handle_op(?SSH_FXP_SETSTAT, ReqId, <<?UINT32(PLen), BPath:PLen/binary,
 				    Attr/binary>>, State0) ->
-    case resolve_in_root(BPath, false, true, State0) of
+    case get_abs_path(resolve_in_root(BPath, false, true, State0)) of
         {{ok, Path}, State1} ->
             {Status, State} = set_stat(Attr, Path, State1),
             send_status(Status, ReqId, State);
@@ -483,7 +516,7 @@ handle_op(?SSH_FXP_SETSTAT, ReqId, <<?UINT32(PLen), BPath:PLen/binary,
     end;
 handle_op(?SSH_FXP_MKDIR, ReqId, <<?UINT32(PLen), BPath:PLen/binary,
                                   Attr/binary>>, State0) ->
-    case resolve_in_root(BPath, true, false, State0) of
+    case get_abs_path(resolve_in_root(BPath, true, false, State0)) of
         {{ok, Path}, State1 = #state{file_handler = FileMod, file_state = FS0}} ->
             {Res, FS1} = FileMod:make_dir(Path, FS0),
             State2 = State1#state{file_state = FS1},
@@ -512,7 +545,7 @@ handle_op(?SSH_FXP_FSETSTAT, ReqId, <<?UINT32(HLen), BinHandle:HLen/binary,
     end;
 handle_op(?SSH_FXP_REMOVE, ReqId, <<?UINT32(PLen), BPath:PLen/binary>>, 
           State0 = #state{xf = #ssh_xfer{vsn = Vsn}}) ->
-    case resolve_in_root(BPath, false, false, State0) of
+    case get_abs_path(resolve_in_root(BPath, false, false, State0)) of
         {{ok, Path}, State1 = #state{file_handler = FileMod, file_state = FS0}} ->
             {IsDir, FS1} = FileMod:is_dir(Path, FS0),
             State2 = State1#state{file_state = FS1},
@@ -534,7 +567,7 @@ handle_op(?SSH_FXP_REMOVE, ReqId, <<?UINT32(PLen), BPath:PLen/binary>>,
             send_status(Error, ReqId, State)
     end;
 handle_op(?SSH_FXP_RMDIR, ReqId, <<?UINT32(PLen), BPath:PLen/binary>>, State0) ->
-    case resolve_in_root(BPath, false, false, State0) of
+    case get_abs_path(resolve_in_root(BPath, false, false, State0)) of
         {{ok, Path}, State1 = #state{file_handler = FileMod, file_state = FS0}} ->
             {Status, FS1} = FileMod:del_dir(Path, FS0),
             State = State1#state{file_state = FS1},
@@ -584,7 +617,7 @@ handle_op(?SSH_FXP_SYMLINK, ReqId,
 	  <<?UINT32(PLen), Link:PLen/binary, ?UINT32(PLen2),
 	    Target:PLen2/binary>>, 
           State0) ->
-    case resolve_in_root(Link, true, false, State0) of
+    case get_abs_path(resolve_in_root(Link, true, false, State0)) of
         {{ok, LinkPath}, State1 = #state{file_handler = FileMod, file_state = FS0}} ->
             TargetPath = relate_file_name(Target, State1),
             {Status, FS1} = FileMod:make_symlink(TargetPath, LinkPath, FS0),
@@ -592,6 +625,38 @@ handle_op(?SSH_FXP_SYMLINK, ReqId,
             send_status(Status, ReqId, State);
         {{error, _} = Error, State} ->
             send_status(Error, ReqId, State)
+    end.
+
+readlink_name(AbsPath, NewPath, Base, #state{follow_symlinks_outside_root = false} = State) ->
+    RawTarget = filename:absname(NewPath, filename:dirname(AbsPath)),
+    {chroot_filename(canonicalize_filename(RawTarget), Base, State), State};
+readlink_name(AbsPath, NewPath, Base, #state{root = Root} = State0) ->
+    RawTarget = filename:absname(NewPath, filename:dirname(AbsPath)),
+    Comps = filename:split(RawTarget),
+    Fallback = case lists:member(".", Comps) orelse lists:member("..", Comps) of
+                   true -> {error, enoent};
+                   false -> chroot_filename(canonicalize_filename(RawTarget), Base, State0)
+               end,
+    ContBase = case is_within_root(Root, RawTarget) of
+                   true -> ?ROOT_BASE(Root);
+                   false -> get_containing_base(RawTarget, Base)
+               end,
+    case ContBase =/= none andalso not lists:member("..", Comps) of
+        true ->
+            ClientPath = visible_path(ContBase, RawTarget),
+            case resolve_in_root(ClientPath, true, false, State0) of
+                {{ok, _AbsTarget, VisPath, _}, State} ->
+                    {{ok, VisPath}, State};
+                {{error, _}, State} ->
+                    {Fallback, State}
+            end;
+        false ->
+            case resolve_parent(RawTarget, false, State0) of
+                {{ok, Target, _}, State} ->
+                    {chroot_filename(Target, Base, State), State};
+                {{error, _}, State} ->
+                    {Fallback, State}
+            end
     end.
 
 new_handle_id([]) -> 0;
@@ -773,7 +838,7 @@ fstat(ReqId, BinHandle, State) ->
 
 stat(ReqId, RelPath, State0, F) ->
     case resolve_in_root(RelPath, false, F =:= read_file_info, State0) of
-        {{ok, AbsPath}, State} ->
+        {{ok, AbsPath, _VisPath, _Base}, State} ->
             do_stat(ReqId, AbsPath, State, F);
         {{error, _} = Error, State} ->
             send_status(Error, ReqId, State)
@@ -878,7 +943,7 @@ do_open(ReqId, State0, Path, Flags) ->
     %% TODO: It seems we don't handle open flags properly, and create non-existing file when we
     %% shouldn't. Resolve this separately.
     case resolve_in_root(Path, true, true, State0) of
-        {{ok, AbsPath}, State1 = #state{file_handler = FileMod, file_state = FS0}} ->
+        {{ok, AbsPath, _VisPath, _Base}, State1 = #state{file_handler = FileMod, file_state = FS0}} ->
             {IsDir, FS1} = FileMod:is_dir(AbsPath, FS0),
             State2 = State1#state{file_state = FS1},
             case IsDir of
@@ -912,44 +977,52 @@ do_open(ReqId, State0, Path, Flags) ->
     end.
 
 %% resolve all symlinks in a path
-resolve_symlinks(Path, AllowLastMissing, Clamp, State0) ->
-    case resolve_symlinks_1(Path, AllowLastMissing, 32, Clamp, State0) of
-        {{ok, AccPath}, _LinkCnt, State} ->
-            {{ok, AccPath}, State};
+resolve_symlinks(Path, AllowLastMissing, Clamp, #state{root = Root} = State0) ->
+    case resolve_symlinks_1(Path, AllowLastMissing, 32, Clamp, State0, ?ROOT_BASE(Root)) of
+        {{ok, AccPath, Base}, _LinkCnt, State} ->
+            {{ok, AccPath, Base}, State};
         {Error, State} ->
             {Error, State}
     end.
 
-resolve_symlinks_1(Path, AllowLastMissing, LinkCnt, Clamp, State) ->
-    resolve_symlinks_2(filename:split(Path), AllowLastMissing, LinkCnt, Clamp, State, []).
+resolve_symlinks_1(Path, AllowLastMissing, LinkCnt, Clamp, State, Base) ->
+    resolve_symlinks_2(filename:split(Path), AllowLastMissing, LinkCnt, Clamp, State, Base, []).
 
-resolve_symlinks_2(["." | RestPath], AllowLastMissing, LinkCnt, Clamp, State, AccPath) ->
-    resolve_symlinks_2(RestPath, AllowLastMissing, LinkCnt, Clamp, State, AccPath);
+resolve_symlinks_2(["." | RestPath], AllowLastMissing, LinkCnt, Clamp, State0, Base, AccPath) ->
+    case is_dir(AccPath, State0) of
+        {true, State} ->
+            resolve_symlinks_2(RestPath, AllowLastMissing, LinkCnt, Clamp, State, Base, AccPath);
+        {false, State} ->
+            %% Path cannot continue if last element is not directory
+            %% "ls file/."
+            %% "ls: cannot access 'file/.: Not a directory"
+            {{error, enotdir}, State}
+    end;
 resolve_symlinks_2([".." | RestPath], AllowLastMissing, LinkCnt, Clamp,
-                   #state{root = Root} = State, AccPath) when Clamp, Root =/= "", Root =:= AccPath ->
+                   #state{root = Root} = State, {AccPath, _, Up} = Base, AccPath) when Clamp, Root =/= "" ->
     %% If root directory is set, make .. a noop so client gets clamped at root directory
-    %% instead of getting an error. Only applied to client supplied path components (Clamp == true),
+    %% instead of getting an error. If we're outside root directory via symlink, going to ..
+    %% leaves the symlink and goes back to previous directory in client visible path.
+    %% Only applied to client supplied path components (Clamp == true),
     %% symlink targets are resolved with Clamp = false.
-    resolve_symlinks_2(RestPath, AllowLastMissing, LinkCnt, Clamp, State, AccPath);
-resolve_symlinks_2([".." | RestPath], AllowLastMissing, LinkCnt, Clamp, State, AccPath) ->
-    %% Remove the last path component
-    Path = case filename:split(AccPath) of
-               [_FsRoot] when AccPath =/= [] ->
-                   case filename:pathtype(AccPath) of
-                       relative ->
-                           %% Only one component in relative path, parent of "a" is ""
-                           "";
-                       _ ->
-                           %% ".." of the file system root is the root itself (POSIX)
-                           AccPath
-                   end;
-               [] ->
-                   "";
-               AccPathComps ->
-                   filename:join(lists:droplast(AccPathComps))
-           end,
-    resolve_symlinks_2(RestPath, AllowLastMissing, LinkCnt, Clamp, State, Path);
-resolve_symlinks_2([PathComp | RestPath], AllowLastMissing, LinkCnt0, Clamp, State0, AccPath0) ->
+    case Up of
+        undefined ->
+            resolve_symlinks_2(RestPath, AllowLastMissing, LinkCnt, Clamp, State, Base, AccPath);
+        {LinkDir, UpBase} ->
+            resolve_symlinks_2(RestPath, AllowLastMissing, LinkCnt, Clamp, State, UpBase, LinkDir)
+    end;
+resolve_symlinks_2([".." | RestPath], AllowLastMissing, LinkCnt, Clamp, State0, Base, AccPath) ->
+    case is_dir(AccPath, State0) of
+        {true, State} ->
+            Path = drop_last_path_component(AccPath),
+            resolve_symlinks_2(RestPath, AllowLastMissing, LinkCnt, Clamp, State, Base, Path);
+        {false, State} ->
+            %% Path cannot continue if last element is not directory
+            %% "ls file/.."
+            %% "ls: cannot access 'file/..: Not a directory"
+            {{error, enotdir}, State}
+    end;
+resolve_symlinks_2([PathComp | RestPath], AllowLastMissing, LinkCnt0, Clamp, State0, Base0, AccPath0) ->
     #state{file_handler = FileMod, file_state = FS0} = State0,
     AccPath = filename:join(AccPath0, PathComp),
     {Res, FS1} = FileMod:read_link(AccPath, FS0),
@@ -965,33 +1038,72 @@ resolve_symlinks_2([PathComp | RestPath], AllowLastMissing, LinkCnt0, Clamp, Sta
             AllowMissing = AllowLastMissing andalso RestPath =:= [],
             %% Set Clamp = false, so symlink targets don't get clamped to root, they should return
             %% error for such cases instead
-            case resolve_symlinks_1(Target1, AllowMissing, LinkCnt0-1, false, State1) of
-                {{ok, Target}, LinkCnt, #state{root = Root} = State} when Clamp, Root =/= "" ->
-                    %% Clamp == true, user supplied path, check if it's within configured root
-                    case is_within_root(Root, Target) of
-                        true ->
-                            resolve_symlinks_2(RestPath, AllowLastMissing, LinkCnt, Clamp, State, Target);
-                        false ->
-                            {{error, enoent}, State}
+            case resolve_symlinks_1(Target1, AllowMissing, LinkCnt0-1, false, State1, Base0) of
+                {{ok, Target, Base0}, LinkCnt, #state{root = Root} = State2} when Clamp, Root =/= "" ->
+                    %% Clamp == true, user supplied path, check if it's within configured root, or
+                    %% current base, get next base if target points to directory or to a file
+                    %% as last component
+                    %% resolve_symlinks_1 couldn't change the base, because it was executed with
+                    %% Clamp = false
+                    case next_base(Target, AccPath0, PathComp, Base0, State2) of
+                        {ok, Base, State3} ->
+                            case is_dir_or_last(Target, RestPath, State3) of
+                                {true, State} ->
+                                    resolve_symlinks_2(RestPath, AllowLastMissing, LinkCnt, Clamp,
+                                                       State, Base, Target);
+                                {false, State} ->
+                                    {{error, enotdir}, State}
+                            end;
+                        Other ->
+                            Other
                     end;
-                {{ok, Target}, LinkCnt, State} ->
+                {{ok, Target, Base0}, LinkCnt, State} ->
                     %% Clamp == false, we process such symlink targets even if they go outside configured
                     %% root. They will be rejected if final path ends outside root, otherwise we allow
                     %% to escape root temporarily if the final path goes back into root.
-                    resolve_symlinks_2(RestPath, AllowLastMissing, LinkCnt, Clamp, State, Target);
+                    resolve_symlinks_2(RestPath, AllowLastMissing, LinkCnt, Clamp, State, Base0, Target);
                 {Error, State} ->
                     {Error, State}
             end;
         {error, einval} -> % path exists, but is not a symlink
-            resolve_symlinks_2(RestPath, AllowLastMissing, LinkCnt0, Clamp, State1, AccPath);
+            resolve_symlinks_2(RestPath, AllowLastMissing, LinkCnt0, Clamp, State1, Base0, AccPath);
         {error, enoent} when AllowLastMissing, RestPath =:= [] ->
-            {{ok, AccPath}, LinkCnt0, State1};
+            {{ok, AccPath, Base0}, LinkCnt0, State1};
         {error, _} = Error ->
             {Error, State1}
     end;
-resolve_symlinks_2([], _AllowLastMissing, LinkCnt, _Clamp, State, AccPath) ->
-    {{ok, AccPath}, LinkCnt, State}.
+resolve_symlinks_2([], _AllowLastMissing, LinkCnt, _Clamp, State, Base, AccPath) ->
+    {{ok, AccPath, Base}, LinkCnt, State}.
 
+
+next_base(Target, LinkDir, PathComp, {BaseDir, _, _} = Base,
+          #state{root = Root, follow_symlinks_outside_root = Follow} = State) ->
+    case {is_within_root(Root, Target), is_within_root(BaseDir, Target)} of
+        {true, _} ->
+            %% Link target is within root, reset base to root
+            {ok, ?ROOT_BASE(Root), State};
+        {false, true} when Follow ->
+            %% Link target is within base, but not within root (base is not under root)
+            %% keep this base
+            {ok, Base, State};
+        {false, false} when Follow ->
+            %% Link target is outside base and root, figure out the new base
+            case is_within_root(BaseDir, LinkDir) of
+                true ->
+                    LinkVis = filename:join(visible_path(Base, LinkDir), PathComp),
+                    NewBase = {Target, LinkVis, {LinkDir, Base}},
+                    {ok, NewBase, State};
+                false ->
+                    {{error, enoent}, State}
+            end;
+        _ ->
+            {{error, enoent}, State}
+    end.
+
+is_dir_or_last(_Target, [], State) ->
+    {true, State};
+is_dir_or_last(Target, _RestPath, State) ->
+    is_dir(Target, State).
 
 %% The File argument is always in a user visible file system, i.e.
 %% is under Root and is relative to CWD or Root, if starts with "/".
@@ -1114,12 +1226,21 @@ canonicalize_filename_2([A | Rest], Acc) ->
 canonicalize_filename_2([], Acc) ->
     lists:reverse(Acc).
 
-%% return a filename which is relative to the root directory
-%% (any filename that's outside the root directory is forced to the root)
-chroot_filename(Filename, #state{root = Root}) ->
-    FilenameComps0 = filename:split(Filename),
-    RootComps = filename:split(Root),
-    filename:join(chroot_filename_2(FilenameComps0, RootComps)).
+%% Return a filename which is relative to root, base or any parent base of current base
+chroot_filename(FileName, Base0, #state{root = Root, follow_symlinks_outside_root = Follow}) ->
+    case is_within_root(Root, FileName) of
+        true ->
+            {ok, visible_path(?ROOT_BASE(Root), FileName)};
+        false when Follow ->
+            case get_containing_base(FileName, Base0) of
+                none ->
+                    {error, eacces};
+                Base ->
+                    {ok, visible_path(Base, FileName)}
+            end;
+        false ->
+            {ok, "/"}
+    end.
 
 chroot_filename_2([PathComp | FilenameRest], [PathComp | RootRest]) ->
     chroot_filename_2(FilenameRest, RootRest);
@@ -1132,6 +1253,30 @@ chroot_filename_2(_FilenameComps, _RootComps) ->
     %% both cases we want to force the filename to the root.
     ["/"].
 
+%% Return client visible path within BaseDir
+visible_path({BaseDir, Visible, _UpBase}, Path) ->
+    %% Examples:
+    %% BaseDir: "/srv/root", Visible: "/", Path: "/srv/root/dir/file", Result: "/dir/file"
+    %% BaseDir: "/srv/root", Visible: "/", Path: "/srv/root", Result: "/"
+    %% BaseDir: "/data/outside", Visible: "/out", Path: "/data/outside", Result: "/out"
+    %% BaseDir: "/data/other", Visible: "/out/nested", Path: "/data/other/file", Result: "/out/nested/file"
+    ["/" | ChrootedToBase] = chroot_filename_2(filename:split(Path), filename:split(BaseDir)),
+    filename:join([Visible | ChrootedToBase]).
+
+%% Get base that contains the target
+%% walking up the chain of bases
+get_containing_base(Target, {BaseDir, _Visible, Up} = Base) ->
+    case is_within_root(BaseDir, Target) of
+        true ->
+            Base;
+        false ->
+            case Up of
+                undefined ->
+                    none;
+                {_LinkDir, UpBase} ->
+                    get_containing_base(Target, UpBase)
+            end
+    end.
 
 read_file(ReqId, IoDevice, Offset, Len,	
 	  State0 = #state{file_handler = FileMod, file_state = FS0}) ->
@@ -1244,11 +1389,11 @@ maybe_increase_recv_window(ConnectionManager, ChannelId, Options) ->
 %% This is needed because some operations act on symlink itself instead of what it points to.
 resolve_in_root(ClientPath, _AllowLastMissing, _ResolveLast, #state{root = ""} = State) ->
     AbsPath = relate_file_name(ClientPath, State),
-    {{ok, AbsPath}, State};
+    {{ok, AbsPath, AbsPath, ?ROOT_BASE("")}, State};
 resolve_in_root(ClientPath, AllowLastMissing, ResolveLast,
                 #state{root = Root0, root_resolved = false} = State0) ->
     %% Root couldn't be resolved at init, try to resolve it again if it's set
-    case resolve_symlinks(Root0, false, false, State0) of
+    case get_abs_path(resolve_symlinks(Root0, false, false, State0)) of
         {{ok, Root}, State1} ->
             State = State1#state{root = Root, root_resolved = true},
             resolve_in_root(ClientPath, AllowLastMissing, ResolveLast, State);
@@ -1259,18 +1404,18 @@ resolve_in_root(ClientPath, AllowLastMissing, ResolveLast,
     end;
 resolve_in_root(ClientPath, AllowLastMissing, ResolveLast, State0) ->
     RelPath = relate_file_name(ClientPath, State0, false),
-    {Res, #state{root = Root} = State} =
+    {Res, State} =
         case ResolveLast of
             true ->
                 resolve_symlinks(RelPath, AllowLastMissing, true, State0);
             false ->
-                resolve_parent(RelPath, State0)
+                resolve_parent(RelPath, true, State0)
         end,
     case Res of
-        {ok, AbsPath} ->
-            case Root =:= "" orelse is_within_root(Root, AbsPath) of
+        {ok, AbsPath, {BaseDir, _, _} = Base} ->
+            case is_within_root(BaseDir, AbsPath) of
                 true ->
-                    {{ok, AbsPath}, State};
+                    {{ok, AbsPath, visible_path(Base, AbsPath), Base}, State};
                 false ->
                     {{error, enoent}, State}
             end;
@@ -1279,25 +1424,25 @@ resolve_in_root(ClientPath, AllowLastMissing, ResolveLast, State0) ->
     end.
 
 %% Resolve all symlinks except last component.
-resolve_parent(Path, State0) ->
+resolve_parent(Path, Clamp, State0) ->
     %% Split is used because filename:basename("/a/b/c/") returns "c"
     %% but filename:dirname("/a/b/c/") returns "/a/b/c" (only trailing slash removed)
     case lists:reverse(filename:split(Path)) of
         [Base | Rest] when Base =/= ".", Base =/= "..", Rest =/= [] ->
-            case resolve_symlinks(filename:join(lists:reverse(Rest)), false, true, State0) of
-                {{ok, Dir}, State} ->
-                    {{ok, filename:join(Dir, Base)}, State};
+            case resolve_symlinks(filename:join(lists:reverse(Rest)), false, Clamp, State0) of
+                {{ok, Dir, DirBase}, State} ->
+                    {{ok, filename:join(Dir, Base), DirBase}, State};
                 Error ->
                     Error
             end;
         _ ->
-            resolve_symlinks(Path, false, true, State0)
+            resolve_symlinks(Path, false, Clamp, State0)
     end.
 
 resolve_rename_paths(BPath1, BPath2, State0) ->
-    case resolve_in_root(BPath1, false, false, State0) of
+    case get_abs_path(resolve_in_root(BPath1, false, false, State0)) of
         {{ok, Path1}, State1} ->
-            case resolve_in_root(BPath2, true, false, State1) of
+            case get_abs_path(resolve_in_root(BPath2, true, false, State1)) of
                 {{ok, Path2}, State} ->
                     {ok, Path1, Path2, State};
                 {Error, State} ->
@@ -1305,6 +1450,42 @@ resolve_rename_paths(BPath1, BPath2, State0) ->
             end;
         {Error, State} ->
             {Error, State}
+    end.
+
+%% Extract paths from results
+get_abs_path({{ok, AbsPath, _Base}, State}) ->
+    {{ok, AbsPath}, State};
+get_abs_path({{ok, AbsPath, _VisPath, _Base}, State}) ->
+    {{ok, AbsPath}, State};
+get_abs_path(Other) ->
+    Other.
+
+get_vis_path({{ok, _AbsPath, VisPath, _Base}, State}) ->
+    {{ok, VisPath}, State};
+get_vis_path(Other) ->
+    Other.
+
+%% is directory
+is_dir(Target, #state{file_handler = FileMod, file_state = FS0} = State) ->
+    {IsDir, FS} = FileMod:is_dir(Target, FS0),
+    {IsDir, State#state{file_state = FS}}.
+
+%% Drop last path component
+drop_last_path_component(Path) ->
+    case filename:split(Path) of
+        [_FsRoot] when Path =/= [] ->
+            case filename:pathtype(Path) of
+                relative ->
+                    %% Only one component in relative path, parent of "a" is ""
+                    "";
+                _ ->
+                    %% ".." of the file system root is the root itself (POSIX)
+                    Path
+            end;
+        [] ->
+            "";
+        PathComps ->
+            filename:join(lists:droplast(PathComps))
     end.
 
 %%%################################################################
