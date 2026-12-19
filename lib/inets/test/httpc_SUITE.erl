@@ -220,6 +220,7 @@ only_simulated() ->
      content_length_for_empty_body_requests,
      content_length_via_headers_as_is,
      abnormal_header_size,
+     close_delimited_body_size,
      invalid_content_length,
      abnormal_trailer_size
     ].
@@ -2462,6 +2463,22 @@ abnormal_header_size(Config) ->
                       [{max_header_size, nolimit},
                        {body_format, binary}],
                       Profile),
+    ok.
+
+%%-------------------------------------------------------------------------
+close_delimited_body_size() ->
+    [{doc, "max_body_size also limits a body that ends when the server "
+           "closes the connection, which has no length to check up front"}].
+close_delimited_body_size(Config) ->
+    Request = {url(group_name(Config), "/http_1_0_no_length_multiple.html", Config), []},
+    Profile = ?profile(Config),
+    {error, body_too_big} =
+        httpc:request(get, Request, [?SSL_NO_VERIFY],
+                      [{max_body_size, 1000}], Profile),
+    {ok, {{_, 200, _}, _, Body}} =
+        httpc:request(get, Request, [?SSL_NO_VERIFY],
+                      [{max_body_size, 10000}, {body_format, binary}], Profile),
+    true = byte_size(Body) > 1000,
     ok.
 
 %%-------------------------------------------------------------------------
