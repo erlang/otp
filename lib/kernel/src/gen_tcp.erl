@@ -918,7 +918,21 @@ send(?module_socket(GenTcpMod, _) = S, Packet) when is_atom(GenTcpMod) ->
 send(S, Packet) when is_port(S) ->
     case inet_db:lookup_socket(S) of
 	{ok, Mod} ->
-	    Mod:send(S, Packet);
+            case Mod:send(S, Packet) of
+                {error, einval} ->
+                    %% The send can race with a close after the first
+                    %% socket lookup. inet_db:lookup_socket uses
+                    %% port_get_data, which treats a closing port as
+                    %% invalid, so look up the socket again.
+                    case inet_db:lookup_socket(S) of
+                        {error, closed} ->
+                            {error, closed};
+                        _ ->
+                            {error, einval}
+                    end;
+                Result ->
+                    Result
+            end;
 	Error ->
 	    Error
     end.

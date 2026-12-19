@@ -63,6 +63,7 @@
 	 no_accept/1, close_with_pending_output/1, active_n/1,
          active_n_closed/1,
 	 data_before_close/1,
+         send_closed_by_other_process/1,
 	 iter_max_socks/1,
 	 get_status/1,
 	 passive_sockets/1, accept_closed_by_other_process/1,
@@ -117,6 +118,8 @@
          otp_20104_ipv4/1, otp_20104_ipv6/1,
          send_block_unblock/1,
          prim_inet_recv_marker/1,
+         prim_inet_send_closed/1,
+         prim_inet_send_invalid/1,
          otp_20257/1,
          cve_2026_75538/1,
          cve_2026_128875/1,
@@ -224,7 +227,8 @@ inet_backend_default_cases() ->
     all_std_cases().
 
 inet_backend_inet_cases() ->
-    [prim_inet_recv_marker] ++ all_std_cases().
+    [prim_inet_recv_marker, prim_inet_send_closed,
+     prim_inet_send_invalid] ++ all_std_cases().
 
 inet_backend_socket_cases() ->
     all_std_cases().
@@ -280,6 +284,7 @@ close_cases() ->
      close_with_pending_output,
      data_before_close,
      accept_closed_by_other_process,
+     send_closed_by_other_process,
      otp_3924,
      closed_socket
     ].
@@ -1766,6 +1771,82 @@ do_accept_closed_by_other_process(Config, Addr) ->
             ok;
         {Child, Other} ->
             ct:fail({"Wrong result of gen_tcp:accept", Other})
+    end.
+
+%% Tests that gen_tcp:send returns {error, closed} when another
+%% process closes the socket while sends are in progress.  Use many
+%% sending processes to widen the small window in which the close
+%% can happen between the socket lookup and the port command.
+send_closed_by_other_process(Config) when is_list(Config) ->
+    Cond = fun() -> ok end,
+    Pre  = fun() -> case ?WHICH_LOCAL_ADDR(inet) of
+                        {ok, Addr} ->
+                            Addr;
+                        {error, Reason} ->
+                            throw({skip, Reason})
+                    end
+           end,
+    TC   = fun(Addr) -> do_send_closed_by_other_process(Config, Addr) end,
+    Post = fun(_) -> ok end,
+    ?TC_TRY(?FUNCTION_NAME, Cond, Pre, TC, Post).
+
+do_send_closed_by_other_process(Config, Addr) ->
+    {ok, L} = ?LISTEN(Config, 0, [binary, {ip, Addr}, {active, false}]),
+    {ok, {_, Port}} = inet:sockname(L),
+    {ok, C} = ?CONNECT(Config, Addr, Port,
+                       [binary, {ip, Addr}, {active, false}]),
+    {ok, S} = gen_tcp:accept(L),
+    Parent = self(),
+    Senders = [spawn(fun() -> send_closed_loop(Parent, S) end)
+               || _ <- lists:seq(1, 32)],
+    wait_send_started(Senders),
+    ok = gen_tcp:close(S),
+    Results = [collect_send_result(Pid) || Pid <- Senders],
+    ok = gen_tcp:close(C),
+    ok = gen_tcp:close(L),
+    case lists:usort(Results) of
+        [{error, closed}] ->
+            ok;
+        Unexpected ->
+            ct:fail({unexpected_send_results, Unexpected})
+    end.
+
+send_closed_loop(Parent, S) ->
+    case gen_tcp:send(S, <<"x">>) of
+        ok ->
+            Parent ! {send_started, self()},
+            send_closed_loop_1(Parent, S);
+        Error ->
+            Parent ! {send_result, self(), Error}
+    end.
+
+send_closed_loop_1(Parent, S) ->
+    case gen_tcp:send(S, <<"x">>) of
+        ok ->
+            send_closed_loop_1(Parent, S);
+        Error ->
+            Parent ! {send_result, self(), Error}
+    end.
+
+wait_send_started([]) ->
+    ok;
+wait_send_started([Pid | Pids]) ->
+    receive
+        {send_started, Pid} ->
+            wait_send_started(Pids);
+        {send_result, Pid, Error} ->
+            ct:fail({send_failed_before_close, Error})
+    after 5000 ->
+            ct:fail(senders_not_started)
+    end.
+
+collect_send_result(Pid) ->
+    receive
+        {send_result, Pid, Result} ->
+            Result
+    after 5000 ->
+            erlang:exit_signal(Pid, kill),
+            timeout
     end.
 
 repeat(N, Fun) ->
@@ -9988,6 +10069,54 @@ prim_inet_recv_marker(_Config) ->
 
     ok.
 
+
+%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%
+
+%% Test that prim_inet:send reports a closed port as closed.
+%% gen_tcp:send normally rejects such sockets before calling prim_inet,
+%% so call prim_inet directly to exercise its port_command error path.
+prim_inet_send_closed(_Config) ->
+    {ok, L} = gen_tcp:listen(0, [{inet_backend, inet},
+                                 {ip, loopback},
+                                 binary, {active, false}]),
+    {ok, {Addr, Port}} = inet:sockname(L),
+    {ok, C} = gen_tcp:connect(Addr, Port,
+                              [{inet_backend, inet},
+                               {ip, loopback},
+                               binary, {active, false}]),
+    {ok, S} = gen_tcp:accept(L),
+    Parent = self(),
+    spawn(fun() ->
+                  ok = gen_tcp:close(S),
+                  Parent ! closed
+          end),
+    receive closed -> ok after 5000 -> ct:fail(close_timeout) end,
+    Result = prim_inet:send(S, <<"x">>),
+    ok = gen_tcp:close(C),
+    ok = gen_tcp:close(L),
+    ?assertEqual({error, closed}, Result),
+    ok.
+
+%% Test that prim_inet:send keeps reporting invalid input as einval.
+%% This distinguishes bad input on an open socket from a closed port.
+prim_inet_send_invalid(_Config) ->
+    {ok, L} = gen_tcp:listen(0, [{inet_backend, inet},
+                                 {ip, loopback},
+                                 binary, {active, false}]),
+    {ok, {Addr, Port}} = inet:sockname(L),
+    {ok, C} = gen_tcp:connect(Addr, Port,
+                              [{inet_backend, inet},
+                               {ip, loopback},
+                               binary, {active, false}]),
+    {ok, S} = gen_tcp:accept(L),
+    DataResult = prim_inet:send(S, bad_atom),
+    OptsResult = prim_inet:send(S, <<"x">>, [bad_option]),
+    ok = gen_tcp:close(S),
+    ok = gen_tcp:close(C),
+    ok = gen_tcp:close(L),
+    ?assertEqual({error, einval}, DataResult),
+    ?assertEqual({error, einval}, OptsResult),
+    ok.
 
 %%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%
 
