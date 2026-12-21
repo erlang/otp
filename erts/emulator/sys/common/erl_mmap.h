@@ -26,7 +26,7 @@
 #include "sys.h"
 #include "erl_printf.h"
 
-#if defined(ARCH_64)
+#if defined(ARCH_64) && !defined(HALFWORD_HEAP)
 #  define ERTS_MMAP_SUPERALIGNED_BITS (14)
 #else
 #  define ERTS_MMAP_SUPERALIGNED_BITS (18)
