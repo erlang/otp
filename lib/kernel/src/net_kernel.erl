@@ -163,6 +163,8 @@ in the Erlang Reference Manual.
 	  conn_owners = #{}, %% Map of connection owner pids,
 	  dist_ctrlrs = #{}, %% Map of dist controllers (local ports or pids),
 	  pend_owners = #{}, %% Map of potential owners
+          disconnecting = #{}, %% Map of dist controllers being
+                               %% disconnected => callers to reply to
 	  listen,       %% list of  #listen
 	  allowed,       %% list of allowed nodes in a restricted system
 	  verbose = 0,   %% level of verboseness
@@ -1185,8 +1187,13 @@ handle_call({disconnect, Node}, From, State) when Node =:= node() ->
     async_reply({reply, false, State}, From);
 handle_call({disconnect, Node}, From, State) ->
     verbose({disconnect, Node}, 1, State),
-    {Reply, State1} = do_disconnect(Node, State, false),
-    async_reply({reply, Reply, State1}, From);
+    case do_disconnect(Node, State, {reply, From}) of
+        {true, State1} ->
+            %% Replied when the controller has terminated...
+            {noreply, State1};
+        {false, State1} ->
+            async_reply({reply, false, State1}, From)
+    end;
 
 %%
 %% The spawn/4 BIF ends up here.
@@ -1629,7 +1636,7 @@ handle_info({From,registered_send,To,Mess},State) ->
 handle_info({From,badcookie,_To,_Mess}, State) ->
     error_logger:error_msg("~n** Got OLD cookie from ~w~n",
 			   [getnode(From)]),
-    {_Reply, State1} = do_disconnect(getnode(From), State, false),
+    {_Reply, State1} = do_disconnect(getnode(From), State, true),
     {noreply,State1};
 
 %%
@@ -1732,8 +1739,20 @@ generate_node_name(Host, State0) ->
 %% the handle_info return value !
 %% -----------------------------------------------------------
 
-handle_exit(Pid, Reason, State) ->
-    catch do_handle_exit(Pid, Reason, State).
+handle_exit(Pid, Reason, #state{disconnecting = Disc} = State) ->
+    case maps:take(Pid, Disc) of
+        error ->
+            catch do_handle_exit(Pid, Reason, State);
+        {Waiting, Disc1} ->
+            %% A controller that we have asked to disconnect has
+            %% terminated. Reply to the callers of disconnect/1 once
+            %% the connection has been taken down...
+            Res = (catch do_handle_exit(Pid, Reason,
+                                        State#state{disconnecting = Disc1})),
+            lists:foreach(fun (From) -> gen_server:reply(From, true) end,
+                          lists:reverse(Waiting)),
+            Res
+    end.
 
 do_handle_exit(Pid, Reason, State) ->
     listen_exit(Pid, Reason, State),
@@ -2132,19 +2151,19 @@ do_disconnect(Node, State, Async) ->
 	    {false, State}
     end.
 
-disconnect_ctrlr(Ctrlr, S0, Async) ->
+%% Async is either 'true' or {reply, From}. In the latter case From
+%% is replied 'true' when the 'EXIT' of the controller has been
+%% handled (see handle_exit/3). We never wait here for the controller
+%% to terminate, since it may take a long time (for example if it
+%% traps exits and is blocked in a send), and net_kernel needs to
+%% keep serving requests and ticking connections meanwhile.
+disconnect_ctrlr(Ctrlr, S0, true) ->
     exit(Ctrlr, disconnect),
-    S2 = case Async of
-             true ->
-                 S0;
-             false ->
-                 receive
-                     {'EXIT',Ctrlr,Reason} ->
-                         {_,S1} = handle_exit(Ctrlr, Reason, S0),
-                         S1
-                 end
-         end,
-    {true, S2}.
+    {true, S0};
+disconnect_ctrlr(Ctrlr, #state{disconnecting = Disc} = S0, {reply, From}) ->
+    exit(Ctrlr, disconnect),
+    Waiting = maps:get(Ctrlr, Disc, []),
+    {true, S0#state{disconnecting = Disc#{Ctrlr => [From | Waiting]}}}.
 
 
 %%
