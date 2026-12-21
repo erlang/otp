@@ -40,6 +40,7 @@
 	 inet_dist_options_options/1,
          net_ticker_spawn_options/1,
          blocking_dist_select/1,
+         blocking_sync_disconnect/1,
 	 monitor_nodes_nodedown_reason/1,
 	 monitor_nodes_complex_nodedown_reason/1,
 	 monitor_nodes_node_type/1,
@@ -76,7 +77,8 @@
 
 -export([init_per_testcase/2, end_per_testcase/2]).
 
--export([dist_cntrlr_output_test_size/2]).
+-export([dist_cntrlr_output_test_size/2,
+         dist_cntrlr_output_loop_trap_exit/2]).
 
 -export([pinger/1]).
 
@@ -109,6 +111,7 @@ all() ->
      table_waste, net_setuptime, inet_dist_options_options,
      net_ticker_spawn_options,
      blocking_dist_select,
+     blocking_sync_disconnect,
      {group, monitor_nodes},
      erl_uds_dist_smoke_test,
      erl_1424, net_kernel_start,
@@ -1378,6 +1381,77 @@ blocking_dist_select(Config) when is_list(Config) ->
     stop_node(N1),
     stop_node(N2),
 
+    ok.
+
+%% erlang:disconnect_node/1 should not block net_kernel while the
+%% connection's controller has not yet terminated (GH-12266).
+blocking_sync_disconnect(Config) when is_list(Config) ->
+    [NN1, NN2] = get_numbered_nodenames(2, node),
+    {ok, N1} = start_node("", NN1,
+                          "-proto_dist gen_tcp "
+                          "-gen_tcp_dist_output_loop "
+                          ?MODULE_STRING " dist_cntrlr_output_loop_trap_exit "
+                          "-connect_all false"),
+    {ok, N2} = start_node("", NN2,
+                          "-proto_dist gen_tcp "
+                          "-connect_all false"),
+    try
+        pong = erpc:call(N1, net_adm, ping, [N2]),
+        Ctrlr = proplists:get_value(N2, erpc:call(N1, erlang, system_info,
+                                                  [dist_ctrl])),
+        true = is_pid(Ctrlr),
+        {trap_exit, true} = erpc:call(N1, erlang, process_info,
+                                      [Ctrlr, trap_exit]),
+
+        %% The controller traps exits and ignores the 'disconnect' exit
+        %% signal from net_kernel, so the disconnects cannot complete...
+        Self = self(),
+        Disconnecting = make_ref(),
+        Disconnect = fun () ->
+                             Self ! Disconnecting,
+                             exit({disconnect_result,
+                                   erlang:disconnect_node(N2)})
+                     end,
+        PMs = [spawn_monitor(N1, Disconnect), spawn_monitor(N1, Disconnect)],
+        receive Disconnecting -> ok end,
+        receive Disconnecting -> ok end,
+        receive
+            {'DOWN', _, process, _, DR1} ->
+                ct:fail({unexpected, DR1})
+        after
+            500 ->
+                ok
+        end,
+
+        %% ... but net_kernel on N1 should not be blocked meanwhile.
+        NetTickTime = erpc:call(N1, net_kernel, get_net_ticktime, [], 5000),
+        true = is_integer(NetTickTime),
+        true = lists:member(N2, erpc:call(N1, erlang, nodes, [])),
+
+        %% When the controller finally terminates, both disconnects
+        %% should return true, and the connection should be gone.
+        true = erpc:call(N1, erlang, exit, [Ctrlr, kill]),
+        lists:foreach(fun ({P, M}) ->
+                              receive
+                                  {'DOWN', M, process, P, DR2} ->
+                                      {disconnect_result, true} = DR2
+                              after
+                                  10000 ->
+                                      ct:fail(disconnect_not_returned)
+                              end
+                      end, PMs),
+        false = lists:member(N2, erpc:call(N1, erlang, nodes, [])),
+
+        %% Disconnecting a node not connected returns false at once.
+        false = erpc:call(N1, erlang, disconnect_node, [N2], 5000),
+
+        %% The node can be connected again.
+        pong = erpc:call(N1, net_adm, ping, [N2], 10000),
+        true = lists:member(N2, erpc:call(N1, erlang, nodes, []))
+    after
+        stop_node(N1),
+        stop_node(N2)
+    end,
     ok.
 
 %%
@@ -3046,6 +3120,31 @@ dist_cntrlr_output_test_size(DHandle, Socket) ->
     false = erlang:dist_ctrl_set_opt(DHandle, get_size, true),
     true = erlang:dist_ctrl_get_opt(DHandle, get_size),
     dist_cntrlr_output_loop_size(DHandle, Socket).
+
+%% Output loop of a controller that traps exits and ignores the
+%% 'disconnect' exit signal from net_kernel, as a controller busy
+%% elsewhere would.
+dist_cntrlr_output_loop_trap_exit(DHandle, Socket) ->
+    process_flag(trap_exit, true),
+    dist_cntrlr_output_loop_trap_exit_loop(DHandle, Socket).
+
+dist_cntrlr_output_loop_trap_exit_loop(DHandle, Socket) ->
+    receive
+        dist_data ->
+            dist_cntrlr_send_data_trap_exit(DHandle, Socket);
+        _ ->
+            ok %% Ignore other messages, exit signals included...
+    end,
+    dist_cntrlr_output_loop_trap_exit_loop(DHandle, Socket).
+
+dist_cntrlr_send_data_trap_exit(DHandle, Socket) ->
+    case erlang:dist_ctrl_get_data(DHandle) of
+        none ->
+            erlang:dist_ctrl_get_data_notification(DHandle);
+        Data ->
+            ok = gen_tcp:send(Socket, Data),
+            dist_cntrlr_send_data_trap_exit(DHandle, Socket)
+    end.
 
 dist_cntrlr_output_loop_size(DHandle, Socket) ->
     receive
