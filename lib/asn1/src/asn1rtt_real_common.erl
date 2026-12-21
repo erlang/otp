@@ -209,7 +209,7 @@ truncate_zeros(M, Sum) ->
 %%  {{Mantissa, Base, Exp} | realval | PLUS-INFINITY | MINUS-INFINITY | 0,
 %%     RestBuff}
 %%
-%% only for base 2 decoding sofar!!
+%% Binary encodings in base 8 and 16 are returned in base 2.
 %%============================================================================
 
 decode_real(Buffer) ->
@@ -231,12 +231,13 @@ decode_real2(Buffer0, _C, Len, RemBytes1) ->
 	    {NRx,Rest} = split_binary(Buffer2,Len-1),
 	    {binary_to_list(NRx),Rest,Len};
 	true ->
-	    %% have some check here to verify only supported bases (2)
-	    %% not base 8 or 16
-	    <<_B7:1,Sign:1,BB:2,_FF:2,EE:2>> = <<First>>,
-	    Base =
+	    <<_B7:1,Sign:1,BB:2,FF:2,EE:2>> = <<First>>,
+	    %% The base is 2^BaseLog2
+	    BaseLog2 =
 		case BB of
-		    0 -> 2;  % base 2, only one so far
+		    0 -> 1;
+		    1 -> 3;
+		    2 -> 4;
 		    _ -> exit({error,{asn1, {non_supported_base, BB}}})
 		end,
 	    {FirstLen, {Exp, Buffer3,_Rb2}, RemBytes2} =
@@ -248,7 +249,7 @@ decode_real2(Buffer0, _C, Len, RemBytes1) ->
 			<<ExpLen1,RestBuffer/binary>> = Buffer2,
 			{ ExpLen1 + 2,
 			  decode_integer2(ExpLen1, RestBuffer, RemBytes1),
-			  RemBytes1+ExpLen1}
+			  RemBytes1+ExpLen1+1}
 		end,
 	    %%	    io:format("FirstLen: ~w, Exp: ~w, Buffer3: ~w ~n",
 
@@ -262,7 +263,8 @@ decode_real2(Buffer0, _C, Len, RemBytes1) ->
 			%%			io:format("sign minus~n"),
 			{{-LongInt, RestBuff}, 1 + Length}
 		end,
-	    {{Mantissa, Base, Exp}, Buffer4, RemBytes2+RemBytes3}
+	    %% M * 2^FF * Base^Exp, expressed in base 2
+	    {{Mantissa, 2, BaseLog2 * Exp + FF}, Buffer4, RemBytes2+RemBytes3}
     end.
 
 encode_pos_integer(0, [B|_Acc]=L) when B < 128 ->
