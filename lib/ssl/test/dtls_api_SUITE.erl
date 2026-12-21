@@ -63,7 +63,9 @@
          sockname/0,
          sockname/1,
          lost_hello_verify_request/0,
-         lost_hello_verify_request/1
+         lost_hello_verify_request/1,
+         server_cb_info_connection/0,
+         server_cb_info_connection/1
         ]).
 
 -include("ssl_test_lib.hrl").
@@ -101,7 +103,8 @@ api_tests() ->
      client_restarts,
      client_restarts_multiple_acceptors,
      sockname,
-     lost_hello_verify_request
+     lost_hello_verify_request,
+     server_cb_info_connection
     ].
 
 init_per_suite(Config0) ->
@@ -648,9 +651,119 @@ lost_hello_verify_request(Config) when is_list(Config) ->
     ssl:close(Listen).
 
 
+server_cb_info_connection() ->
+    [{doc, "A server connection uses the listener's cb_info: its datagrams go "
+      "out through the callback module, peername and sockname work, and "
+      "closing it leaves the listener's socket open"}].
+
+server_cb_info_connection(Config) when is_list(Config) ->
+    {ok, Shared, Router} = dtls_test_shared_udp:start(),
+    {ok, Port} = inet:port(Shared),
+    {ok, Listen} = ssl:listen(0, shared_listen_opts(Shared, Config)),
+    Server = shared_echo_server(Listen),
+    ok = dtls_test_shared_udp:start_routing(Shared, Router),
+    Client = shared_echo_client(Port, Config),
+    {ok, {_, ClientPort}} = ssl:sockname(Client),
+    receive
+        {Server, echoed, PeerName, SockName} ->
+            {ok, {_, ClientPort}} = PeerName,
+            {ok, {_, Port}} = SockName
+    after 5000 ->
+            ct:fail(no_echo)
+    end,
+    case dtls_test_shared_udp:calls(Shared, send) of
+        0 -> ct:fail("Server datagrams did not go through the cb_info module");
+        _ -> ok
+    end,
+    shared_close_server(Server),
+    0 = dtls_test_shared_udp:calls(Shared, close),
+    ssl:close(Client),
+    ssl:close(Listen),
+    [] = dtls_test_shared_udp:bad_calls(),
+    dtls_test_shared_udp:stop(Router).
+
+server_cb_info_active(Config) when is_list(Config) ->
+    {ok, Shared, Router} = dtls_test_shared_udp:start(),
+    {ok, Port} = inet:port(Shared),
+    {ok, Listen} = ssl:listen(0, shared_listen_opts(Shared, Config)),
+    Server = shared_echo_server(Listen),
+    ok = dtls_test_shared_udp:wait_armed(Shared),
+    case inet:getopts(Shared, [active]) of
+        {ok, [{active, false}]} -> ok;
+        {ok, Active} -> ct:fail({"Listener changed the socket's active mode", Active})
+    end,
+    case dtls_test_shared_udp:calls(Shared, setopts) of
+        0 -> ct:fail("Active mode did not go through the cb_info module");
+        _ -> ok
+    end,
+    ok = dtls_test_shared_udp:start_routing(Shared, Router),
+    Client = shared_echo_client(Port, Config),
+    {ok, [{active, false}]} = inet:getopts(Shared, [active]),
+    shared_close_server(Server),
+    ssl:close(Client),
+    ssl:close(Listen),
+    [] = dtls_test_shared_udp:bad_calls(),
+    dtls_test_shared_udp:stop(Router).
+
 %%--------------------------------------------------------------------
 %% Internal functions ------------------------------------------------
 %%--------------------------------------------------------------------
+
+%% Listen options for a listener on a socket shared through
+%% dtls_test_shared_udp:
+%%   shared_listen_opts(#Port<0.12>, Config) => [{protocol, dtls}, {cb_info, ...} | ...]
+shared_listen_opts(Shared, Config) ->
+    ServerOpts = ssl_test_lib:ssl_options(server_rsa_opts, Config),
+    [{protocol, dtls},
+     {cb_info, {dtls_test_shared_udp, udp, udp_closed, udp_error, udp_passive}},
+     {shared_socket, Shared} | ServerOpts].
+
+%% Starts a process that accepts one connection on Listen, echoes the
+%% first message, reads a socket option and a statistic, reports the
+%% connection's peername and sockname, and closes the connection when
+%% told to:
+%%   shared_echo_server(Listen) => <0.180.0>
+shared_echo_server(Listen) ->
+    Parent = self(),
+    spawn_link(
+      fun() ->
+              {ok, Accepted} = ssl:transport_accept(Listen),
+              {ok, Socket} = ssl:handshake(Accepted),
+              receive
+                  {ssl, Socket, Data} ->
+                      ok = ssl:send(Socket, Data),
+                      {ok, [{recbuf, _}]} = ssl:getopts(Socket, [recbuf]),
+                      {ok, [{recv_cnt, _}]} = ssl:getstat(Socket, [recv_cnt]),
+                      Parent ! {self(), echoed, ssl:peername(Socket), ssl:sockname(Socket)}
+              end,
+              receive
+                  close ->
+                      ok = ssl:close(Socket),
+                      Parent ! {self(), closed}
+              end
+      end).
+
+%% Tells a shared_echo_server process to close its connection, and waits:
+%%   shared_close_server(<0.180.0>) => ok
+shared_close_server(Server) ->
+    Server ! close,
+    receive {Server, closed} -> ok
+    after 5000 -> ct:fail(server_close_hangs)
+    end.
+
+%% Connects a normal DTLS client to Port and checks that a message is
+%% echoed back:
+%%   shared_echo_client(50123, Config) => #sslsocket{}
+shared_echo_client(Port, Config) ->
+    ClientOpts = ssl_test_lib:ssl_options(client_rsa_opts, Config),
+    {_, _, Hostname} = ssl_test_lib:run_where(Config),
+    {ok, Client} = ssl:connect(Hostname, Port, ClientOpts),
+    ok = ssl:send(Client, "from client"),
+    receive
+        {ssl, Client, "from client"} -> Client
+    after 5000 ->
+            ct:fail(no_echo_to_client)
+    end.
 
 udp_proxy(Socket, ServerPort, Client, Drop) ->
     receive

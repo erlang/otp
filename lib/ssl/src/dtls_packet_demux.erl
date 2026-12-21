@@ -360,6 +360,7 @@ setup_new_connection(User, From, Client, Msg, #state{dtls_processes = Processes,
 						     dtls_options = DTLSOpts,
 						     port = Port,
 						     listener = Socket,
+                                                     transport = TransportInfo,
                                                      session_id_tracker = Tracker0,
 						     emulated_options = EmOpts} = State) ->
     Tracker = case erlang:is_process_alive(Tracker0) of
@@ -374,7 +375,7 @@ setup_new_connection(User, From, Client, Msg, #state{dtls_processes = Processes,
 		{DTLSOpts,
                  emulated_opts_list(EmOpts, [mode, active], []),
                  [{session_id_tracker, Tracker}]},
-                User, dtls_socket:default_cb_info()],
+                User, TransportInfo],
     case dtls_connection_sup:start_child(ConnArgs) of
 	{ok, Pid} ->
 	    erlang:monitor(process, Pid),
