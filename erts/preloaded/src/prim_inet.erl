@@ -622,9 +622,24 @@ send(S, HdrAndData, OptList, Mref) ->
                        [S,_Reason]),
                     {error,closed}
             end
-    catch error: _ ->
-	    ?DBG_FORMAT("prim_inet:send() -> {error,einval}~n", []),
+    catch
+        error:badarg ->
             demonitor(Mref, [flush]),
+            %% port_get_data is not a signal to the port and treats
+            %% a port that is exiting or closing as invalid, so it
+            %% cannot report a closing port as open.
+            try erlang:port_get_data(S) of
+                _ ->
+                    ?DBG_FORMAT("prim_inet:send() -> {error,einval}~n", []),
+                    {error,einval}
+            catch
+                error:badarg ->
+                    ?DBG_FORMAT("prim_inet:send() -> {error,closed}~n", []),
+                    {error,closed}
+            end;
+        error:_ ->
+            demonitor(Mref, [flush]),
+            ?DBG_FORMAT("prim_inet:send() -> {error,einval}~n", []),
             {error,einval}
     end.
 
