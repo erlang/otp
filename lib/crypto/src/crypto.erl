@@ -362,6 +362,8 @@ end
 -doc "Key encapsulation mechanisms.".
 -doc(#{group => <<"Key Encapsulation Mechanism">>}).
 -type kem() :: mlkem512 | mlkem768 | mlkem1024.
+-type mlkem_expanded_key() :: binary().
+-type mlkem_keygen_private() :: mlkem_expanded_key() | {seed, binary()}.
 
 %%% Keys
 -doc(#{group => <<"Public/Private Keys">>,equiv => rsa_params()}).
@@ -3657,7 +3659,7 @@ pkey_crypt_nif(_Algorithm, _In, _Key, _Options, _IsPrivate, _IsEncrypt) -> ?nif_
                  -> {PublicKey, PrivKeyOut}
                         when Type :: dh | ecdh | eddh | eddsa | rsa | mldsa() | mlkem512 | mlkem768 | mlkem1024 | slh_dsa() | srp,
                              PublicKey :: dh_public() | ecdh_public() | rsa_public() | mldsa_public() | srp_public(),
-                             PrivKeyOut :: dh_private() | ecdh_private() | rsa_private() | mldsa_expanded_key() | {srp_public(),srp_private()},
+                             PrivKeyOut :: dh_private() | ecdh_private() | rsa_private() | mldsa_expanded_key() | mlkem_expanded_key() | {srp_public(),srp_private()},
                              Params :: dh_params() | ecdh_params() | eddsa_params() | rsa_params() | srp_gen_params() | [].
 generate_key(Type, Params) ->
     generate_key(Type, Params, undefined).
@@ -3700,8 +3702,8 @@ Uses the [3-tuple style](`m:crypto#error_3tup`) for error handling.
                  -> {PublicKey, PrivKeyOut}
                         when Type :: dh | ecdh | eddh | eddsa | rsa | mldsa() | mlkem512 | mlkem768 | mlkem1024 | srp | slh_dsa(),
                              PublicKey :: dh_public() | ecdh_public() | rsa_public() | mldsa_public() | srp_public(),
-                             PrivKeyIn :: undefined | dh_private() | ecdh_private() | rsa_private() | mldsa_keygen_private() | {srp_public(),srp_private()},
-                             PrivKeyOut :: dh_private() | ecdh_private() | rsa_private() | mldsa_expanded_key() | {srp_public(),srp_private()},
+                             PrivKeyIn :: undefined | dh_private() | ecdh_private() | rsa_private() | mldsa_keygen_private() | mlkem_keygen_private() | {srp_public(),srp_private()},
+                             PrivKeyOut :: dh_private() | ecdh_private() | rsa_private() | mldsa_expanded_key() | mlkem_expanded_key() | {srp_public(),srp_private()},
                              Params :: dh_params() | ecdh_params() | eddsa_params() | rsa_params() | srp_comp_params() | []
                                        .
 
