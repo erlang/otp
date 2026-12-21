@@ -65,7 +65,9 @@
          lost_hello_verify_request/0,
          lost_hello_verify_request/1,
          server_cb_info_connection/0,
-         server_cb_info_connection/1
+         server_cb_info_connection/1,
+         server_cb_info_active/0,
+         server_cb_info_active/1
         ]).
 
 -include("ssl_test_lib.hrl").
@@ -104,7 +106,8 @@ api_tests() ->
      client_restarts_multiple_acceptors,
      sockname,
      lost_hello_verify_request,
-     server_cb_info_connection
+     server_cb_info_connection,
+     server_cb_info_active
     ].
 
 init_per_suite(Config0) ->
@@ -681,6 +684,10 @@ server_cb_info_connection(Config) when is_list(Config) ->
     ssl:close(Listen),
     [] = dtls_test_shared_udp:bad_calls(),
     dtls_test_shared_udp:stop(Router).
+
+server_cb_info_active() ->
+    [{doc, "A listener sets the active mode of its socket through the cb_info "
+      "module, so a socket read by someone else stays passive"}].
 
 server_cb_info_active(Config) when is_list(Config) ->
     {ok, Shared, Router} = dtls_test_shared_udp:start(),
