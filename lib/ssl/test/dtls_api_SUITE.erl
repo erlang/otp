@@ -67,7 +67,9 @@
          server_cb_info_connection/0,
          server_cb_info_connection/1,
          server_cb_info_active/0,
-         server_cb_info_active/1
+         server_cb_info_active/1,
+         server_cb_info_shared_socket/0,
+         server_cb_info_shared_socket/1
         ]).
 
 -include("ssl_test_lib.hrl").
@@ -107,7 +109,8 @@ api_tests() ->
      sockname,
      lost_hello_verify_request,
      server_cb_info_connection,
-     server_cb_info_active
+     server_cb_info_active,
+     server_cb_info_shared_socket
     ].
 
 init_per_suite(Config0) ->
@@ -711,6 +714,38 @@ server_cb_info_active(Config) when is_list(Config) ->
     ssl:close(Listen),
     [] = dtls_test_shared_udp:bad_calls(),
     dtls_test_shared_udp:stop(Router).
+
+server_cb_info_shared_socket() ->
+    [{doc, "Several listeners with a cb_info module and port 0 share one "
+      "socket: each serves the client routed to it"}].
+
+server_cb_info_shared_socket(Config) when is_list(Config) ->
+    {ok, Shared, Router} = dtls_test_shared_udp:start(),
+    {ok, Port} = inet:port(Shared),
+    {ok, Listen1} = ssl:listen(0, shared_listen_opts(Shared, Config)),
+    {ok, Listen2} = ssl:listen(0, shared_listen_opts(Shared, Config)),
+    Server1 = shared_echo_server(Listen1),
+    Server2 = shared_echo_server(Listen2),
+    ok = dtls_test_shared_udp:start_routing(Shared, Router),
+    Client1 = shared_echo_client(Port, Config),
+    Client2 = shared_echo_client(Port, Config),
+    {ok, {_, ClientPort1}} = ssl:sockname(Client1),
+    {ok, {_, ClientPort2}} = ssl:sockname(Client2),
+    receive {Server1, echoed, {ok, {_, ClientPort1}}, _} -> ok
+    after 5000 -> ct:fail(no_echo_from_server1)
+    end,
+    receive {Server2, echoed, {ok, {_, ClientPort2}}, _} -> ok
+    after 5000 -> ct:fail(no_echo_from_server2)
+    end,
+    shared_close_server(Server1),
+    shared_close_server(Server2),
+    ssl:close(Client1),
+    ssl:close(Client2),
+    ssl:close(Listen1),
+    ssl:close(Listen2),
+    [] = dtls_test_shared_udp:bad_calls(),
+    dtls_test_shared_udp:stop(Router).
+
 
 %%--------------------------------------------------------------------
 %% Internal functions ------------------------------------------------
