@@ -50,7 +50,8 @@ main([]) ->
             io:format("~s~n", [InstalledYCF]),
             halt(0);
         {error, _} ->
-            io:format("No '~s' found in used bootstrap system under '~s'~n",
+            io:format(standard_error,
+                      "No '~s' found in used bootstrap system under '~s'~n",
                       [YCF, RootDir]),
             halt(1)
     end,
