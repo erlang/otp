@@ -1220,13 +1220,10 @@ build_ret(Name = "ev->m_scanCode",_,#type{base=bool,single=true,by_val=true}) ->
     w(" rt.make_bool(~s)~n",[Name]),
     w("#else~n rt.make_bool(false)~n",[]),
     w("#endif~n",[]);
-build_ret(Name = "ev->m_metaDown",_,#type{base=bool,single=true,by_val=true}) ->
-    %% Hardcoded workaround for MAC on 2.9 and later
-    w("#if wxCHECK_VERSION(2,9,0) && defined(_MACOSX)~n", []),
-    w(" rt.make_bool(ev->m_rawControlDown)~n",[]),
-    w("#else~n rt.make_bool(~s)~n",[Name]),
-    w("#endif~n",[]);
-
+build_ret("ev->MetaDown()",_,#type{base=bool,single=true,by_val=true}) ->
+    %% On MacOSX the Ctrl key is reported by RawControlDown(),
+    %% see wxe_meta_down/1 in wxe_events.h
+    w("rt.make_bool(wxe_meta_down(*ev))",[]);
 build_ret(Name,_,#type{base=bool,single=true,by_val=true}) ->
     w("rt.make_bool(~s)",[Name]);
 build_ret(Name,{arg, both},#type{base=int,single=true,mod=M}) ->
