@@ -70,5 +70,5 @@
     {applications, [kernel, stdlib, runtime_tools, et]},
     {optional_applications, [wx, runtime_tools, et]},
     {env, []},
-    {runtime_dependencies, ["wx-2.3","stdlib-5.0","runtime_tools-2.1",
+    {runtime_dependencies, ["wx-2.3","stdlib-8.0","runtime_tools-2.1",
 			    "kernel-10.0","et-1.5","erts-15.0"]}]}.

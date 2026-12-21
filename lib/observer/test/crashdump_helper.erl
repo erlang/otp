@@ -26,6 +26,7 @@
 
 -export([n1_proc/2,remote_proc/2,
          dump_maps/0,create_maps/0,
+         dump_native_records/0,create_native_records/0,
          create_binaries/0,create_sub_binaries/1,
          dump_persistent_terms/0,
          create_persistent_terms/0,
@@ -234,3 +235,43 @@ dump_global_literals() ->
             unlink(Pid),
             {ok,Pid}
     end.
+
+%%%
+%%% Test dumping of native records (from OTP 29).
+%%%
+
+dump_native_records() ->
+    Parent = self(),
+    F = fun() ->
+                register(aaaaaaaa_native_records, self()),
+                put(native_records, create_native_records()),
+                Parent ! {self(),done},
+                receive _ -> ok end
+        end,
+    Pid = spawn_link(F),
+    receive
+        {Pid,done} ->
+            unlink(Pid),
+            {ok,Pid}
+    end.
+
+create_native_records() ->
+    %% Note that we have to create these records dynamically as long as we
+    %% support OTP 27 and 28, lest we prevent this module from being compiled
+    %% for those releases. This part of the test will not be invoked on those
+    %% releases, but the module is nevertheless compiled and loaded.
+    %%
+    %% From OTP 31 onwards, we can use `-record #rec{}`.
+    DynLocal = records:create(test, first,
+                              [{a,1},{b,2},{c,3}],
+                              #{ is_exported => false }),
+
+    %% Whitebox test: the `false` atom has a lower atom index than the other
+    %% keys, and should provoke field order problems if there are any.
+    DynExported = records:create(test,second,
+                                 [{should_come_first, {complex,term}},
+                                  {should_be_inbetween, yay},
+                                  {false, should_come_last}],
+                                 #{ is_exported => true }),
+
+    {DynLocal, DynExported}.
