@@ -935,7 +935,12 @@ static void try_delete_node(void *venp)
     ErlNode *enp = (ErlNode *) venp;
     erts_aint_t refc;
 
-    erts_rwmtx_rwlock(&erts_node_table_rwmtx);
+    if (enp == erts_this_node || node_tab_delete_delay <= 0)
+        erts_rwmtx_rwlock(&erts_node_table_rwmtx);
+    else if (erts_rwmtx_tryrwlock(&erts_node_table_rwmtx) == EBUSY) {
+        erts_schedule_delete_node(enp);
+        return;
+    }
     /*
      * Another thread might have looked up this node after we
      * decided to delete it (refc became zero). If so, the other
