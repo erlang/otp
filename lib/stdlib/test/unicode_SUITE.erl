@@ -340,6 +340,12 @@ ex_latin1(Config) when is_list(Config) ->
     AllUtf8 = list_to_utf8_bsyntax([make_unaligned(AllBin)],latin1),
     AllUtf8 = unicode_mixed_to_utf8_1(All),
 
+    %% Pure 7-bit ASCII Latin-1 binaries should be returned unchanged (zero-copy).
+    AsciiBin = binary:copy(<<"abc123">>, 100),
+    true = erts_debug:same(AsciiBin, unicode:characters_to_binary(AsciiBin, latin1)),
+    true = erts_debug:same(AsciiBin, unicode:characters_to_binary([AsciiBin], latin1)),
+    AsciiBin = unicode:characters_to_binary(make_unaligned(AsciiBin), latin1),
+
     AllUtf16_Big = unicode:characters_to_binary(All,latin1,utf16),
     AllUtf16_Big = unicode:characters_to_binary(AllBin,latin1,utf16),
     AllUtf16_Big = unicode:characters_to_binary([AllBin],latin1,utf16),
