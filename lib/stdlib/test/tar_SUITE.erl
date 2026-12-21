@@ -27,7 +27,8 @@
          borderline/1, atomic/1, long_names/1,
 	 create_long_names/1, bad_tar/1, errors/1, extract_from_binary/1,
 	 extract_from_binary_compressed/1, extract_filtered/1,
-	 extract_from_open_file/1, symlinks/1, open_add_close/1, cooked_compressed/1,
+         extract_from_open_file/1, symlinks/1, open_add_close/1,
+         add_symlink_and_directory/1, cooked_compressed/1,
 	 memory/1,unicode/1,read_other_implementations/1,bsdtgz/1,
          sparse/1, init/1, leading_slash/1, dotdot/1, incomplete_utf8_name/1,
          roundtrip_metadata/1, apply_file_info_opts/1,
@@ -47,7 +48,7 @@ all() ->
      bad_tar, errors, extract_from_binary,
      extract_from_binary_compressed, extract_from_open_file,
      extract_filtered,
-     symlinks, open_add_close, cooked_compressed, memory, unicode,
+     symlinks, open_add_close, add_symlink_and_directory, cooked_compressed, memory, unicode,
      read_other_implementations, bsdtgz, incomplete_utf8_name,
      sparse,init,leading_slash,dotdot,roundtrip_metadata,
      apply_file_info_opts,incompatible_options, table_absolute_names,
@@ -1078,6 +1079,45 @@ unicode_create_files() ->
 	       latin1 ->
 		   []
 	   end].
+
+%% add/4 stores a symbolic link and a directory without reading them
+%% from the file system.
+add_symlink_and_directory(Config) when is_list(Config) ->
+    PrivDir = proplists:get_value(priv_dir, Config),
+    Dir = filename:join(PrivDir, ?FUNCTION_NAME),
+    ok = file:make_dir(Dir),
+    TarName = filename:join(Dir, "entries.tar"),
+    Opts = [{mtime, 0}, {uid, 0}, {gid, 0}],
+
+    {ok, Tar} = erl_tar:open(TarName, [write]),
+    ok = erl_tar:add(Tar, directory, "dir", Opts),
+    ok = erl_tar:add(Tar, <<"data">>, "dir/file", Opts),
+    ok = erl_tar:add(Tar, {symlink, "dir/file"}, "link", Opts),
+    ok = erl_tar:add(Tar, directory, "private", [{mode, 8#40700} | Opts]),
+    ok = erl_tar:add(Tar, {symlink, "file"}, "dir/other",
+                     [{mode, 8#120755} | Opts]),
+    ok = erl_tar:close(Tar),
+
+    {ok, [{"dir", directory, 0, _, 8#40755, 0, 0},
+          {"dir/file", regular, 4, _, 8#100644, 0, 0},
+          {"link", symlink, 0, _, 8#120777, 0, 0},
+          {"private", directory, 0, _, 8#40700, 0, 0},
+          {"dir/other", symlink, 0, _, 8#120755, 0, 0}]} =
+        erl_tar:table(TarName, [verbose]),
+
+    case os:type() of
+        {win32, _} ->
+            %% See make_symlink/2.
+            ok;
+        _ ->
+            OutDir = filename:join(Dir, "out"),
+            ok = erl_tar:extract(TarName, [{cwd, OutDir}]),
+            {ok, "dir/file"} = file:read_link(filename:join(OutDir, "link")),
+            {ok, "file"} =
+                file:read_link(filename:join(OutDir, "dir/other")),
+            true = filelib:is_dir(filename:join(OutDir, "private"))
+    end,
+    ok.
 
 leading_slash(Config) ->
     PrivDir = proplists:get_value(priv_dir, Config),
