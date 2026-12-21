@@ -121,6 +121,7 @@
     output_only/1,
     parallelism_option/1,
     parallell/1,
+    port_program_sigterm/1,
     port_program_with_path/1,
     port_setget_data/1,
     ports/1,
@@ -180,7 +181,7 @@ all() ->
      stderr_to_stdout, otp_3906, otp_4389, win_massive,
      mix_up_ports, otp_5112, otp_5119,
      exit_status_multi_scheduling_block, ports, spawn_driver,
-     spawn_executable, spawn_executable_nul,
+     spawn_executable, spawn_executable_nul, port_program_sigterm,
      close_deaf_port, unregister_name,
      port_setget_data,
      parallelism_option,
@@ -1738,6 +1739,50 @@ spawn_executable_nul(Config) when is_list(Config) ->
 %% Append a NUL and some trailing garbage that must not be dropped.
 append_nul(Str) ->
     Str ++ [0] ++ "dropped".
+
+%% A SIGTERM sent to a port program's os_pid right after open_port/2
+%% must end the program. erl_child_setup ignores SIGTERM and the port
+%% program inherits that disposition until it has restored the default
+%% one, so if the pid is reported before that a signal sent in between
+%% is silently discarded and the program runs on.
+port_program_sigterm(Config) when is_list(Config) ->
+    case os:type() of
+        {unix, _} ->
+            do_port_program_sigterm();
+        _ ->
+            {skip, "Only on Unix."}
+    end.
+
+do_port_program_sigterm() ->
+    ct:timetrap({minutes, 5}),
+    process_flag(trap_exit, true),
+    Killer = open_port({spawn_executable, "/bin/sh"},
+                       [{args, ["-c",
+                                "while read n; do kill -TERM $n; echo; done"]}]),
+    try
+        Rounds = lists:seq(1, 500),
+        Lived = length([x || _ <- Rounds, sigterm_round(Killer) =:= lived]),
+        io:format("~b of ~b port programs lived on after SIGTERM~n",
+                  [Lived, length(Rounds)]),
+        case Lived of
+            0 -> ok;
+            _ -> ct:fail({sigterm_discarded, Lived, length(Rounds)})
+        end
+    after
+        port_close(Killer)
+    end.
+
+sigterm_round(Killer) ->
+    Cat = open_port({spawn_executable, "/bin/cat"}, [exit_status]),
+    {os_pid, OsPid} = erlang:port_info(Cat, os_pid),
+    port_command(Killer, integer_to_list(OsPid) ++ "\n"),
+    receive {Killer, {data, _}} -> ok end,
+    try port_command(Cat, "alive") catch error:badarg -> ok end,
+    receive
+        {Cat, {data, _}} -> port_close(Cat), lived;
+        {Cat, {exit_status, 143}} -> ended;
+        {'EXIT', Cat, epipe} -> ended
+    end.
 
 unregister_name(Config) when is_list(Config) ->
     Cmd = case os:getenv("WSLENV") of
