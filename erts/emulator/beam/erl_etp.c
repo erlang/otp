@@ -32,6 +32,17 @@
 #include "global.h"
 #include "erl_version.h"
 #include "erl_map.h"
+#include "beam_common.h"
+
+#if ERTS_ENABLE_KERNEL_POLL
+const int erts_use_kernel_poll = 1;
+#else
+const int erts_use_kernel_poll = 0;
+#endif
+
+#ifdef __GNUC__
+#  pragma GCC visibility push(default)
+#endif
 
 const int etp_smp_compiled = 1;
 const int etp_thread_compiled = 1;
@@ -39,10 +50,8 @@ const char etp_erts_version[] = ERLANG_VERSION;
 const char etp_otp_release[] = ERLANG_OTP_RELEASE;
 const char etp_arch[] = ERLANG_ARCHITECTURE;
 #if ERTS_ENABLE_KERNEL_POLL
-const int erts_use_kernel_poll = 1;
 const int etp_kernel_poll_support = 1;
 #else
-const int erts_use_kernel_poll = 0;
 const int etp_kernel_poll_support = 0;
 #endif
 #if defined(ARCH_64)
@@ -162,3 +171,14 @@ const Eterm etp_map_subtag_node_bitmap = HAMT_SUBTAG_NODE_BITMAP;
 const Eterm etp_map_subtag_head_array = HAMT_SUBTAG_HEAD_ARRAY;
 const Eterm etp_map_subtag_head_bitmap = HAMT_SUBTAG_HEAD_BITMAP;
 const Eterm etp_map_subtag_head_flatmap = HAMT_SUBTAG_HEAD_FLATMAP;
+
+const erts_atomic32_t *const etp_active_code_index = &the_active_code_index;
+const IndexTable *const etp_atom_table = &erts_atom_table;
+const ErtsCodePtr *const etp_beam_normal_exit = &beam_normal_exit;
+#if defined(BEAMASM) && defined(ERLANG_FRAME_POINTERS)
+const ErtsFrameLayout *const etp_frame_layout = &erts_frame_layout;
+#endif
+
+#ifdef __GNUC__
+#  pragma GCC visibility pop
+#endif
