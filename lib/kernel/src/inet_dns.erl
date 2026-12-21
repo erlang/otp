@@ -766,8 +766,10 @@ decode_data(Data, ?S_CAA, _) ->
               end)
        end);
 %%
-%% sofar unknown or non standard
-decode_data(Data, Type, _) when is_integer(Type) ->
+%% sofar unknown or non standard, including types that decode_type/1
+%% maps to an atom but that have no specific data format here
+%% (uinfo, uid, gid, unspec, ixfr, axfr, mailb, maila, any)
+decode_data(Data, _Type, _) ->
     Data.
 
 
