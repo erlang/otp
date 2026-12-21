@@ -27,6 +27,7 @@
 -behaviour(ct_suite).
 
 -include_lib("common_test/include/ct.hrl").
+-include_lib("public_key/include/public_key.hrl").
 -include_lib("ssl/src/ssl_alert.hrl").
 -include_lib("ssl/src/ssl_handshake.hrl").
 -include_lib("ssl/src/ssl_internal.hrl").
@@ -66,7 +67,8 @@
          reject_truncated_certificate_entry/1,
          decode_sni_after_unknown_name_type/1,
          decode_early_data_extension_by_message_type/1,
-         extension_value_known_extensions/1]).
+         extension_value_known_extensions/1,
+         reject_invalid_ec_point_premaster_secret/1]).
 
 %%--------------------------------------------------------------------
 %% Common Test interface functions -----------------------------------
@@ -92,7 +94,8 @@ all() -> [
           reject_truncated_certificate_entry,
           decode_sni_after_unknown_name_type,
           decode_early_data_extension_by_message_type,
-          extension_value_known_extensions
+          extension_value_known_extensions,
+          reject_invalid_ec_point_premaster_secret
          ].
 
 %%--------------------------------------------------------------------
@@ -331,6 +334,26 @@ decode_early_data_extension_by_message_type(_Config) ->
                                                     encrypted_extensions),
     false = maps:is_key(early_data, NoEarlyDataEe),
     ok.
+
+reject_invalid_ec_point_premaster_secret(_Config) ->
+    %% A peer controlled ECDH point that is not valid for the curve must
+    %% give an illegal_parameter alert (TLS-1.2 and DTLS-1.2 ECDHE), like
+    %% the DH clauses of ssl_handshake:premaster_secret/2,3, and not an
+    %% uncaught crypto exception.
+    ECDHKeys = public_key:generate_key({namedCurve, secp256r1}),
+    InvalidPoints = [<<4, 1, 2, 3>>,                 %% wrong size
+                     <<4, 0:512>>,                   %% not on the curve
+                     crypto:strong_rand_bytes(65)],  %% bad format and not on the curve
+    lists:foreach(
+      fun(Point) ->
+              try ssl_handshake:premaster_secret(#'ECPoint'{point = Point}, ECDHKeys) of
+                  Secret ->
+                      ct:fail({accepted_invalid_ec_point, Point, Secret})
+              catch
+                  throw:#alert{level = ?FATAL, description = ?ILLEGAL_PARAMETER} ->
+                      ok
+              end
+      end, InvalidPoints).
 
 extension_value_known_extensions(_Config) ->
     %% ssl_handshake:extension_value/1 maps each decoded hello-extension

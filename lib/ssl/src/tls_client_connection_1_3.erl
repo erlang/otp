@@ -876,11 +876,10 @@ handle_server_hello(#server_hello{cipher_suite = SelectedCipherSuite,
         %% the get_pre_shared_key/4 check.
         State3 = tls_gen_connection_1_3:handle_resumption(State2,
                                                           ServerPreSharedKey),
-        State4 =
-            tls_handshake_1_3:calculate_handshake_secrets(ServerPublicKey,
-                                                          ClientPrivateKey,
-                                                          SelectedGroup,
-                                                          PSK, State3),
+        State4 = Maybe(calculate_handshake_secrets(ServerPublicKey,
+                                                   ClientPrivateKey,
+                                                   SelectedGroup,
+                                                   PSK, State3)),
         State5 = ssl_record:step_encryption_state_read(State4),
         {State5, wait_ee}
     catch
@@ -888,6 +887,28 @@ handle_server_hello(#server_hello{cipher_suite = SelectedCipherSuite,
             {State, StateName, ServerHello};
         {Ref, #alert{} = Alert} ->
             Alert
+    end.
+
+%% The key share is peer controlled and may be malformed in ways that
+%% are only detected by the crypto operations (e.g. a point not on
+%% the curve, a low order x25519 point or a ML-KEM ciphertext or hybrid
+%% share of wrong size). RFC 8446 §4.2.8.2 and §7.4.2: abort the
+%% handshake, illegal_parameter (§6.2).
+%%
+%% Only the reason is logged: the stacktrace arguments contain our own
+%% ephemeral private key.
+calculate_handshake_secrets(ServerPublicKey, ClientPrivateKey, SelectedGroup, PSK, State) ->
+    try tls_handshake_1_3:calculate_handshake_secrets(ServerPublicKey,
+                                                      ClientPrivateKey,
+                                                      SelectedGroup,
+                                                      PSK, State) of
+        State1 ->
+            {ok, State1}
+    catch
+        error:Reason ->
+            ?SSL_LOG(info, handshake_error, [{reason, Reason},
+                                             {group, SelectedGroup}]),
+            {error, ?ALERT_REC(?FATAL, ?ILLEGAL_PARAMETER, invalid_key_share)}
     end.
 
 handle_encrypted_extensions(Extensions, #state{ssl_options = SslOpts} = State0) ->
