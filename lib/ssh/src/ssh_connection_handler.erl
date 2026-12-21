@@ -1440,6 +1440,24 @@ handle_event(Type, Ev, StateName, D0) ->
     {stop, Shutdown, D}.
 
 %% Handle reason returned from handle_packet_part, or {start_packet_discard, ...}
+%% A wrong first_kex_packet_follows guess is discarded before decoding: its
+%% format can differ from the negotiated key exchange method.
+handle_packet_part_result({packet_decrypted, <<Op, _/binary>>, EncryptedDataRest, Ssh},
+                          StateName = {key_exchange,server,_},
+                          D0 = #data{ssh_params = Ssh0 =
+                                         #ssh{ignore_initial_kex_message = true}})
+  when Op >= 30, Op =< 49 ->
+    D = D0#data{ssh_params =
+                    Ssh#ssh{recv_sequence =
+                                ssh_transport:next_seqnum(StateName,
+                                                          Ssh#ssh.recv_sequence,
+                                                          Ssh0),
+                            ignore_initial_kex_message = false},
+                decrypted_data_buffer = <<>>,
+                undecrypted_packet_length = undefined,
+                aead_data = <<>>,
+                encrypted_data_buffer = EncryptedDataRest},
+    {keep_state, D, [{next_event, internal, prepare_next_packet}]};
 handle_packet_part_result({packet_decrypted, DecryptedBytes, EncryptedDataRest, Ssh},
                           StateName,
                           D0 = #data{ssh_params = Ssh0}) ->
@@ -1490,6 +1508,10 @@ handle_packet_part_result({packet_decrypted, DecryptedBytes, EncryptedDataRest, 
                     {error, {mlkem_init_invalid_size, _, _}} ->
                         ?SSH_DISCONNECT_KEY_EXCHANGE_FAILED;
                     {error, {mlkem_reply_invalid_size, _, _}} ->
+                        ?SSH_DISCONNECT_KEY_EXCHANGE_FAILED;
+                    {error, {kem_init_invalid_size, _, _}} ->
+                        ?SSH_DISCONNECT_KEY_EXCHANGE_FAILED;
+                    {error, {kem_reply_invalid_size, _, _}} ->
                         ?SSH_DISCONNECT_KEY_EXCHANGE_FAILED;
                     _ ->
                         ?SSH_DISCONNECT_PROTOCOL_ERROR
@@ -1786,6 +1808,12 @@ set_kex_overload_prefix(Msg = <<?BYTE(Op),_/binary>>, #data{ssh_params=SshParams
             <<"mlkem768nistp256",Msg/binary>>;
         "mlkem1024nistp384" ++ _ ->
             <<"mlkem1024nistp384",Msg/binary>>;
+        "mlkem512-sha256" ->
+            <<"mlkem512",Msg/binary>>;
+        "mlkem768-sha256" ->
+            <<"mlkem768",Msg/binary>>;
+        "mlkem1024-sha384" ->
+            <<"mlkem1024",Msg/binary>>;
 	_ ->
 	    Msg
     end;
@@ -2362,7 +2390,10 @@ ssh_dbg_on(alive) ->
     dbg:tpl(?MODULE, triggered_alive, 4, x);
 ssh_dbg_on(connections) -> dbg:tp(?MODULE,  init, 1, x),
                            ssh_dbg_on(terminate);
-ssh_dbg_on(connection_events) -> dbg:tp(?MODULE,   handle_event, 4, x);
+ssh_dbg_on(connection_events) -> dbg:tp(?MODULE,   handle_event, 4, x),
+                                 dbg:tpl(?MODULE, handle_packet_part_result, 3,
+                                         [{[{packet_decrypted,'_','_','_'}, {key_exchange,server,'_'}, '_'],
+                                           [], []}]);
 ssh_dbg_on(connection_handshake) -> dbg:tpl(?MODULE, handshake, 3, x);
 ssh_dbg_on(renegotiation) -> dbg:tpl(?MODULE,   init_renegotiate_timers, 3, x),
                              dbg:tpl(?MODULE,   pause_renegotiate_timers, 3, x),
@@ -2397,7 +2428,8 @@ ssh_dbg_off(renegotiation) -> dbg:ctpl(?MODULE,   init_renegotiate_timers, 3),
                               dbg:ctpl(?MODULE,   check_data_rekeying_dbg, 2),
                               dbg:ctpl(?MODULE,   start_rekeying, 2),
                               dbg:ctpg(?MODULE,   renegotiate, 1);
-ssh_dbg_off(connection_events) -> dbg:ctpg(?MODULE, handle_event, 4);
+ssh_dbg_off(connection_events) -> dbg:ctpg(?MODULE, handle_event, 4),
+                                  dbg:ctpl(?MODULE, handle_packet_part_result, 3);
 ssh_dbg_off(connection_handshake) -> dbg:ctpl(?MODULE, handshake, 3);
 ssh_dbg_off(connections) -> dbg:ctpg(?MODULE, init, 1),
                             ssh_dbg_off(terminate).
@@ -2481,6 +2513,15 @@ ssh_dbg_format(connection_events, {return_from, {?MODULE,handle_event,4}, Ret}) 
     ["Connection event result\n",
      io_lib:format("~p~n", [ssh_dbg:reduce_state(Ret, #data{})])
     ];
+ssh_dbg_format(connection_events, {call, {?MODULE,handle_packet_part_result,
+                                          [{packet_decrypted, <<Op,_/binary>>, _, _}, State,
+                                           #data{ssh_params = #ssh{ignore_initial_kex_message = true}}]}})
+  when Op >= 30, Op =< 49 ->
+    ["Connection event - Dropped message due to incorrect guess\n",
+     io_lib:format("Message number: ~p~nState: ~p~n", [Op, State])
+    ];
+ssh_dbg_format(connection_events, {call, {?MODULE,handle_packet_part_result,_}}) ->
+    skip;
 
 ssh_dbg_format(tcp, {call, {?MODULE,handle_event, [info, {tcp,Sock,TcpData}, State, _Data]}}) ->
     ["TCP stream data arrived\n",
