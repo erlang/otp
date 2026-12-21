@@ -58,8 +58,8 @@
 	  open1/1,
 	  old_modes/1, new_modes/1, path_open/1, open_errors/1]).
 -export([ file_info_basic_file/1, file_info_basic_directory/1,
-	  file_info_bad/1, file_info_times/1, file_write_file_info/1,
-          file_wfi_helpers/1]).
+	  file_info_bad/1, file_info_large_inode/1, file_info_times/1,
+          file_write_file_info/1, file_wfi_helpers/1]).
 -export([ file_handle_info_basic_file/1, file_handle_info_basic_directory/1,
           file_handle_info_times/1, file_handle_info_wrapped/1]).
 -export([rename/1, access/1, truncate/1, datasync/1, sync/1,
@@ -158,7 +158,7 @@ groups() ->
      {pos, [], [pos1, pos2, pos3]},
      {file_info, [],
       [file_info_basic_file, file_info_basic_directory,
-       file_info_bad, file_info_times,
+       file_info_bad, file_info_large_inode, file_info_times,
        file_handle_info_basic_file, file_handle_info_basic_directory,
        file_handle_info_times, file_handle_info_wrapped,
        file_write_file_info,
@@ -1512,6 +1512,91 @@ file_info_bad(Config) when is_list(Config) ->
     {error, enoent} = ?FILE_MODULE:read_file_info("", [raw]),
     [] = flush(),
     ok.
+
+%% Test that inode numbers are not truncated to 32 bits.
+
+file_info_large_inode(Config) when is_list(Config) ->
+    case os:type() of
+        {unix, linux} ->
+            case missing_executables(["mount", "stat", "unshare"]) of
+                [] ->
+                    test_large_inode(Config);
+                Missing ->
+                    {skip, "Missing executables: " ++ string:join(Missing, ", ")}
+            end;
+        _ ->
+            {skip, "Large inode test requires Linux overlayfs"}
+    end.
+
+test_large_inode(Config) ->
+    RootDir = proplists:get_value(priv_dir, Config),
+    BaseDir = filename:join(RootDir, "large_inode"),
+    LowDir = filename:join(BaseDir, "low"),
+    UpperDir = filename:join(BaseDir, "up"),
+    WorkDir = filename:join(BaseDir, "work"),
+    MountDir = filename:join(BaseDir, "mnt"),
+    TestFile = filename:join(MountDir, "a"),
+    StatInodeFile = filename:join(BaseDir, "stat-inode"),
+    ErlangInodeFile = filename:join(BaseDir, "erlang-inode"),
+    ScriptFile = filename:join(BaseDir, "setup.sh"),
+    Erl = filename:join([code:root_dir(), "bin", "erl"]),
+
+    lists:foreach(
+      fun(Dir) ->
+              ok = filelib:ensure_dir(filename:join(Dir, "dummy"))
+      end, [LowDir, UpperDir, WorkDir, MountDir]),
+
+    Script = string:join(
+               ["#!/bin/sh",
+                "set -e",
+                "export LOW=" ++ shell_quote(LowDir),
+                "export UP=" ++ shell_quote(UpperDir),
+                "export WORK=" ++ shell_quote(WorkDir),
+                "export MNT=" ++ shell_quote(MountDir),
+                "export FILE=" ++ shell_quote(TestFile),
+                "export STAT_INODE=" ++ shell_quote(StatInodeFile),
+                "export ERLANG_INODE=" ++ shell_quote(ErlangInodeFile),
+                "export ERL=" ++ shell_quote(Erl),
+                "unshare -Urm sh -s <<'EOF'",
+                "set -e",
+                "mount -t tmpfs tmpfs \"$LOW\"",
+                "echo hello > \"$LOW/a\"",
+                "mount -t overlay overlay -o \"lowerdir=$LOW,upperdir=$UP,workdir=$WORK,xino=on,userxattr\" \"$MNT\"",
+                "stat -c %i \"$FILE\" > \"$STAT_INODE\"",
+                "\"$ERL\" -noshell -eval '{ok, Info} = file:read_file_info(os:getenv(\"FILE\")), io:format(\"~p\", [element(12, Info)]), halt().' > \"$ERLANG_INODE\"",
+                "EOF",
+                ""], "\n"),
+    ok = file:write_file(ScriptFile, unicode:characters_to_binary(Script)),
+    Output = os:cmd("sh " ++ shell_quote(ScriptFile)),
+
+    case {file:read_file(StatInodeFile), file:read_file(ErlangInodeFile)} of
+        {{ok, StatInodeBin}, {ok, ErlangInodeBin}} ->
+            StatInode = binary_to_integer(string:trim(StatInodeBin)),
+            ErlangInode = binary_to_integer(string:trim(ErlangInodeBin)),
+            if
+                StatInode > 16#ffffffff ->
+                    StatInode = ErlangInode,
+                    ok;
+                true ->
+                    {skip, "Overlayfs did not produce a large inode"}
+            end;
+        _ ->
+            {skip, "Could not create a large inode overlay: " ++ Output}
+    end.
+
+missing_executables(Executables) ->
+    [Executable || Executable <- Executables,
+                   os:find_executable(Executable) =:= false].
+
+shell_quote(String) ->
+    "'" ++ shell_quote_chars(String) ++ "'".
+
+shell_quote_chars([]) ->
+    [];
+shell_quote_chars([$' | Rest]) ->
+    "'\\''" ++ shell_quote_chars(Rest);
+shell_quote_chars([Char | Rest]) ->
+    [Char | shell_quote_chars(Rest)].
 
 %% Test that the file times behave as they should.
 
