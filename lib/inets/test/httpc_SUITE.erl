@@ -220,6 +220,8 @@ only_simulated() ->
      content_length_for_empty_body_requests,
      content_length_via_headers_as_is,
      abnormal_header_size,
+     close_delimited_body_size,
+     abnormal_status_line_size,
      invalid_content_length,
      abnormal_trailer_size
     ].
@@ -2465,6 +2467,40 @@ abnormal_header_size(Config) ->
     ok.
 
 %%-------------------------------------------------------------------------
+close_delimited_body_size() ->
+    [{doc, "max_body_size also limits a body that ends when the server "
+           "closes the connection, which has no length to check up front"}].
+close_delimited_body_size(Config) ->
+    Request = {url(group_name(Config), "/http_1_0_no_length_multiple.html", Config), []},
+    Profile = ?profile(Config),
+    {error, body_too_big} =
+        httpc:request(get, Request, [?SSL_NO_VERIFY],
+                      [{max_body_size, 1000}], Profile),
+    {ok, {{_, 200, _}, _, Body}} =
+        httpc:request(get, Request, [?SSL_NO_VERIFY],
+                      [{max_body_size, 10000}, {body_format, binary}], Profile),
+    true = byte_size(Body) > 1000,
+    ok.
+
+%%-------------------------------------------------------------------------
+abnormal_status_line_size() ->
+    [{doc, "max_header_size also limits the status line, so a server cannot "
+           "send an endless version or reason phrase"}].
+abnormal_status_line_size(Config) ->
+    Profile = ?profile(Config),
+    lists:foreach(
+      fun(Path) ->
+              Request = {url(group_name(Config), Path, Config), []},
+              {error, {header_too_long, {max, ?HTTP_MAX_HEADER_SIZE}}} =
+                  httpc:request(get, Request, [?SSL_NO_VERIFY], [], Profile),
+              {error, {header_too_long, {max, 100}}} =
+                  httpc:request(get, Request, [?SSL_NO_VERIFY],
+                                [{max_header_size, 100}], Profile)
+      end,
+      ["/long_status_line_version.html", "/long_status_line_reason.html"]),
+    ok.
+
+%%-------------------------------------------------------------------------
 invalid_content_length() ->
     [{doc, "Malformed Content-Length value is rejected during header parsing"}].
 invalid_content_length(Config) ->
@@ -3541,6 +3577,18 @@ handle_uri(_,"/single_chunk.html",_,_,Socket,_) ->
         http_chunk:encode("obar</BODY></HTML>") ++
         http_chunk:encode_last(),
     send(Socket, Chunk);
+
+handle_uri(_,"/long_status_line_version.html",_,_,Socket,_) ->
+    send(Socket, "HTTP/1.1"),
+    send(Socket, lists:duplicate(4 * ?HTTP_MAX_HEADER_SIZE, $1)),
+    send(Socket, lists:duplicate(4 * ?HTTP_MAX_HEADER_SIZE, $1)),
+    close(Socket);
+
+handle_uri(_,"/long_status_line_reason.html",_,_,Socket,_) ->
+    send(Socket, "HTTP/1.1 200 "),
+    send(Socket, lists:duplicate(4 * ?HTTP_MAX_HEADER_SIZE, $a)),
+    send(Socket, lists:duplicate(4 * ?HTTP_MAX_HEADER_SIZE, $a)),
+    close(Socket);
 
 handle_uri(_,"/http_1_0_no_length_single.html",_,_,Socket,_) ->
     Body = "HTTP/1.0 200 ok\r\n"
