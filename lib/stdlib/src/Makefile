@@ -75,6 +75,7 @@ MODULES= \
 	erl_features \
 	erl_internal \
 	erl_lint \
+	erl_nif_archive \
 	erl_parse \
 	erl_posix_msg \
 	erl_pp \

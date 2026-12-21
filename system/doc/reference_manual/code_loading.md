@@ -173,3 +173,54 @@ load_my_nifs() ->
 
 If the call to `erlang:load_nif/2` fails, the module is unloaded and a warning
 report is sent to the error logger.
+
+[](){: #on_load_nif }
+
+## Loading a NIF Library from the priv Directory
+
+The `-on_load` directive can also load a NIF library without you writing the
+function that calls `erlang:load_nif/2`. The library is a shared object file in
+the `priv` directory of the application that contains the module.
+
+The `priv` directory can be a directory on disk, or it can be stored in an
+`escript` archive (see `m:escript`). An archive can contain an application's
+`ebin` and `priv` directories, so the NIF library is embedded in the escript
+file as one of its files. The library is read from the archive as a binary and
+loaded from memory, so it does not have to be extracted to disk. The same
+declaration works in both places.
+
+The forms of the attribute are:
+
+- `-on_load(nif).` loads the NIF library and nothing else. No arguments are
+  passed to the NIF's `load` callback, so the load info is `[]`.
+- `-on_load({nif, Name/0}).` calls the function `Name/0` first, and then loads
+  the NIF library. The function must return a list. That list is passed as the
+  second argument (the load info) of `erlang:load_nif/2`, so it can be used to
+  pass arguments to the NIF's `load` callback. The NIF library is loaded in the
+  same way as with `-on_load(nif).`
+
+The NIF library must be a shared object in the `priv` directory, and its base
+name must be the module name. For example, module `my_mod` loads
+`priv/my_mod.so`. For Elixir modules, the `Elixir.` prefix is not part of the
+name, so `Elixir.MyMod` loads `priv/MyMod.so`. If no matching file is found, the
+module fails to load with the error `{nif_library_not_found, PrivDir, Name}`.
+
+The compiler generates the `on_load` function, which calls `erlang:load_nif/2`
+from the module itself, as the emulator requires. The `nif` form cannot be
+combined with another `-on_load` attribute in the same module.
+
+_Example:_
+
+```erlang
+-module(my_mod).
+-on_load({nif, init/0}).
+-export([value/0]).
+
+init() ->
+    %% Called before the NIF library is loaded. The returned list is
+    %% passed to the load callback of the NIF library.
+    [{greeting, "hello"}].
+
+value() ->
+    erlang:nif_error(nif_not_loaded).
+```
