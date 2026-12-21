@@ -35,7 +35,7 @@
          sparse_hole/1,
          streamed_extract/1, symlink_parent_dir/1,
          streamed_extract/1, max_size/1, pax_record_length/1,
-         ustar_prefix_length/1]).
+         ustar_prefix_length/1, overwrite_read_only/1]).
 
 -include_lib("common_test/include/ct.hrl").
 -include_lib("kernel/include/file.hrl").
@@ -53,7 +53,8 @@ all() ->
      apply_file_info_opts,incompatible_options, table_absolute_names,
      sparse_hole,
      streamed_extract, symlink_parent_dir,
-     max_size, pax_record_length, ustar_prefix_length].
+     max_size, pax_record_length, ustar_prefix_length,
+     overwrite_read_only].
 
 groups() -> 
     [].
@@ -1450,6 +1451,34 @@ ustar_prefix_length(Config) when is_list(Config) ->
     Tar156 = filename:join(Dir, "prefix156.tar"),
     ok = erl_tar:create(Tar156, [{Path(77, 78), <<>>}]),
     false = is_ustar(Tar156),
+
+    ok = delete_files([Dir]),
+    verify_ports(Config).
+
+%% Test that a file is overwritten by a later entry with the same name
+%% when the earlier entry is not writable by its owner.
+overwrite_read_only(Config) when is_list(Config) ->
+    case os:type() of
+        {win32, _} ->
+            {skip, "Read-only files can't be deleted on Windows"};
+        {unix, _} ->
+            do_overwrite_read_only(Config)
+    end.
+
+do_overwrite_read_only(Config) ->
+    PrivDir = proplists:get_value(priv_dir, Config),
+    Dir = filename:join(PrivDir, ?FUNCTION_NAME),
+    ok = file:make_dir(Dir),
+    Tar = filename:join(Dir, "duplicate.tar"),
+
+    {ok, Fd} = erl_tar:open(Tar, [write]),
+    ok = erl_tar:add(Fd, <<"first">>, "file", [{mode, 8#100000}]),
+    ok = erl_tar:add(Fd, <<"second">>, "file", [{mode, 8#100644}]),
+    ok = erl_tar:close(Fd),
+
+    Out = filename:join(Dir, "out"),
+    ok = erl_tar:extract(Tar, [{cwd, Out}]),
+    {ok, <<"second">>} = file:read_file(filename:join(Out, "file")),
 
     ok = delete_files([Dir]),
     verify_ports(Config).
