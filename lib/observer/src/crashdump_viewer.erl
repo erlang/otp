@@ -2973,10 +2973,16 @@ parse_heap_term("Rn"++Line0, Addr, DecodeOpts, D0) -> % Native record
 
             {Values,[],D2} = parse_values(Size, Line2, DecodeOpts, D1, []),
 
-            Fields = list_to_tuple([{Key, Value} || Key <- Keys && Value <- Values]),
-            OrderedFields = [element(N+1,Fields) || N <- tuple_to_list(FieldOrder)],
+            Term = case FieldOrder of
+                       _ when is_tuple(FieldOrder) ->
 
-            Term = records:create(Module, Name, OrderedFields, #{ is_exported => Exported }),
+                           Fields = list_to_tuple([{Key, Value} || Key <- Keys && Value <- Values]),
+                           OrderedFields = [element(N+1,Fields) || N <- tuple_to_list(FieldOrder)],
+                           records:create(Module, Name, OrderedFields, #{ is_exported => Exported });
+
+                       Incomplete ->
+                           Incomplete
+                   end,
             D = gb_trees:insert(Addr, Term, D2),
             {Term, [], D};
 
