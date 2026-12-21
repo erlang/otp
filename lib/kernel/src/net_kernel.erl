@@ -1685,7 +1685,9 @@ ensure_node_name(Node, State) when is_atom(Node) ->
     {static, Node, undefined, ets:lookup(sys_dist, Node), State};
 ensure_node_name(Host, State0) when is_list(Host) ->
     case string:split(Host, "@", all) of
-        [Host] ->
+        %% The generated name (max 13 chars) ++ "@" ++ Host must fit
+        %% in an atom; list_to_atom/1 must never crash net_kernel.
+        [Host] when length(Host) =< 255 - 14 ->
             {Node, Creation, State1} = generate_node_name(Host, State0),
             case ets:lookup(sys_dist, Node) of
                 [#connection{}] ->
