@@ -41,6 +41,7 @@
          t_sigusr1/1,
          t_sigusr2/1,
          t_sigterm/1,
+         t_sigterm_at_startup/1,
          t_sigalrm/1,
          t_sigchld/1,
          t_sigchld_fork/1,
@@ -61,6 +62,7 @@ all() ->
               t_sigusr1,
               t_sigusr2,
               t_sigterm,
+              t_sigterm_at_startup,
               t_sigalrm,
               t_sigchld,
               t_sigchld_fork,
@@ -224,6 +226,32 @@ t_sigterm(_Config) ->
     [] = Msgs2,
     %% reset to handle (it's the default)
     os:set_signal(sigterm, handle),
+    ok.
+
+%% A SIGTERM sent while the runtime system is starting must end it,
+%% also when it arrives before kernel has started erl_signal_server
+%% and added its handler (GH-12204).
+t_sigterm_at_startup(_Config) ->
+    Erl = ct:get_progname(),
+    Delays = ["0", "0.05", "0.1", "0.15", "0.2", "0.3"],
+    Script = "\"$0\" -noshell -eval 'timer:sleep(20000), halt(7).' "
+        ">/dev/null 2>&1 & "
+        "pid=$!; sleep \"$1\"; kill -TERM $pid; wait $pid; echo \"status $?\"",
+    lists:foreach(
+      fun(Delay) ->
+              T0 = erlang:monotonic_time(millisecond),
+              {0, Output} = run("sh", ["-c", Script, Erl, Delay]),
+              Time = erlang:monotonic_time(millisecond) - T0,
+              io:format("Delay ~ss: ~p after ~p ms~n", [Delay, Output, Time]),
+              %% 0 when handled by erl_signal_handler, 143 when the
+              %% signal came before the runtime system catches it
+              [Status] = [L || <<"status ", _/binary>> = L <- Output],
+              case Status of
+                  <<"status 0">> -> ok;
+                  <<"status 143">> -> ok
+              end,
+              true = Time < 10000
+      end, Delays),
     ok.
 
 t_sigchld(_Config) ->
