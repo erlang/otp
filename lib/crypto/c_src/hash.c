@@ -570,6 +570,7 @@ ERL_NIF_TERM hash_final_xof(ErlNifEnv* env, int argc, const ERL_NIF_TERM argv[])
 { /* (Context, Length) */
     struct evp_md_ctx   *ctx;
     EVP_MD_CTX          *new_ctx;
+    const EVP_MD        *md;
     ERL_NIF_TERM        ret;
     unsigned char       *outp;
     unsigned int        len;
@@ -581,6 +582,13 @@ ERL_NIF_TERM hash_final_xof(ErlNifEnv* env, int argc, const ERL_NIF_TERM argv[])
         return EXCP_BADARG_N(env, 1, "Bad len");
     ASSERT(0 < len);
 
+#ifdef HAS_3_0_API
+    md = EVP_MD_CTX_get0_md(ctx->ctx);
+#else
+    md = EVP_MD_CTX_md(ctx->ctx);
+#endif
+    if (md == NULL || (EVP_MD_flags(md) & EVP_MD_FLAG_XOF) == 0)
+        return EXCP_BADARG_N(env, 0, "Not an XOF digest");
     if ((new_ctx = EVP_MD_CTX_new()) == NULL)
         assign_goto(ret, done, EXCP_ERROR(env, "Low-level call EVP_MD_CTX_new failed"));
     if (EVP_MD_CTX_copy(new_ctx, ctx->ctx) != 1)
