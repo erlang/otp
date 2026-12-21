@@ -144,8 +144,12 @@ init([SilentStart]) ->
 handle_call(init_env, _From, State) ->
     {reply, ok, State};
 handle_call(fetch_msgs, _From, State=#state{msgs=Msgs}) ->
-    NewFiles = [Data || {Type, Data} <- lists:reverse(Msgs), Type == new_file],
-    {reply, NewFiles, State#state{msgs=[]}};
+    %% Hand out (and consume) the early open_file messages, keep the
+    %% others so they are sent to a later subscriber.
+    IsOpen = fun({Type, _}) -> Type =:= open_file end,
+    {Open, Rest} = lists:partition(IsOpen, Msgs),
+    OpenFiles = [File || {_, File} <- lists:reverse(Open)],
+    {reply, OpenFiles, State#state{msgs=Rest}};
 handle_call(subscribe_msgs, {Pid, _Tag}, State=#state{subscribers=Subs}) ->
     monitor(process, Pid),
     lists:foreach(fun(Msg) -> Pid ! Msg end, lists:reverse(State#state.msgs)),
