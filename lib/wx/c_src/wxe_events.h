@@ -27,6 +27,33 @@
 
 bool sendevent(wxEvent * event, wxeMemEnv *env);
 
+// The value of the metaDown field in the mouse and key events.
+//
+// On MacOSX it is the physical Ctrl key. wxWidgets reports that as
+// RawControlDown() (since 2.9.3), ControlDown() is the Cmd key there.
+// MetaDown() is not set so use that to store the Ctrl Key, as we did in
+// Carbon, we don't want to add a new record field in the events.
+template <class E>
+static inline bool wxe_meta_down(const E &ev) {
+    return ev.MetaDown();
+}
+
+static inline bool wxe_meta_down(const wxMouseEvent &ev) {
+#ifdef _MACOSX
+    return ev.RawControlDown();
+#else
+    return ev.MetaDown();
+#endif
+}
+
+static inline bool wxe_meta_down(const wxKeyEvent &ev) {
+#ifdef _MACOSX
+    return ev.RawControlDown();
+#else
+    return ev.MetaDown();
+#endif
+}
+
 typedef struct {
     int ev_type;
     int class_id;

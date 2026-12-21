@@ -425,7 +425,7 @@ bool sendevent(wxEvent *event, wxeMemEnv *memenv)
         rt.make_bool(ev->ControlDown()),
         rt.make_bool(ev->ShiftDown()),
         rt.make_bool(ev->AltDown()),
-        rt.make_bool(ev->MetaDown()),
+        rt.make_bool(wxe_meta_down(*ev)),
         rt.make_int(ev->GetWheelRotation()),
         rt.make_int(ev->GetWheelDelta()),
         rt.make_int(ev->GetLinesPerAction()));
@@ -453,7 +453,7 @@ bool sendevent(wxEvent *event, wxeMemEnv *memenv)
         rt.make_bool(ev->ControlDown()),
         rt.make_bool(ev->ShiftDown()),
         rt.make_bool(ev->AltDown()),
-        rt.make_bool(ev->MetaDown()),
+        rt.make_bool(wxe_meta_down(*ev)),
         rt.make_int(ev->GetUnicodeKey()),
         rt.make_uint(ev->GetRawKeyCode()),
         rt.make_uint(ev->GetRawKeyFlags()));
@@ -659,7 +659,7 @@ bool sendevent(wxEvent *event, wxeMemEnv *memenv)
         rt.make(ev->GetPosition()),
         rt.make_bool(ev->Selecting()),
         rt.make_bool(ev->ControlDown()),
-        rt.make_bool(ev->MetaDown()),
+        rt.make_bool(wxe_meta_down(*ev)),
         rt.make_bool(ev->ShiftDown()),
         rt.make_bool(ev->AltDown()));
     break;
