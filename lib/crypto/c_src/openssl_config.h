@@ -432,6 +432,12 @@
 #  endif
 #endif
 
+#if OPENSSL_VERSION_NUMBER >= PACKED_OPENSSL_VERSION_PLAIN(3,2,0)
+#  ifndef OPENSSL_NO_SIV
+#    define HAVE_SIV
+#  endif
+#endif
+
 #if defined(HAS_ENGINE_SUPPORT)
 # include <openssl/engine.h>
 #endif

@@ -292,6 +292,16 @@ ERL_NIF_TERM aead_cipher_nif(ErlNifEnv* env, int argc, const ERL_NIF_TERM argv[]
             {ret = EXCP_ERROR(env, "Can't set text size"); goto done;}
     } else
 #endif
+#if defined(HAVE_SIV)
+    if (!encflg && (cipherp->flags & SIV_MODE)) {
+        /* GCM-SIV decryption: key+IV must be initialised first (nonce-derived subkeys),
+           then the tag is provided as the CTR IV for the actual decryption step. */
+        if (EVP_CipherInit_ex(ctx, NULL, NULL, key.data, iv.data, -1) != 1)
+            {ret = EXCP_ERROR(env, "Can't set key and iv"); goto done;}
+        if (EVP_CIPHER_CTX_ctrl(ctx, cipherp->extra.aead.ctx_ctrl_set_tag, (int)tag_len, tag_data) != 1)
+            {ret = atom_error; goto done;}
+    } else
+#endif
         { /* GCM_MODE or CHACHA20_POLY1305 */
             /* Set key and iv. A reused GCM state already has the key set,
                so pass NULL as the key to keep the key schedule and only
@@ -354,12 +364,18 @@ ERL_NIF_TERM aead_cipher_nif(ErlNifEnv* env, int argc, const ERL_NIF_TERM argv[]
         }
     else /* Decrypting. The plain text is already pointed to by 'out' */
         {
-#if defined(HAVE_GCM) || defined(HAVE_CHACHA20_POLY1305)
+#if defined(HAVE_GCM) || defined(HAVE_SIV) || defined(HAVE_CHACHA20_POLY1305)
             /* Check the Tag before returning. CCM_MODE does this previously. */
-            if (!(cipherp->flags & CCM_MODE)) { /* That is, CHACHA20_POLY1305 or GCM_MODE */ 
-                if (EVP_CIPHER_CTX_ctrl(ctx, cipherp->extra.aead.ctx_ctrl_set_tag, (int)tag_len, tag_data) != 1)
-                    /* Decrypt error */
-                    {ret = atom_error; goto done;}
+            if (!(cipherp->flags & CCM_MODE)) { /* That is, CHACHA20_POLY1305 or GCM_MODE or SIV_MODE */
+#if defined(HAVE_SIV)
+                /* GCM-SIV: tag was already set before EVP_DecryptUpdate; skip the ctrl here. */
+                if (!(cipherp->flags & SIV_MODE))
+#endif
+                {
+                    if (EVP_CIPHER_CTX_ctrl(ctx, cipherp->extra.aead.ctx_ctrl_set_tag, (int)tag_len, tag_data) != 1)
+                        /* Decrypt error */
+                        {ret = atom_error; goto done;}
+                }
                 /* CCM dislikes EVP_DecryptFinal_ex on decrypting for pre 1.1.1, so we do it only here */
                 if (EVP_DecryptFinal_ex(ctx, outp+len, &len) != 1)
                     /* Decrypt error */

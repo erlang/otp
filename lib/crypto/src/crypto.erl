@@ -1864,6 +1864,7 @@ For a list of supported cipher algorithms, see
                                                  | ctr_mode
                                                  | ecb_mode
                                                  | gcm_mode
+                                                 | gcm_siv_mode
                                                  | ige_mode
                                                  | ocb_mode
                                                  | ofb_mode
@@ -2304,6 +2305,10 @@ aead_tag_len(aes_gcm    ) -> 16;
 aead_tag_len(aes_128_gcm) -> 16;
 aead_tag_len(aes_192_gcm) -> 16;
 aead_tag_len(aes_256_gcm) -> 16;
+aead_tag_len(aes_gcm_siv)     -> 16;
+aead_tag_len(aes_128_gcm_siv) -> 16;
+aead_tag_len(aes_192_gcm_siv) -> 16;
+aead_tag_len(aes_256_gcm_siv) -> 16;
 aead_tag_len(chacha20_poly1305) -> 16;
 aead_tag_len(sm4_gcm) -> 16;
 aead_tag_len(sm4_ccm) -> 16;
@@ -2406,13 +2411,14 @@ add_cipher_aliases(Ciphers) ->
                               end
                       end, [], Ciphers)).
 
-alias(aes_cbc, Key)    -> alias1(aes_cbc, iolist_size(Key));
-alias(aes_cfb8, Key)   -> alias1(aes_cfb8, iolist_size(Key));
-alias(aes_cfb128, Key) -> alias1(aes_cfb128, iolist_size(Key));
-alias(aes_ctr, Key)    -> alias1(aes_ctr, iolist_size(Key));
-alias(aes_ecb, Key)    -> alias1(aes_ecb, iolist_size(Key));
-alias(aes_gcm, Key)    -> alias1(aes_gcm, iolist_size(Key));
-alias(aes_ccm, Key)    -> alias1(aes_ccm, iolist_size(Key));
+alias(aes_cbc, Key)     -> alias1(aes_cbc, iolist_size(Key));
+alias(aes_cfb8, Key)    -> alias1(aes_cfb8, iolist_size(Key));
+alias(aes_cfb128, Key)  -> alias1(aes_cfb128, iolist_size(Key));
+alias(aes_ctr, Key)     -> alias1(aes_ctr, iolist_size(Key));
+alias(aes_ecb, Key)     -> alias1(aes_ecb, iolist_size(Key));
+alias(aes_gcm, Key)     -> alias1(aes_gcm, iolist_size(Key));
+alias(aes_gcm_siv, Key) -> alias1(aes_gcm_siv, iolist_size(Key));
+alias(aes_ccm, Key)     -> alias1(aes_ccm, iolist_size(Key));
 alias(Alg, _) -> Alg.
 
 
@@ -2439,6 +2445,10 @@ alias1(aes_ecb, 32)  -> aes_256_ecb;
 alias1(aes_gcm, 16)  -> aes_128_gcm;
 alias1(aes_gcm, 24)  -> aes_192_gcm;
 alias1(aes_gcm, 32)  -> aes_256_gcm;
+
+alias1(aes_gcm_siv, 16)  -> aes_128_gcm_siv;
+alias1(aes_gcm_siv, 24)  -> aes_192_gcm_siv;
+alias1(aes_gcm_siv, 32)  -> aes_256_gcm_siv;
 
 alias1(aes_ccm, 16)  -> aes_128_ccm;
 alias1(aes_ccm, 24)  -> aes_192_ccm;
@@ -2470,6 +2480,10 @@ alias1_rev(aes_256_ecb)    -> aes_ecb;
 alias1_rev(aes_128_gcm)    -> aes_gcm;
 alias1_rev(aes_192_gcm)    -> aes_gcm;
 alias1_rev(aes_256_gcm)    -> aes_gcm;
+
+alias1_rev(aes_128_gcm_siv) -> aes_gcm_siv;
+alias1_rev(aes_192_gcm_siv) -> aes_gcm_siv;
+alias1_rev(aes_256_gcm_siv) -> aes_gcm_siv;
 
 alias1_rev(aes_128_ccm)    -> aes_ccm;
 alias1_rev(aes_192_ccm)    -> aes_ccm;
