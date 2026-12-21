@@ -281,10 +281,22 @@ error
 	 pz,
 	 prim_load,
 	 load_mode,
-	 vars
+	 vars,
+     defer_load = false,                        % defer loading flag
+     deferred = [],                             % modules deferred to be loaded next
+     module_path = [],                          % relevant module path for `deferred` modules
+     concurrent = false,                        % false | Name of open {concurrent,Name} block
+     parallel = false                           % parallel batch loading allowed
 	}).
 
 -define(ON_LOAD_HANDLER, init__boot__on_load_handler).
+
+%% Min number of online schedulers for the embedded boot-wide mode.
+%% below this limit, the parallel prepare/load sections cannot
+%% overcome the synchronised (serial) finish_loading. the consequence
+%% if we do not take this into account is more memory consumption
+%% for no gained performance.
+-define(BOOT_DEFERRED_MIN_SCHEDULERS, 6).
 
 
 debug(false, _) -> ok;
@@ -1189,6 +1201,7 @@ do_boot(Init,Flags,Start) ->
     start_prim_loader(Init, bs2ss(Path), PathFls),
     BootFile = bootfile(Flags,Root),
     BootList = get_boot(BootFile,Root),
+    ok = check_concurrent_blocks(BootList),
     LoadMode = b2a(get_flag(mode, Flags, interactive)),
     Deb = b2a(get_flag(init_debug, Flags, false)),
     catch ?ON_LOAD_HANDLER ! {init_debug_flag,Deb},
@@ -1299,6 +1312,15 @@ get_boot(BootFile) ->
 %% boot process hangs (we want to ensure syncronicity).
 %%
 
+eval_script([{progress, modules_loaded}|T],
+            #es{debug=Deb, defer_load=true,
+                deferred=Dfs, init=Init}=Es) ->
+    Mods = lists:reverse(Dfs),
+    debug(Deb, {primLoad, boot_wide, length(Mods)},
+               fun () ->
+                       Init ! {self(), loaded, ensure_all_modules_loaded(Mods, [])}
+               end),
+    eval_script(T, Es);
 eval_script([{progress,Info}=Progress|T], #es{debug=Deb}=Es) ->
     debug(Deb, Progress),
     init ! {self(),progress,Info},
@@ -1306,31 +1328,63 @@ eval_script([{progress,Info}=Progress|T], #es{debug=Deb}=Es) ->
 eval_script([{preLoaded,_}|T], #es{}=Es) ->
     eval_script(T, Es);
 eval_script([{path,Path}|T], #es{path=false,pa=Pa,pz=Pz,
-				 vars=Vars,debug=Deb}=Es) ->
-    debug(Deb, {path,Path},
-          fun() ->
-                  RealPath = make_path(Pa, Pz, Path, Vars),
-                  erl_prim_loader:set_path(RealPath)
-          end),
-    eval_script(T, Es);
+                                 vars=Vars,debug=Deb}=Es) ->
+    Path1 = debug(Deb, {path,Path},
+                  fun() ->
+                          RealPath = make_path(Pa, Pz, Path, Vars),
+                          erl_prim_loader:set_path(RealPath),
+                          RealPath
+                  end),
+    eval_script(T, Es#es{module_path = Path1});
 eval_script([{path,_}|T], #es{}=Es) ->
-    %% Ignore, use the command line -path flag.
-    eval_script(T, Es);
+    %% use the command line -path flag.
+    %% make the handling of -path and rel script consistent by setting the current path
+    %% primLoad modules associate Paths and Modules. when ensure_all_modules_loaded
+    %% called, there is no need to figure out if the path flag was used or not
+    {ok, Path} = erl_prim_loader:get_path(),
+    eval_script(T, Es#es{module_path=Path});
 eval_script([{kernel_load_completed}|T], #es{load_mode=Mode}=Es) ->
-    eval_script(T, Es#es{prim_load=(Mode == embedded)});
-eval_script([{primLoad,Mods}|T], #es{init=Init,prim_load=PrimLoad,debug=Deb}=Es)
+    Embedded = Mode == embedded,
+    MinSched = erlang:system_info(schedulers_online) >= ?BOOT_DEFERRED_MIN_SCHEDULERS,
+    %% Parallel blocks can run as long as they satisfy the requirements
+    Parallel = Embedded andalso is_efile_loader() andalso MinSched
+        andalso not has_small_memory(),
+    %% No boot-wide parallel load
+    Defer = false,
+    eval_script(T, Es#es{prim_load=Embedded, defer_load=Defer,
+                         parallel=Parallel});
+%% Block structure is validated up front by check_concurrent_blocks/1.
+eval_script([{concurrent,Name}|T], #es{}=Es) ->
+    eval_script(T, Es#es{concurrent=Name, deferred=[]});
+eval_script([{endconcurrent}|T], #es{}=Es) ->
+    end_concurrent(T, Es);
+eval_script([{endconcurrent,_Name}|T], #es{}=Es) ->
+    end_concurrent(T, Es);
+eval_script([{primLoad,Mods}|T],
+            #es{init=Init,prim_load=PrimLoad,debug=Deb,
+                defer_load=Def, deferred=Acc, module_path=Path,
+                concurrent=Conc, parallel=Par}=Es)
   when is_list(Mods) ->
-    case PrimLoad of
-	true ->
+    %% A {concurrent,_} block batches only when parallel loading is
+    %% allowed (embedded, efile, enough schedulers, not small memory);
+    %% otherwise the block is ignored and groups load one at a time.
+    Batch = Def orelse (Conc =/= false andalso Par),
+    case {PrimLoad, Batch} of
+        {true, false} ->
             debug(Deb, {primLoad,Mods},
                   fun() ->
-                          Init ! {self(), loaded, ensure_modules_loaded(Mods, [])}
+                          Init ! {self(), loaded, ensure_modules_loaded(Mods, [])},
+                          eval_script(T, Es)
                   end);
-	false ->
-	    %% Do not load now, code_server does that dynamically!
-	    ok
-    end,
-    eval_script(T, Es);
+        {true, true} ->
+            debug(Deb, {primLoad,Mods},
+                  fun() ->
+                          eval_script(T, Es#es{deferred=[{Path, lists:reverse(Mods)} | Acc]})
+                  end);
+        {false, _} ->
+            %% Do not load now, code_server does that dynamically!
+            eval_script(T, Es)
+    end;
 eval_script([{kernelProcess,Server,{Mod,Fun,Args}}|T],
 	    #es{init=Init,debug=Deb}=Es) ->
     debug(Deb, {start,Server}, fun() -> start_in_kernel(Server, Mod, Fun, Args, Init) end),
@@ -1343,6 +1397,76 @@ eval_script([], #es{}) ->
 eval_script(What, #es{}) ->
     exit({'unexpected command in bootfile',What}).
 
+end_concurrent(T, #es{init=Init, debug=Deb, prim_load=PrimLoad,
+                      concurrent=Name, deferred=Dfs}=Es) ->
+    case PrimLoad andalso Dfs =/= [] of
+        true ->
+            Mods = lists:reverse(Dfs),
+            debug(Deb, {primLoad, {concurrent, Name}, length(Mods)},
+                  fun() ->
+                          Init ! {self(), loaded,
+                                  ensure_all_modules_loaded(Mods, [])}
+                  end);
+        false ->
+            ok
+    end,
+    eval_script(T, Es#es{concurrent=false, deferred=[]}).
+
+%% Validate {concurrent,Name} ... {endconcurrent[,Name]} blocks before
+%% anything in the boot script is evaluated, so a malformed script fails
+%% before any module is loaded or process started. Rules:
+%%   - blocks only after {kernel_load_completed};
+%%   - no nesting; every block is closed, by {endconcurrent} or by
+%%     {endconcurrent,Name} with the same Name;
+%%   - a block contains only {path,_} and {primLoad,_}.
+%% Runs before stdlib is loaded: plain recursion only, no lists module available.
+check_concurrent_blocks(Script) ->
+    check_cb(Script, before_kernel).
+
+check_cb([{kernel_load_completed}|T], before_kernel) ->
+    check_cb(T, outside);
+check_cb([{concurrent,Name}|_], before_kernel) ->
+    bad_concurrent({before_kernel_load_completed, Name});
+check_cb([{concurrent,Name}|T], outside) ->
+    check_cb(T, {inside, Name});
+check_cb([{concurrent,Name}|_], {inside, Open}) ->
+    bad_concurrent({nested, Open, Name});
+check_cb([{endconcurrent}|T], {inside, _}) ->
+    check_cb(T, outside);
+check_cb([{endconcurrent,Name}|T], {inside, Name}) ->
+    check_cb(T, outside);
+check_cb([{endconcurrent,Name}|_], {inside, Open}) ->
+    bad_concurrent({name_mismatch, Open, Name});
+check_cb([{endconcurrent}=E|_], _) ->
+    bad_concurrent({not_open, E});
+check_cb([{endconcurrent,_}=E|_], _) ->
+    bad_concurrent({not_open, E});
+check_cb([{path,_}|T], State) ->
+    check_cb(T, State);
+check_cb([{primLoad,_}|T], State) ->
+    check_cb(T, State);
+check_cb([Cmd|_], {inside, Open}) ->
+    bad_concurrent({not_closed_before, Open, Cmd});
+check_cb([_|T], State) ->
+    check_cb(T, State);
+check_cb([], {inside, Open}) ->
+    bad_concurrent({not_closed, Open});
+check_cb([], _) ->
+    ok.
+
+bad_concurrent(Reason) ->
+    exit({'invalid concurrent block in bootfile', Reason}).
+
+is_efile_loader() ->
+    case get_argument(loader) of
+        {ok, [["efile"]]} ->
+            true;
+        error ->
+            true; % default is -efile
+        _ ->
+            false % this is inet
+    end.
+
 ensure_modules_loaded(Mods, Loaded) ->
     ModsToLoad = [M || M <- Mods, not erlang:module_loaded(M)],
     case has_small_memory() of
@@ -1354,12 +1478,38 @@ ensure_modules_loaded(Mods, Loaded) ->
             do_load_modules(ModsToLoad) ++ Loaded
     end.
 
+%% Mods = [{Paths :: [string()], Mods :: [atoms()]}]
+ensure_all_modules_loaded(Mods, Loaded) ->
+    Fn = fun (M) -> not erlang:module_loaded(M) end,
+    ModsToLoad = [ {Paths, lists:filter(Fn, M0)}
+                   || {Paths, M0} <- Mods],
+    case has_small_memory() of
+        true ->
+            %% Load one module at the time to reduce the peak memory usage.
+            [Info || {Paths,Ms} <- ModsToLoad,
+                     M <- Ms,
+                     Info <- do_load_all_modules([{Paths, [M]}])] ++ Loaded;
+        false ->
+            %% Load the modules in parallel.
+            do_load_all_modules(ModsToLoad) ++ Loaded
+    end.
+
+
 do_load_modules(Mods) ->
     {ok,{Prep0,[]}} = erl_prim_loader:get_modules(Mods, prepare_loading_fun()),
     Prep = [Code || {_,{prepared,Code,_}} <- Prep0],
     ok = erlang:finish_loading(Prep),
     _ = [do_load_module(Mod, Beam) || {Mod,{on_load, Beam, _Full}} <- Prep0],
     [{Mod,Full} || {Mod,{_,_,Full}} <- Prep0].
+
+%% PathMods :: [{Paths, [Mod,...]}, ...]
+do_load_all_modules(PathMods) ->
+    {ok,{Prep0,[]}} = erl_prim_loader:get_all_modules(PathMods, prepare_loading_fun()),
+    Prep = [Code || {_,{prepared,Code,_}} <- Prep0],
+    ok = erlang:finish_loading(Prep),
+    _ = [do_load_module(Mod, Beam) || {Mod,{on_load, Beam, _Full}} <- Prep0],
+    [{Mod,Full} || {Mod,{_,_,Full}} <- Prep0].
+
 
 has_small_memory() ->
     %% Heuristic for small memory. If true, we'll try to preserve

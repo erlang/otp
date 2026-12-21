@@ -35,7 +35,8 @@
          dash_run/1, dash_s/1,
 	 find_system_processes/0,
          boot_module_load/1,
-         stop_flush/1
+         stop_flush/1,
+         concurrent_blocks/1
          ]).
 -export([boot1/1, boot2/1]).
 -export([test_dash_S/1, test_dash_s/1, test_dash_extra/0,
@@ -59,7 +60,8 @@ all() ->
      get_plain_arguments, init_group_history_deadlock,
      restart, stop_status, stop_flush, get_status, script_id,
      dot_erlang, unknown_module, {group, boot},
-     dash_S, dash_extra, dash_run, dash_s, boot_module_load].
+     dash_S, dash_extra, dash_run, dash_s, boot_module_load,
+     concurrent_blocks].
 
 groups() -> 
     [{boot, [], [boot1, boot2]}].
@@ -285,6 +287,114 @@ boot_var(Config) when is_list(Config) ->
 		   "Need an installed system to complete this test."}
     end,
     Res.
+
+%% ------------------------------------------------
+%% {concurrent,Name} ... {endconcurrent[,Name]} blocks in boot scripts.
+%% Valid blocks boot in all modes; malformed blocks are rejected by
+%% init before anything in the script is evaluated.
+%% ------------------------------------------------
+concurrent_blocks(Config) when is_list(Config) ->
+    PrivDir = proplists:get_value(priv_dir, Config),
+    {Id, Cmds} = concurrent_base_script(PrivDir),
+    Valid = concurrent_wrap(Cmds),
+
+    %% Valid scripts boot, with and without batching being active.
+    Ok = [{"cb_ok_named", Valid},
+          {"cb_ok_unnamed",
+           cb_subst(Valid, {endconcurrent, b2}, {endconcurrent})}],
+    [begin
+         Boot = concurrent_write_boot(PrivDir, Name, Id, S),
+         [ok = concurrent_boot_ok(Boot, Args)
+          || Args <- ["-mode embedded +S 8:8", "-mode embedded +S 1:1",
+                      "-mode interactive"]]
+     end || {Name, S} <- Ok],
+
+    %% Malformed scripts are rejected, in both modes.
+    Bad = [{"cb_not_closed", not_closed_before,
+            cb_delete(Valid, {endconcurrent, b2})},
+           {"cb_nested", nested,
+            cb_insert_after(Valid, {concurrent, b1}, [{concurrent, x}])},
+           {"cb_mismatch", name_mismatch,
+            cb_subst(Valid, {endconcurrent, b2}, {endconcurrent, wrong})},
+           {"cb_not_open", not_open,
+            cb_insert_after(Valid, {endconcurrent, b1}, [{endconcurrent}])},
+           {"cb_before_kernel", before_kernel_load_completed,
+            cb_insert_after(Valid, {progress, preloaded},
+                            [{concurrent, early}])},
+           {"cb_cmd_inside", not_closed_before,
+            cb_insert_after(Valid, {concurrent, b1},
+                            [{apply, {erlang, display, [hi]}}])},
+           {"cb_end_of_script", not_closed,
+            Valid ++ [{concurrent, last}]}],
+    [begin
+         Boot = concurrent_write_boot(PrivDir, Name, Id, S),
+         [ok = concurrent_boot_fails(Boot, Args, Reason)
+          || Args <- ["-mode embedded +S 8:8", "-mode interactive"]]
+     end || {Name, Reason, S} <- Bad],
+    ok.
+
+%% A kernel+stdlib boot script with absolute (local) paths, so that it
+%% works both in a source tree and in an installed system.
+concurrent_base_script(PrivDir) ->
+    Name = filename:join(PrivDir, "cb_base"),
+    Apps = application_controller:which_applications(),
+    {value, {_, _, KernelVsn}} = lists:keysearch(kernel, 1, Apps),
+    {value, {_, _, StdlibVsn}} = lists:keysearch(stdlib, 1, Apps),
+    Rel = {release, {"cb", "1"}, {erts, erlang:system_info(version)},
+           [{kernel, KernelVsn}, {stdlib, StdlibVsn}]},
+    ok = file:write_file(Name ++ ".rel", io_lib:format("~p.~n", [Rel])),
+    {ok, _, _} = systools:make_script(Name, [local, silent,
+                                             {outdir, PrivDir}]),
+    {ok, [{script, Id, Cmds}]} = file:consult(Name ++ ".script"),
+    {Id, Cmds}.
+
+%% Put the kernel group in block b1 and the stdlib group in block b2.
+concurrent_wrap(Cmds) ->
+    {Pre, [{kernel_load_completed} | Rest]} =
+        lists:splitwith(fun(C) -> C =/= {kernel_load_completed} end, Cmds),
+    [{progress, kernel_load_completed},
+     {path, _} = KP, {primLoad, _} = KL,
+     {path, _} = SP, {primLoad, _} = SL | Tail] = Rest,
+    Pre ++ [{kernel_load_completed}, {progress, kernel_load_completed},
+            {concurrent, b1}, KP, KL, {endconcurrent, b1},
+            {concurrent, b2}, SP, SL, {endconcurrent, b2} | Tail].
+
+concurrent_write_boot(PrivDir, Name, Id, Cmds) ->
+    File = filename:join(PrivDir, Name),
+    ok = file:write_file(File ++ ".script",
+                         io_lib:format("~p.~n", [{script, Id, Cmds}])),
+    ok = systools:script2boot(File),
+    File.
+
+concurrent_cmd(Boot, Args) ->
+    shell_env([{"ERL_AFLAGS", ""}, {"ERL_FLAGS", ""}, {"ERL_ZFLAGS", ""},
+               {"ERL_CRASH_DUMP_SECONDS", "0"}]) ++
+        ct:get_progname() ++ " -noshell " ++ Args ++
+        " -boot \"" ++ Boot ++ "\" -s init stop".
+
+concurrent_boot_ok(Boot, Args) ->
+    Cmd = concurrent_cmd(Boot, Args),
+    case os:cmd(Cmd) of
+        "" -> ok;
+        Output -> ct:fail({unexpected_output, Cmd, Output})
+    end.
+
+concurrent_boot_fails(Boot, Args, Reason) ->
+    Cmd = concurrent_cmd(Boot, Args),
+    Output = os:cmd(Cmd),
+    Expected = "{'invalid concurrent block in bootfile',{" ++
+        atom_to_list(Reason),
+    case string:find(Output, Expected) of
+        nomatch -> ct:fail({expected, Expected, Cmd, Output});
+        _ -> ok
+    end.
+
+cb_delete(L, X) -> [E || E <- L, E =/= X].
+
+cb_subst(L, X, Y) -> [case E of X -> Y; _ -> E end || E <- L].
+
+cb_insert_after(L, X, Ins) ->
+    lists:append([case E of X -> [E | Ins]; _ -> [E] end || E <- L]).
 
 create_boot(Config) ->
     {ok, OldDir} = file:get_cwd(),

@@ -99,7 +99,7 @@ The loader retains support for the primary archive used by `m:escript`.
 -export([get_modules/3]).
 
 %% Used by init and the code server
--export([get_modules/2, is_basename/1]).
+-export([get_modules/2, get_all_modules/2, is_basename/1]).
 
 -include_lib("kernel/include/file.hrl").
 
@@ -373,6 +373,16 @@ get_modules(Modules, Fun) ->
     request({get_modules,{Modules,Fun}}).
 
 -doc false.
+-spec get_all_modules([{Paths :: [string()], Mods :: [module()]}],
+		  fun((atom(), string(), binary()) ->
+			     {'ok',any()} | {'error',any()})) ->
+			 {'ok',{[any()],[any()]}}.
+
+get_all_modules(PathModules, Fun) ->
+    request({get_all_modules,{PathModules,Fun}}).
+
+
+-doc false.
 -spec get_modules([module()],
 		  fun((atom(), string(), binary()) ->
 			     {'ok',any()} | {'error',any()}),
@@ -493,6 +503,11 @@ handle_request(Req, Paths, St0) ->
 	    {{ok,Paths},St0};
 	{get_file,File} ->
 	    handle_get_file(St0, Paths, File);
+    {get_all_modules,{Modules,Fun}} ->
+        %% even if -path has been set, Modules :: [{Paths, [Mod,...]}, ...]
+        %% which contains the value set as -path. this was done to be consistent
+        %% when batch-module loading in parallel
+	    handle_get_all_modules(St0, Modules, Fun);
 	{get_modules,{Modules,Fun}} ->
 	    handle_get_modules(St0, Modules, Fun, Paths);
 	{get_modules,{Modules,Fun,ModPaths}} ->
@@ -628,29 +643,64 @@ efile_timeout_handler(State, _Parent) ->
 %%% Read and process severals modules in parallel.
 %%% --------------------------------------------------------
 
+%% invariant: loader=inet should never happen.
+%% it does not make sense to parallelise loading files
+%% that depend on tcp fetching
+%%
+%% TODO: If we collapse all paths and modules into [{Paths, [Mod, Mod,...]}]
+%% and join all paths, the search path will take longer overall.
+%% Test if this has any implication in practice.
+-spec handle_get_all_modules(#state{}, [{Paths, [Mod]}], fun()) -> {ok, {Succeed, Fail}} when
+      Paths :: [Path::string()],
+      Mod :: atom(),
+      Succeed :: [ModSuceedLoading::tuple()],
+      Fail :: [ModFailedLoading::tuple()].
+handle_get_all_modules(#state{loader=efile}=St, Ms, Process) ->
+    Primary = (St#state.prim_state)#prim_state.primary_archive,
+    Paths = lists:uniq(lists:foldl(fun ({Paths, _}, Acc) -> Paths ++ Acc end, [], Ms)),
+    Res = case (Primary =/= undefined) andalso efile_any_archives(Paths, Primary) of
+              false ->
+                  efile_get_mods_par(Ms, Process);
+              true ->
+                  Get = fun efile_get_file_from_port/3,
+                  gm_get_mods(St, Get, Ms, Process, Paths)
+          end,
+    {Res,St};
+handle_get_all_modules(#state{loader=inet}=St, Ms, Process) ->
+    %% handled loader=inet defensively in case the invariant is broken.
+    Paths = lists:uniq(lists:foldl(fun ({Paths, _}, Acc) -> Paths ++ Acc end, [], Ms)),
+    Get = fun inet_get_file_from_port/3,
+    {gm_get_mods(St, Get, Ms, Process, Paths),St}.
+
+
 handle_get_modules(#state{loader=efile}=St, Ms, Process, Paths) ->
     Primary = (St#state.prim_state)#prim_state.primary_archive,
     Res = case (Primary =/= undefined) andalso efile_any_archives(Paths, Primary) of
-	      false ->
-		  efile_get_mods_par(Ms, Process, Paths);
-	      true ->
-		  Get = fun efile_get_file_from_port/3,
-		  gm_get_mods(St, Get, Ms, Process, Paths)
-	  end,
+              false ->
+                  efile_get_mods_par([{Paths, [M]} || M <- Ms], Process);
+              true ->
+                  Get = fun efile_get_file_from_port/3,
+                  gm_get_mods(St, Get, Ms, Process, Paths)
+          end,
     {Res,St};
 handle_get_modules(#state{loader=inet}=St, Ms, Process, Paths) ->
     Get = fun inet_get_file_from_port/3,
     {gm_get_mods(St, Get, Ms, Process, Paths),St}.
 
-efile_get_mods_par(Ms, Process, Paths) ->
+efile_get_mods_par(Ms, Process) ->
     Self = self(),
     Ref = make_ref(),
     GmSpawn = fun() ->
-		      efile_gm_spawn({Self,Ref}, Ms, Process, Paths)
+		      efile_gm_spawn({Self,Ref}, Ms, Process)
 	      end,
     _ = spawn_link(GmSpawn),
-    N = length(Ms),
+    %% Ms :: [{Paths, [Mod]}]; expect one reply per module, not per group.
+    %% Note: lists is not loaded yet, so no lists:sum/1 here.
+    N = count_mods(Ms, 0),
     efile_gm_recv(N, Ref, [], []).
+
+count_mods([{_Paths, Mods}|T], Acc) -> count_mods(T, Acc + length(Mods));
+count_mods([], Acc) -> Acc.
 
 efile_any_archives([H|T], Primary) ->
     case name_split(Primary, H) of
@@ -670,21 +720,23 @@ efile_gm_recv(N, Ref, Succ, Fail) ->
 	    efile_gm_recv(N-1, Ref, Succ, [{Mod,Res}|Fail])
     end.
 
-efile_gm_spawn(ParentRef, Ms, Process, Paths) ->
+efile_gm_spawn(ParentRef, Ms, Process) ->
     S = erlang:system_info(schedulers_online),
     MaxN = min(S + (S bsr 1), 32),
-    efile_gm_spawn_1(0, MaxN, Ms, ParentRef, Process, Paths).
+    efile_gm_spawn_1(0, MaxN, Ms, ParentRef, Process).
 
-efile_gm_spawn_1(N, MaxN, Ms, ParentRef, Process, Paths) when N > MaxN ->
+efile_gm_spawn_1(N, MaxN, [{_Paths, []}|Ms], ParentRef, Process) ->
+    efile_gm_spawn_1(N, MaxN, Ms, ParentRef, Process);
+efile_gm_spawn_1(N, MaxN, Ms, ParentRef, Process) when N > MaxN ->
     receive
 	{'DOWN',_,process,_,_} ->
-	    efile_gm_spawn_1(N-1, MaxN, Ms, ParentRef, Process, Paths)
+	    efile_gm_spawn_1(N-1, MaxN, Ms, ParentRef, Process)
     end;
-efile_gm_spawn_1(N, MaxN, [M|Ms], ParentRef, Process, Paths) ->
+efile_gm_spawn_1(N, MaxN, [{Paths, [M|Mt]}|Ms], ParentRef, Process) ->
     Get = fun() -> efile_gm_get(Paths, M, ParentRef, Process) end,
     _ = spawn_monitor(Get),
-    efile_gm_spawn_1(N+1, MaxN, Ms, ParentRef, Process, Paths);
-efile_gm_spawn_1(_, _, [], _, _, _) ->
+    efile_gm_spawn_1(N+1, MaxN, [{Paths, Mt}|Ms], ParentRef, Process);
+efile_gm_spawn_1(_, _, [], _, _) ->
     ok.
 
 efile_gm_get(Paths, Mod, ParentRef, Process) ->
