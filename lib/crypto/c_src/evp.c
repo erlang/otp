@@ -218,6 +218,23 @@ ERL_NIF_TERM evp_compute_key_nif(ErlNifEnv* env, int argc, const ERL_NIF_TERM ar
 }
 
 
+#ifdef HAS_3_0_API
+/* Whether {seed, Seed} is accepted as the private-key input for the key type.
+ * The ML-KEM types have no entry in pkey_types[], so they are matched by id.
+ */
+static bool keygen_allows_seed(const struct pkey_type_t *pkey_type, int type)
+{
+    if (pkey_type)
+        return pkey_type->allow_seed;
+# ifdef HAVE_ML_KEM
+    return type == NID_ML_KEM_512 || type == NID_ML_KEM_768 ||
+        type == NID_ML_KEM_1024;
+# else
+    return false;
+# endif
+}
+#endif
+
 ERL_NIF_TERM evp_generate_key_nif(ErlNifEnv* env, int argc, const ERL_NIF_TERM argv[])
 /* (Curve) */
 {
@@ -273,7 +290,7 @@ ERL_NIF_TERM evp_generate_key_nif(ErlNifEnv* env, int argc, const ERL_NIF_TERM a
             assign_goto(ret, err, EXCP_ERROR(env, "Can't EVP_PKEY_keygen"));
     }
 #ifdef HAS_3_0_API
-    else if (pkey_type && pkey_type->allow_seed &&
+    else if (keygen_allows_seed(pkey_type, type) &&
              enif_is_tuple(env, argv[1])) {
         const ERL_NIF_TERM* tpl_array;
         int tpl_arity;

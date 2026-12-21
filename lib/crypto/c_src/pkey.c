@@ -653,9 +653,10 @@ int get_pkey_from_octet_string(ErlNifEnv *env,
         assign_goto(*ret_p, err, EXCP_ERROR_N(env, 1, "Invalid public key"));
     }
     switch (pkey_format) {
-#ifdef HAVE_ML_DSA
+#if defined(HAVE_ML_DSA) || defined(HAVE_ML_KEM)
     case PKEY_PRIV_SEED:
-        key_type = "seed"; // OSSL_PKEY_PARAM_ML_DSA_SEED
+        // OSSL_PKEY_PARAM_ML_DSA_SEED and OSSL_PKEY_PARAM_ML_KEM_SEED
+        key_type = "seed";
         selection = EVP_PKEY_KEYPAIR;
         break;
 #endif
