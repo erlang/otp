@@ -1047,7 +1047,9 @@ unused_bitlist([Bit | Rest], Trail, Ack) ->
 decode_compact_bit_string(Buffer, Tags) ->
     case match_and_collect(Buffer, Tags) of
 	<<0>> -> {0,<<>>};
-	<<Unused,Bits/binary>> -> {Unused,Bits}
+        <<Unused,Bits/binary>> ->
+            check_unused_bits(Unused, Bits),
+            {Unused,Bits}
     end.
 
 compact_bit_string_size({Unused,Bits}) ->
@@ -1058,6 +1060,7 @@ decode_native_bit_string(Buffer, Tags) ->
 	<<0>> ->
 	    <<>>;
 	<<Unused,Bits/binary>> ->
+            check_unused_bits(Unused, Bits),
 	    Size = bit_size(Bits) - Unused,
 	    <<Val:Size/bitstring,_:Unused/bitstring>> = Bits,
 	    Val
@@ -1068,9 +1071,20 @@ decode_named_bit_string(Buffer, NamedNumberList, Tags) ->
 	<<0>> ->
 	    [];
 	<<Unused,Bits/binary>> ->
+            check_unused_bits(Unused, Bits),
 	    BitString = decode_bitstring2(byte_size(Bits), Unused, Bits),
 	    decode_bitstring_NNL(BitString, NamedNumberList)
     end.
+
+%% X.690 8.6.2.2 and 8.6.2.3: the number of unused bits in the final
+%% octet must be in the range 0 through 7, and it must be 0 if there
+%% are no subsequent octets.
+check_unused_bits(0, _Bits) ->
+    ok;
+check_unused_bits(Unused, <<_,_/binary>>) when Unused =< 7 ->
+    ok;
+check_unused_bits(Unused, _Bits) ->
+    exit({error,{asn1,{bitstring_unused_bits,Unused}}}).
 
 %%----------------------------------------
 %% Decode the in buffer to bits
@@ -1473,7 +1487,12 @@ collect_parts([{_T,V}|Rest], Acc) ->
 collect_parts([], Acc) ->
     list_to_binary(lists:reverse(Acc)).
 
-collect_parts_bit([{?N_BIT_STRING,<<Unused,Bits/binary>>}|Rest], Acc, Uacc) ->
-    collect_parts_bit(Rest, [Bits|Acc], Unused+Uacc);
+%% X.690 8.6.4: all segments except the last one must contain a
+%% multiple of eight bits, that is, have no unused bits.
+collect_parts_bit([{?N_BIT_STRING,<<Unused,Bits/binary>>}|Rest], Acc, 0) ->
+    check_unused_bits(Unused, Bits),
+    collect_parts_bit(Rest, [Bits|Acc], Unused);
+collect_parts_bit([{?N_BIT_STRING,<<_,_/binary>>}|_], _Acc, Uacc) ->
+    exit({error,{asn1,{bitstring_unused_bits,Uacc}}});
 collect_parts_bit([], Acc, Uacc) ->
     list_to_binary([Uacc|lists:reverse(Acc)]).
