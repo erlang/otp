@@ -545,10 +545,10 @@ decode_line(Bin,MaxLen) ->
     end.
 
 find_in_binary(Byte, Bin) ->
-    case string:find(Bin, [Byte]) of
+    case binary:match(Bin, <<Byte>>) of
         nomatch -> notfound;
-        Suffix -> byte_size(Bin) - byte_size(Suffix) + 1
-    end.    
+        {Pos, 1} -> Pos + 1
+    end.
 
 ssl(Config) when is_list(Config) ->
     Major = 34,

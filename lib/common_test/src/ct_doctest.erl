@@ -599,12 +599,12 @@ context_label(Other) ->
     lists:flatten(io_lib:format("~tp", [Other])).
 
 first_lines(Code) ->
-    Lines = string:split(Code, "\n", all),
+    Lines = string:lines(Code),
     lists:join($\n, lists:sublist(Lines, 5)).
 
 verbose_log(#options{ verbose = true }, Fmt, Args) ->
     Str = io_lib:format("ct_doctest(verbose): " ++ Fmt, Args),
-    [First | Rest] = string:split(string:trim(Str), "\n", all),
+    [First | Rest] = string:lines(string:trim(Str)),
     io:put_chars([First, [["\n    ", Line] || Line <- Rest], "\n"]);
 verbose_log(_, _, _) ->
     ok.
@@ -738,7 +738,7 @@ ensure_skipped_blocks(Expected, Actual) when is_integer(Expected), Expected >= 0
 -define(RE_OPTIONS, [{capture, [line_number, prefix, content], binary}, dupnames, unicode]).
 
 run_test(Code, InitialBindings, Options) ->
-    Lines = string:split(Code, "\n", all),
+    Lines = string:lines(Code),
     case lists:dropwhile(fun(Line) ->
                            re:run(Line, ~B"^\s*(%.*)?$", [unicode]) =/= nomatch
                        end, Lines) of
@@ -861,7 +861,7 @@ run_failing(Test, Match, Bindings, Options) ->
     end.
 
 strip_comments(Match) ->
-    Lines = string:split(Match, "\n", all),
+    Lines = string:lines(Match),
     NonCommentLines = [Line || Line <- Lines,
                         re:run(Line, ~B"^\s*%.*$", [unicode]) =:= nomatch],
     lists:join($\n, NonCommentLines).

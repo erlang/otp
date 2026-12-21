@@ -1097,7 +1097,7 @@ format_expression(Cont, Drv) ->
             default ->
                 string:trim(Buffer, trailing, "\n");
             {M,F} when is_atom(M), is_atom(F) ->
-                M:F(Buffer);
+                lf_newlines(M:F(Buffer));
             FormatingCommand1 when is_list(FormatingCommand1) ->
                 format_expression1(Buffer, FormatingCommand1)
         end
@@ -1126,7 +1126,10 @@ format_expression1(Buffer, FormatingCommand) ->
                                      unicode:characters_to_list(Content,latin1), unicode);
                   U -> U
               end,
-    string:chomp(Unicode).
+    string:chomp(lf_newlines(Unicode)).
+
+lf_newlines(Str) ->
+    unicode:characters_to_list(string:replace(Str, "\r\n", "\n", all)).
 
 get_line_dumb(Buf, Pbs, undefined, ToEnc, Data) ->
     send_drv_reqs(Data#state.driver, [{put_chars, unicode, Pbs}]),
@@ -1301,7 +1304,7 @@ search_up_stack(Stack, Substr) ->
         {L, NewStack} ->
             case string:find(L, Substr) of
                 nomatch -> search_up_stack(NewStack, Substr);
-                _ -> {string:trim(L, trailing, "$\n"), NewStack}
+                _ -> {string:trim(L, trailing, "\n"), NewStack}
             end
     end.
 
@@ -1311,7 +1314,7 @@ search_down_stack(Stack, Substr) ->
         {L, NewStack} ->
             case string:find(L, Substr) of
                 nomatch -> search_down_stack(NewStack, Substr);
-                _ -> {string:trim(L, trailing, "$\n"), NewStack}
+                _ -> {string:trim(L, trailing, "\n"), NewStack}
             end
     end.
 

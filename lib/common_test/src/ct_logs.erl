@@ -3022,7 +3022,7 @@ cache_vsn() ->
 	    VSNfile = filename:join([EbinDir,"..","vsn.mk"]),
 	    case file:read_file(VSNfile) of
 		{ok,Bin} ->
-		    [_,VSN] = string:lexemes(binary_to_list(Bin),[$=,$\n,$ ]),
+                    [_,VSN] = string:lexemes(binary_to_list(Bin),[$=,$\n,$\s,"\r\n"]),
 		    VSN;
 		_ ->
 		    undefined
