@@ -4859,7 +4859,13 @@ lineno_anno(L, St) ->
     Location = erl_anno:location(L),
     Generated = erl_anno:generated(L),
     CompilerGenerated = [compiler_generated || Generated],
-    [Location] ++ St#core.file ++ CompilerGenerated.
+    [Location] ++ anno_file(L, St) ++ CompilerGenerated.
+
+anno_file(L, St) ->
+    case erl_anno:file(L) of
+        undefined -> St#core.file;
+        File -> [{file,File}]
+    end.
 
 get_lineno_anno(Ce) ->
     case get_anno(Ce) of
@@ -4938,7 +4944,8 @@ format_error({map_key_repeated,Key}) ->
             io_lib:format("key ~p will be overridden in expression", [Key])
     end.
 
-add_warning(Anno, Term, #core{ws=Ws,file=[{file,File}]}=St) ->
+add_warning(Anno, Term, #core{ws=Ws}=St) ->
+    [{file,File}] = anno_file(Anno, St),
     case erl_anno:generated(Anno) of
         false ->
             St#core{ws=[{File,[{erl_anno:location(Anno),?MODULE,Term}]}|Ws]};
