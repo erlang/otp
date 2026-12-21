@@ -539,6 +539,16 @@ This document describes the changes made to the Compiler application.
 [PR-9814]: https://github.com/erlang/otp/pull/9814
 [PR-10839]: https://github.com/erlang/otp/pull/10839
 
+## Compiler 9.0.6.6
+
+### Fixed Bugs and Malfunctions
+
+- Previously, if a tuple record had 255 or more fields, an optimization pass in compiler's `sys_core_fold` would crash. Now, we give up optimization to avoid crash when a data constructor has 255 or more fields.
+
+  Own Id: OTP-20616 Aux Id: [PR-12359], ERIERL-1389
+
+[PR-12359]: https://github.com/erlang/otp/pull/12359
+
 ## Compiler 9.0.6.5
 
 ### Fixed Bugs and Malfunctions
