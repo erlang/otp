@@ -883,12 +883,15 @@ reuse_driver_data(DriverData *dp, HANDLE ifd, HANDLE ofd, int read_write, ErlDrv
 {
     int result;
 
+    if (dp->outbuf) { /* The previous port is still closing, finish it first */
+        while (dp->outbuf && WaitForSingleObject(dp->out.ov.hEvent, INFINITE) == WAIT_OBJECT_0)
+            ready_output((ErlDrvData) dp, (ErlDrvEvent) dp->out.ov.hEvent);
+        driver_failure_eof(dp->port_num);
+    }
     dp->port_num = port_num;
     dp->in.fd = ifd;
     dp->out.fd = ofd;
     dp->report_exit = 0;
-    dp->outbuf = NULL;
-    dp->outBufSize = 0;
 
     if (read_write & DO_READ) {
 	result = driver_select(dp->port_num, (ErlDrvEvent)dp->in.ov.hEvent,
@@ -2229,6 +2232,8 @@ static void fd_stop(ErlDrvData data)
       } while (WaitForSingleObject(dp->out.flushReplyEvent, 10) == WAIT_TIMEOUT
 	       && !(dp->out.flags & DF_THREAD_FLUSHED));
   }    
+  dp->outbuf = NULL;
+  dp->outBufSize = 0;
 
 }
 
