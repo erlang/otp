@@ -46,6 +46,8 @@
         ]).
 
 %% Test cases
+-export([reject_cert_verify_slh_dsa_scheme_key_mismatch_tls_1_3/0,
+         reject_cert_verify_slh_dsa_scheme_key_mismatch_tls_1_3/1]).
 -export([decode_hello_handshake/1,
          decode_fragmented_server_hello/1,
          decode_single_hello_extension_correctly/1,
@@ -87,6 +89,7 @@ all() -> [
           drop_md5_rsa_signature_algorithm_tls_1_2,
           reject_cert_verify_bad_sign_algo_tls_1_2,
           reject_server_key_bad_sign_algo_tls_1_2,
+          reject_cert_verify_slh_dsa_scheme_key_mismatch_tls_1_3,
           drop_unassigned_signature_algorithms,
           drop_undecodable_certificate_authorities,
           reject_truncated_certificate_entry,
@@ -776,3 +779,27 @@ cert_auths_vector(Auths) ->
                         Len = byte_size(Auth),
                         <<?UINT16(Len), Auth/binary>>
                     end || Auth <- Auths]).
+
+%%--------------------------------------------------------------------
+reject_cert_verify_slh_dsa_scheme_key_mismatch_tls_1_3() ->
+    [{doc, "A TLS-1.3 CertificateVerify whose SLH-DSA signature scheme names "
+      "another parameter set than the one of the certificate key must not "
+      "verify (RFC 8446 4.4.3), also when the signature itself is a valid "
+      "signature by that key."}].
+reject_cert_verify_slh_dsa_scheme_key_mismatch_tls_1_3(Config) when is_list(Config) ->
+    Alg = slh_dsa_sha2_128f,
+    case lists:member(Alg, crypto:supports(public_keys)) of
+        true ->
+            {PubKey, PrivKey} = public_key:generate_key(Alg),
+            Msg = <<"TLS 1.3, client CertificateVerify content">>,
+            Signature = public_key:sign(Msg, none, PrivKey),
+            PublicKeyInfo = {pubkey_cert_records:slh_dsa_algo_to_oid(Alg), PubKey, 'NULL'},
+            true = ssl_handshake:verify_signature(?TLS_1_3, Msg, {Alg, slhdsa},
+                                                  Signature, PublicKeyInfo),
+            [false = ssl_handshake:verify_signature(?TLS_1_3, Msg, {Other, slhdsa},
+                                                    Signature, PublicKeyInfo)
+             || Other <- [slh_dsa_sha2_128s, slh_dsa_shake_128f, slh_dsa_shake_256s]],
+            ok;
+        false ->
+            {skip, "SLH-DSA not supported by crypto"}
+    end.
