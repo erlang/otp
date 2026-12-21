@@ -696,6 +696,11 @@ heap_dump(fmtfn_t to, void *to_arg, Eterm x)
 
                     dump_native_record(to, to_arg, instance);
 
+                    if (erts_is_literal(instance->record_definition,
+                                        boxed_val(instance->record_definition))) {
+                        mark_literal(boxed_val(instance->record_definition));
+                    }
+
                     *ptr = OUR_NIL;
                     x = instance->record_definition;
                     if (field_count) {
