@@ -1,4 +1,4 @@
-KERNEL_VSN = 11.0.5
+KERNEL_VSN = 11.0.6
 
 # %CopyrightBegin%
 #
