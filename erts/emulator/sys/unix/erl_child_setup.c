@@ -184,7 +184,7 @@ static int max_files = -1;
 static int sigchld_pipe[2];
 
 static int
-start_new_child(int pipes[])
+start_new_child(int pipes[], int ready_fd)
 {
     struct sigaction sa;
     int errln = -1;
@@ -206,6 +206,16 @@ start_new_child(int pipes[])
         perror(NULL);
         exit(1);
     }
+
+    /* Let the forker know that the default SIGTERM disposition is in
+       place before it reports our pid to the emulator. A SIGTERM sent
+       to the reported pid can then not be discarded by the SIG_IGN we
+       inherited from the forker. */
+    {
+        char ready = 1;
+        write_all(ready_fd, &ready, 1);
+    }
+    close(ready_fd);
 
     if (read_all(pipes[0], (char*)&size, sizeof(size)) <= 0) {
         errln = __LINE__;
@@ -555,7 +565,8 @@ main(int argc, char *argv[])
         }
 
         if (FD_ISSET(uds_fd, &read_fds)) {
-            int pipes[3], res, os_pid;
+            int pipes[3], res, os_pid, os_errno;
+            int ready_pipe[2];
             ErtsSysForkerProto proto;
             errno = 0;
             if ((res = sys_uds_read(uds_fd, (char*)&proto, sizeof(proto),
@@ -583,11 +594,37 @@ main(int argc, char *argv[])
 
             sys_sigblock(SIGCHLD);
 
-            errno = 0;
+            os_errno = 0;
 
-            os_pid = fork();
-            if (os_pid == 0)
-                start_new_child(pipes);
+            if (pipe(ready_pipe) < 0) {
+                os_pid = -1;
+                os_errno = errno;
+            }
+            else {
+                SET_CLOEXEC(ready_pipe[0]);
+                SET_CLOEXEC(ready_pipe[1]);
+
+                os_pid = fork();
+                if (os_pid == -1)
+                    os_errno = errno;
+                else if (os_pid == 0) {
+                    close(ready_pipe[0]);
+                    start_new_child(pipes, ready_pipe[1]);
+                }
+
+                close(ready_pipe[1]);
+                if (os_pid > 0) {
+                    /* Wait for the child to restore the default SIGTERM
+                       disposition before reporting its pid, so that a
+                       SIGTERM sent to the pid cannot be discarded by
+                       the inherited SIG_IGN. */
+                    char ready;
+                    while (read(ready_pipe[0], &ready, 1) < 0 &&
+                           errno == EINTR)
+                        ;
+                }
+                close(ready_pipe[0]);
+            }
 
             add_os_pid_to_port_id_mapping(proto.u.start.port_id, os_pid);
 
@@ -595,7 +632,7 @@ main(int argc, char *argv[])
                the pipes[0] inside the fork */
             proto.action = ErtsSysForkerProtoAction_Go;
             proto.u.go.os_pid = os_pid;
-            proto.u.go.error_number = errno;
+            proto.u.go.error_number = os_errno;
             write_all(pipes[1], (char *)&proto, sizeof(proto));
 
 #ifdef FORKER_PROTO_START_ACK
