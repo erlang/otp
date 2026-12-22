@@ -28,7 +28,7 @@
 	 init_per_testcase/2,end_per_testcase/2,
 	 init_per_group/2,end_per_group/2]).
 
--export([get_path/1, set_path/1, get_file/1, normalize_and_backslash/1,
+-export([get_path/1, get_file/1, normalize_and_backslash/1,
 	 inet_existing/1, inet_coming_up/1, inet_disconnects/1,
 	 multiple_slaves/1, file_requests/1,
          primary_archive/1,
@@ -45,7 +45,7 @@ suite() ->
      {timetrap,{minutes,3}}].
 
 all() -> 
-    [get_path, set_path, get_file,
+    [get_path, get_file,
      normalize_and_backslash, inet_existing,
      inet_coming_up, inet_disconnects, multiple_slaves,
      file_requests, primary_archive,
@@ -74,39 +74,36 @@ end_per_testcase(_Func, _Config) ->
     ok.
 
 get_path(Config) when is_list(Config) ->
-    case erl_prim_loader:get_path() of
-	{ok, Path} when is_list(Path) ->
-	    ok;
-	_ ->
-	    ct:fail(get_path)
-    end,
-    ok.
-
-set_path(Config) when is_list(Config) ->
-    {ok, Path} = erl_prim_loader:get_path(),
-    ok = erl_prim_loader:set_path(Path),
-    {ok, Path} = erl_prim_loader:get_path(),
-    NewPath = Path ++ ["dummy_dir","/dummy_dir/dummy_dir"],
-    ok = erl_prim_loader:set_path(NewPath),
-    {ok, NewPath} = erl_prim_loader:get_path(),
-
-    ok = erl_prim_loader:set_path(Path), % Reset path.
-    {ok, Path} = erl_prim_loader:get_path(),
-
-    {'EXIT',_} = (catch erl_prim_loader:set_path(not_a_list)),
+    Path = init:get_path(),
+    true = is_list(Path),
     {ok, Path} = erl_prim_loader:get_path(),
     ok.
 
 get_file(Config) when is_list(Config) ->
-    case erl_prim_loader:get_file("lists" ++ code:objfile_extension()) of
+    Path = init:get_path(),
+    case erl_prim_loader:get_file("lists" ++ code:objfile_extension(), Path) of
 	{ok,Bin,File} when is_binary(Bin), is_list(File) ->
 	    ok;
 	_ ->
 	    ct:fail(get_valid_file)
     end,
-    error = erl_prim_loader:get_file("duuuuuuummmy_file"),
-    error = erl_prim_loader:get_file(duuuuuuummmy_file),
-    error = erl_prim_loader:get_file({dummy}),
+    error = erl_prim_loader:get_file("duuuuuuummmy_file", Path),
+    error = erl_prim_loader:get_file(duuuuuuummmy_file, Path),
+    error = erl_prim_loader:get_file({dummy}, Path),
+
+    %% With an explicit path, a plain file name is looked for in
+    %% each directory in turn.
+    ListsFile = code:which(lists),
+    {ok,ListsBin} = file:read_file(ListsFile),
+    ListsName = filename:basename(ListsFile),
+    ListsDir = filename:dirname(ListsFile),
+    {ok,ListsBin,ListsFile} = erl_prim_loader:get_file(ListsFile, []),
+    {ok,ListsBin,ListsFile} = erl_prim_loader:get_file(ListsName, [ListsDir]),
+    {ok,ListsBin,ListsFile} =
+        erl_prim_loader:get_file(ListsName, ["dummy_dir",ListsDir]),
+    error = erl_prim_loader:get_file(ListsName, ["dummy_dir"]),
+    error = erl_prim_loader:get_file("duuuuuuummmy_file", [ListsDir]),
+    error = erl_prim_loader:get_file({dummy}, [ListsDir]),
     ok.
 
 get_modules(Config) ->
@@ -444,13 +441,13 @@ test_archive(Node, TopDir, AppDir, BeamName) ->
     error = rpc:call(Node, erl_prim_loader, read_file_info, [TopDir ++ "/ebin/no_such_file"]),
 
     %% Get file
-    {ok, Bin, Beam} = rpc:call(Node, erl_prim_loader, get_file, [Beam]),
+    {ok, Bin, Beam} = rpc:call(Node, erl_prim_loader, get_file, [Beam, []]),
     if
 	FI#file_info.size =:= byte_size(Bin) -> ok;
 	true -> exit({FI#file_info.size, byte_size(Bin)})
     end,
-    error = rpc:call(Node, erl_prim_loader, get_file, ["/no_such_file"]),
-    error = rpc:call(Node, erl_prim_loader, get_file, ["/ebin/no_such_file"]),
+    error = rpc:call(Node, erl_prim_loader, get_file, ["/no_such_file", []]),
+    error = rpc:call(Node, erl_prim_loader, get_file, ["/ebin/no_such_file", []]),
     ok.
 
 %%%
