@@ -846,6 +846,11 @@ ubif erlang:is_integer/3
 bif erlang:exit_signal/3
 
 #
+# New in 30
+#
+bif ets:lookup_elements/3
+
+#
 # Native records.
 #
 
