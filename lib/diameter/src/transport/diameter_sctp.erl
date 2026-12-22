@@ -220,10 +220,10 @@ connecting transport.
 """.
 -doc(#{since => <<"OTP R14B03">>}).
 -spec start({accept, Ref}, #diameter_service{}, [listen_option()])
-   -> {ok, pid(), [inet:ip_address()]}
+   -> {ok, pid(), [inet:ip_address()]} | {error, term()}
  when Ref :: diameter:transport_ref();
            ({connect, Ref}, #diameter_service{}, [connect_option()])
-   -> {ok, pid(), [inet:ip_address()]}
+   -> {ok, pid(), [inet:ip_address()]} | {error, term()}
  when Ref :: diameter:transport_ref().
 
 start(TypeRef, Svc, Options)
@@ -240,14 +240,18 @@ start(TypeRef, Svc, Options)
 %% a new association in which case the call retrieves a transport from
 %% the pending queue.
 s({accept, Ref} = A, Addrs, SvcPid, Opts) ->
-    {ok, LPid, LAs} = listener(Ref, {Opts, SvcPid, Addrs}),
-    try gen_server:call(LPid, {A, self()}, infinity) of
-        {ok, TPid} ->
-            {ok, TPid, LAs};
-        No ->
-            {error, No}
-    catch
-        exit: Reason ->
+    case listener(Ref, {Opts, SvcPid, Addrs}) of
+        {ok, LPid, LAs} ->
+            try gen_server:call(LPid, {A, self()}, infinity) of
+                {ok, TPid} ->
+                    {ok, TPid, LAs};
+                No ->
+                    {error, No}
+            catch
+                exit: Reason ->
+                    {error, Reason}
+            end;
+        {error, Reason} ->
             {error, Reason}
     end;
 %% This implementation is due to there being no accept call in
@@ -320,24 +324,29 @@ i(#monitor{transport = TPid} = S) ->
 %% A process owning a listening socket.
 i({listen, Ref, {Opts, SvcPid, Addrs}}) ->
     monitor(process, SvcPid),
-    [_] = diameter_config:subscribe(Ref, transport), %% assert existence
-    {Split, Rest} = proplists:split(Opts, [accept,
-                                           packet,
-                                           sender,
-                                           message_cb,
-                                           unordered]),
-    OwnOpts = lists:append(Split),
-    {LAs, Sock} = AS = open(Addrs, Rest, ?DEFAULT_PORT),
-    ok = gen_sctp:listen(Sock, true),
-    true = diameter_reg:add_new({?MODULE, listener, {Ref, AS}}),
-    proc_lib:init_ack({ok, self(), LAs}),
-    #listener{ref = Ref,
-              service = SvcPid,
-              socket = Sock,
-              opts = [[[M] || {accept, M} <- OwnOpts],
-                      proplists:get_value(packet, OwnOpts, true)
-                      | [proplists:get_value(K, OwnOpts, false)
-                         || K <- [sender, message_cb, unordered]]]};
+    case diameter_config:subscribe(Ref, transport) of
+        [_] ->
+            {Split, Rest} = proplists:split(Opts, [accept,
+                                                   packet,
+                                                   sender,
+                                                   message_cb,
+                                                   unordered]),
+            OwnOpts = lists:append(Split),
+            {LAs, Sock} = AS = open(Addrs, Rest, ?DEFAULT_PORT),
+            ok = gen_sctp:listen(Sock, true),
+            true = diameter_reg:add_new({?MODULE, listener, {Ref, AS}}),
+            proc_lib:init_ack({ok, self(), LAs}),
+            #listener{ref = Ref,
+                      service = SvcPid,
+                      socket = Sock,
+                      opts = [[[M] || {accept, M} <- OwnOpts],
+                              proplists:get_value(packet, OwnOpts, true)
+                              | [proplists:get_value(K, OwnOpts, false)
+                                 || K <- [sender, message_cb, unordered]]]};
+        [] ->
+            proc_lib:init_fail({error, {transport_removed, Ref}},
+                               {exit, normal})
+    end;
 
 %% A connecting transport.
 i({connect, Pid, Opts, Addrs, Ref}) ->
