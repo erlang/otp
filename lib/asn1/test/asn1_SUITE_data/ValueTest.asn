@@ -60,6 +60,19 @@ my-universalstring UniversalString ::= {"This is a capital A: ",
 					greekCapitalLetterSigma,
 					"; try and spot the difference!"}
 
+-- A quotation mark in a cstring is written as two quotation marks.
+-- A cstring can span lines; the spacing around each end of line is
+-- not part of the string.
+quotation-mark IA5String ::= "a""b"
+only-quotation-mark IA5String ::= """"
+quoted IA5String ::= """quoted"""
+two-lines IA5String ::= "two
+     lines"
+three-lines IA5String ::= "one
+	two
+
+  three"
+
 -- Useful parameterized SEQUENCE.
 ParamSeq{Type} ::= SEQUENCE {
     a Type
