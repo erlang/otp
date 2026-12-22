@@ -98,8 +98,8 @@ tokenise(Stream, ":"++T, Lno, R) ->
 tokenise(Stream, "'"++T0, Lno, R) ->
     {Thing, T1} = collect_quoted(T0, Lno, []),
     tokenise(Stream, T1, Lno, [Thing|R]);
-tokenise(Stream,[$"|T],Lno,R) ->
-    {Str,T1} = collect_string(T,Lno),
+tokenise(Stream,[$"|T],Lno0,R) ->
+    {Str,T1,Lno} = collect_string(Stream,T,Lno0),
     tokenise(Stream,T1,Lno,[Str|R]);
 
 tokenise(Stream, "{"++T, Lno, R) ->
@@ -165,15 +165,34 @@ tokenise(_Stream, [], Lno, R) ->
     {Lno+1,R}.
 
 
-collect_string(L, Lno) ->
-    collect_string(L, Lno, []).
+%% A quotation mark in a cstring is written as two quotation marks.
+%% A cstring can span several lines, and the spacing characters
+%% before and after the end of a line are not part of the string
+%% (X.680, 12.14).
 
-collect_string([$"|T], _Lno, Str) ->
-    {{cstring,1,lists:reverse(Str)},T};
-collect_string([H|T], Lno, Str) ->
-    collect_string(T, Lno, [H|Str]);
-collect_string([], _, _) ->
-    throw({error,missing_quote_at_eof}).
+collect_string(Stream, L, Lno) ->
+    collect_string(Stream, L, Lno, []).
+
+collect_string(Stream, [$",$"|T], Lno, Str) ->
+    collect_string(Stream, T, Lno, [$"|Str]);
+collect_string(_Stream, [$"|T], Lno, Str) ->
+    {{cstring,1,lists:reverse(Str)},T,Lno};
+collect_string(Stream, [H|T], Lno, Str) ->
+    collect_string(Stream, T, Lno, [H|Str]);
+collect_string(Stream, [], Lno, Str) ->
+    case io:get_line(Stream, '') of
+        eof ->
+            throw({error,missing_quote_at_eof});
+        Line ->
+            collect_string(Stream, skip_spacing(Line), Lno+1,
+                           skip_spacing(Str))
+    end.
+
+skip_spacing([H|T]) when H =:= $\s; H =:= $\t; H =:= $\n;
+                         H =:= $\v; H =:= $\f; H =:= $\r ->
+    skip_spacing(T);
+skip_spacing(L) ->
+    L.
            
 %% <name> is letters digits hyphens.
 %% Hyphen is not the last character. Hyphen hyphen is NOT allowed.

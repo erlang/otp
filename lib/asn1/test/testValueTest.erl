@@ -67,6 +67,11 @@ main() ->
      ", and a capital sigma: ",
      [0,0,3,145],
      "; try and spot the difference!"] = M:'my-universalstring'(),
+    "a\"b" = M:'quotation-mark'(),
+    "\"" = M:'only-quotation-mark'(),
+    "\"quoted\"" = M:quoted(),
+    "twolines" = M:'two-lines'(),
+    "onetwothree" = M:'three-lines'(),
 
     %% Integers
     42 = M:someInteger(),
