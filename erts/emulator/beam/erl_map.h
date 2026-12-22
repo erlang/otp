@@ -91,6 +91,11 @@ typedef struct {
 #define flatmap_get_keys(x)          (((Eterm *)tuple_val(((flatmap_t *)(x))->keys)) + 1)
 #define flatmap_get_size(x)          (((flatmap_t*)(x))->size)
 
+/* EQ() for a key that is known not to be an immediate. Keys that are
+ * immediates cannot be equal to it, so eq() is only called for others. */
+#define ERTS_EQ_NOT_IMMED(K, KEY)                                             \
+    ((K) == (KEY) || (is_not_immed(K) && eq((K), (KEY))))
+
 #ifdef DEBUG
 #define MAP_SMALL_MAP_LIMIT    (3)
 #else
