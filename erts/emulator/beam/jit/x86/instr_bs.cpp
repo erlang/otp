@@ -756,18 +756,16 @@ void BeamGlobalAssembler::emit_bs_get_utf8_short_shared() {
 void BeamGlobalAssembler::emit_bs_get_utf8_shared() {
     Label error = a.new_label();
 
-    x86::Gp shift_q = ARG4, shift_d = ARG4d, shift_b = ARG4.r8();
     x86::Gp original_value_d = RETd;
+    x86::Gp bin_position = ARG2;
 
-    x86::Gp byte_count_q = ARG2, byte_count_d = ARG2d;
-    x86::Gp extracted_value_d = ARG3d, extracted_value_b = ARG3.r8();
-    x86::Gp control_mask_d = ARG5d;
-    x86::Gp error_mask_d = ARG6d;
+    x86::Gp byte_count_q = ARG3, byte_count_d = ARG3d;
+    x86::Gp shift_d = ARG4d;
+    x86::Gp sequence_d = ARG5d;
 
-    ASSERT(extracted_value_d != shift_d);
-    ASSERT(control_mask_d != shift_d);
-    ASSERT(error_mask_d != shift_d);
-    ASSERT(byte_count_d != shift_d);
+    x86::Gp dfa_table = ARG3;
+    x86::Gp index_q = ARG4, index_d = ARG4d;
+    x86::Gp state_d = ARG6d;
 
     /* UTF-8 has the following layout, where 'x' are data bits:
      *
@@ -776,9 +774,22 @@ void BeamGlobalAssembler::emit_bs_get_utf8_shared() {
      * 3 bytes: 1110xxxx, 10xxxxxx 10xxxxxx
      * 4 bytes: 11110xxx, 10xxxxxx 10xxxxxx 10xxxxxx
      *
-     * Note that the number of leading bits is equal to the number of bytes,
-     * which makes it very easy to create masks for extraction and error
-     * checking. */
+     * Note that the number of leading bits is equal to the number of
+     * bytes. */
+
+    /* Byte count = leading bit count. */
+    a.mov(byte_count_d, original_value_d);
+    a.not_(byte_count_d);
+    a.lzcnt(byte_count_d, byte_count_d);
+
+    /* Calculate the new position now, it's only stored on success. */
+    a.lea(bin_position, x86::qword_ptr(bin_position, byte_count_q, 3));
+
+    /* Shift the sequence down to the least significant bytes. As 32-bit
+     * shifts are modulo 32, shifting by -byte_count * 8 is the same as
+     * shifting by 32 - byte_count * 8. */
+    a.imul(shift_d, byte_count_d, imm(-8));
+    a.shrx(sequence_d, original_value_d, shift_d);
 
     /* The PEXT instruction has poor latency on some processors, so we try to
      * hide that by extracting early on. Should this be a problem, it's not
@@ -786,113 +797,50 @@ void BeamGlobalAssembler::emit_bs_get_utf8_shared() {
      *
      * The mask covers data bits from all variants. This includes the 23rd bit
      * to support the 2-byte case, which is set on all well-formed 4-byte
-     * codepoints, so it must be cleared before range testing .*/
-    a.mov(extracted_value_d, imm(0x1F3F3F3F));
-    a.pext(extracted_value_d, original_value_d, extracted_value_d);
-
-    /* Preserve current match buffer and bit offset. */
-    a.push(ARG1);
-    a.push(ARG2);
-
-    /* Byte count = leading bit count. */
-    a.mov(byte_count_d, original_value_d);
-    a.not_(byte_count_d);
-    a.lzcnt(byte_count_d, byte_count_d);
-
-    /* Mask shift = (4 - byte count) * 8 */
-    a.mov(shift_d, imm(4));
-    a.sub(shift_d, byte_count_d);
-    a.lea(shift_d, x86::qword_ptr(0, shift_q, 3));
-
-    /* Shift the original value and masks into place. */
-    a.shrx(original_value_d, original_value_d, shift_d);
-
-    /* Matches the '10xxxxxx' components, leaving the header byte alone. */
-    a.mov(control_mask_d, imm(0x00C0C0C0));
-    a.shrx(control_mask_d, control_mask_d, shift_d);
-    a.mov(error_mask_d, imm(0x00808080));
-    a.shrx(error_mask_d, error_mask_d, shift_d);
-
-    /* Extracted value shift = (4 - byte count) * 6, as the leading '10' on
-     * every byte has been removed through PEXT.
+     * codepoints, so it must be cleared afterwards.
      *
-     * We calculate the shift here to avoid depending on byte_count_d later on
-     * when it may have changed. */
-    a.mov(shift_d, imm(4));
-    a.sub(shift_d, byte_count_d);
-    a.add(shift_d, shift_d);
-    a.lea(shift_d, x86::qword_ptr(shift_q, shift_q, 1));
-
-    /* Assert that the header bits of each '10xxxxxx' component is correct,
-     * signalling errors by trashing the byte count with a guaranteed-illegal
-     * value. */
-    a.and_(original_value_d, control_mask_d);
-    a.cmp(original_value_d, error_mask_d);
-    a.cmovne(byte_count_d, error_mask_d);
-
-    /* Shift the extracted value into place. */
-    a.shrx(RETd, extracted_value_d, shift_d);
-
-    /* The extraction mask is a bit too wide, see above for details. */
+     * The extracted value is then shifted by (4 - byte count) * 6, as the
+     * leading '10' on every byte has been removed through PEXT. */
+    a.imul(byte_count_d, byte_count_d, imm(-6));
+    a.add(byte_count_d, imm(24));
+    a.mov(shift_d, imm(0x1F3F3F3F));
+    a.pext(RETd, original_value_d, shift_d);
+    a.shrx(RETd, RETd, byte_count_d);
     a.and_(RETd, imm(~(1 << 22)));
 
-    /* Check for too large code point. */
-    a.cmp(RETd, imm(0x10FFFF));
-    a.cmova(byte_count_d, error_mask_d);
-
-    /* Check for the illegal range 16#D800 - 16#DFFF. */
-    a.mov(shift_d, RETd);
-    a.and_(shift_d, imm(-0x800));
-    a.cmp(shift_d, imm(0xD800));
-    a.cmove(byte_count_d, error_mask_d);
-
-    /* Test for overlong UTF-8 sequence. That can be done by testing
-     * that the bits marked y below are all zero.
+    /* Validate the sequence with the shift-based DFA described in
+     * erl_unicode.c, which rejects bad continuation bytes, overlong
+     * encodings, surrogates, and code points above 16#10FFFF.
      *
-     * 1 byte:  0xxxxxxx (not handled by this path)
-     * 2 bytes: 110yyyyx, 10xxxxxx
-     * 3 bytes: 1110yyyy, 10yxxxxx 10xxxxxx
-     * 4 bytes: 11110yyy, 10yyxxxx 10xxxxxx 10xxxxxx
+     * We always run the DFA over the four least significant bytes. Zero
+     * bytes keep the DFA in its accepting state, so the bytes before the
+     * sequence don't affect the result. The table loads only depend on the
+     * input, so the dependency chain is just the four shifts, which use
+     * the shift amount modulo 32 just like the DFA needs.
      *
-     * 1 byte:                   xx'xxxxx
-     * 2 bytes:             y'yyyxx'xxxxx
-     * 3 bytes:       y'yyyyx'xxxxx'xxxxx
-     * 4 bytes: y'yyyyx'xxxxx'xxxxx'xxxxx
-     *
-     * The y bits can be isolated by shifting down by the number of bits
-     * shown in this table:
-     *
-     * 2:  7    (byte_count * 4 - 1)
-     * 3: 11    (byte_count * 4 - 1)
-     * 4: 16    (byte_count * 4)
-     */
+     * A byte count of 1 or above 4 is rejected through the first byte, and
+     * so is any missing byte (zero) that the sequence needs. */
+    a.mov(dfa_table, imm(erts_utf8_dfa));
+    a.mov(index_d, sequence_d);
+    a.shr(index_d, imm(24));
+    a.mov(state_d, x86::dword_ptr(dfa_table, index_q, 2));
+    a.shr(state_d, imm(ERTS_UTF8_DFA_ACCEPT));
+    a.rorx(index_d, sequence_d, imm(16));
+    a.movzx(index_d, index_q.r8());
+    a.shrx(state_d, x86::dword_ptr(dfa_table, index_q, 2), state_d);
+    a.rorx(index_d, sequence_d, imm(8));
+    a.movzx(index_d, index_q.r8());
+    a.shrx(state_d, x86::dword_ptr(dfa_table, index_q, 2), state_d);
+    a.movzx(index_d, ARG5.r8());
+    a.shrx(state_d, x86::dword_ptr(dfa_table, index_q, 2), state_d);
 
-    /* Calculate number of bits to shift. */
-    a.lea(shift_d, x86::qword_ptr(0, byte_count_q, 2));
-    a.cmp(byte_count_d, imm(4));
-    a.setne(extracted_value_b);
-    a.sub(shift_b, extracted_value_b);
-    a.movzx(shift_q, shift_b);
+    /* The final state is either the accepting state or an error state, and
+     * none of the error states have all of these bits clear. */
+    ERTS_CT_ASSERT((ERTS_UTF8_DFA_ACCEPT & 0x1D) == 0);
+    a.test(state_d, imm(0x1D));
+    a.short_().jnz(error);
 
-    /* Now isolate the y bits and compare to zero. */
-    a.shrx(extracted_value_d, RETd, shift_d);
-    a.test(extracted_value_d, extracted_value_d);
-    a.cmove(byte_count_d, error_mask_d);
-
-    /* Restore current bit offset and match buffer. */
-    ASSERT(ARG1 != byte_count_q && ARG3 != byte_count_q);
-    a.pop(ARG3);
-    a.pop(ARG1);
-
-    /* Advance our current position. */
-    a.lea(ARG3, x86::qword_ptr(ARG3, byte_count_q, 3));
-
-    /* Byte count must be 2, 3, or 4. */
-    a.sub(byte_count_d, imm(2));
-    a.cmp(byte_count_d, imm(2));
-    a.ja(error);
-
-    a.mov(x86::qword_ptr(ARG1, offsetof(ErlSubBits, start)), ARG3);
+    a.mov(x86::qword_ptr(ARG1, offsetof(ErlSubBits, start)), bin_position);
 
     a.shl(RETd, imm(_TAG_IMMED1_SIZE));
     a.or_(RETd, imm(_TAG_IMMED1_SMALL)); /* Always clears ZF. */
@@ -901,7 +849,7 @@ void BeamGlobalAssembler::emit_bs_get_utf8_shared() {
 
     a.bind(error);
     {
-        /* Signal error by setting ZF. */
+        /* Signal error by setting ZF, leaving the position unchanged. */
         a.xor_(RET, RET);
         a.ret();
     }
