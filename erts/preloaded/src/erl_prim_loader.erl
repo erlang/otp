@@ -95,11 +95,8 @@ The loader retains support for the primary archive used by `m:escript`.
 %% Used by escript
 -export([set_primary_archive/4]).
 
-%% Used by test suites
--export([get_modules/3]).
-
 %% Used by init and the code server
--export([get_modules/2, is_basename/1]).
+-export([get_file/2, get_modules/2, get_modules/3, is_basename/1]).
 
 -include_lib("kernel/include/file.hrl").
 
@@ -186,14 +183,16 @@ start_inet(Parent) ->
     AL = ipv4_list(Hosts),
     ?dbg(addresses, AL),
     {ok,Tcp} = find_master(AL),
-    init_ack(Parent),
     PS = prim_init(),
     State = #state {loader = inet,
                     hosts = AL,
                     data = Tcp,
                     timeout = ?INET_IDLE_TIMEOUT,
                     prim_state = PS},
+    %% The config must be set before acknowledging the start, as
+    %% the file functions read it in the calling process.
     set_loader_config(inet),
+    init_ack(Parent),
     loop(State, Parent, []).
 
 start_efile(Parent) ->
@@ -206,14 +205,17 @@ start_efile(Parent) ->
 	    erlang:display(Report),
 	    exit({error, invalid_current_directory});
 	_ ->
-	    init_ack(Parent)
+	    ok
     end,
     PS = prim_init(),
     State = #state {loader = efile,
                     data = noport,
                     timeout = ?EFILE_IDLE_TIMEOUT,
                     prim_state = PS},
+    %% The config must be set before acknowledging the start, as
+    %% the file functions read it in the calling process.
     set_loader_config({efile, PS#prim_state.primary_archive}),
+    init_ack(Parent),
     loop(State, Parent, []).
 
 init_ack(Pid) ->
@@ -225,44 +227,48 @@ set_loader_config(Value) ->
 get_loader_config() ->
     persistent_term:get(?MODULE).
 
--doc """
-Sets the path of the loader if `m:init` interprets a `path` command in the start
-script.
-""".
+%% Sets the path of the loader if init interprets a path command
+%% in the start script.
+-doc false.
 -spec set_path(Path) -> 'ok' when
       Path :: [Dir :: string()].
 set_path(Paths) when is_list(Paths) ->
     request({set_path,Paths}).
 
--doc """
-_Use of this function is deprecated in favor of `code:get_path/0`._
-
-Gets the path set in the loader. The path is set by the `m:init` process
-according to information found in the start script.
-""".
+%% Gets the path set in the loader. The path is set by the init
+%% process according to information found in the start script.
+-doc false.
 -spec get_path() -> {'ok', Path} when
       Path :: [Dir :: string()].
 get_path() ->
     request({get_path,[]}).
 
--doc """
-_Use of this function is deprecated in favor of [`read_file/1`](`read_file/1`)._
-
-Fetches a file using the low-level loader. `Filename` is either an absolute
-filename or only the name of the file, for example, `"lists.beam"`. If an
-internal path is set to the loader, this path is used to find the file.
-`FullName` is the complete name of the fetched file. `Bin` is the contents of
-the file as a binary.
-
-""".
+%% Fetches a file using the path set in the loader.
+-doc false.
 -spec get_file(Filename) -> {'ok', Bin, FullName} | 'error' when
       Filename :: atom() | string(),
       Bin :: binary(),
       FullName :: string().
-get_file(File) when is_atom(File) ->
-    get_file(atom_to_list(File));
 get_file(File) ->
-    check_file_result(get_file, File, request({get_file,File})).
+    {ok,Paths} = get_path(),
+    get_file(File, Paths).
+
+%% Fetches a file. If Filename is only the name of a file, such as
+%% "lists.beam", it is looked for in each directory of Paths in turn.
+%% FullName is the complete name of the fetched file.
+-doc false.
+-spec get_file(Filename, Paths) -> {'ok', Bin, FullName} | 'error' when
+      Filename :: atom() | string(),
+      Paths :: [Dir :: string()],
+      Bin :: binary(),
+      FullName :: string().
+get_file(File, Paths) when is_atom(File) ->
+    get_file(atom_to_list(File), Paths);
+get_file(File, Paths) ->
+    Res = try efile_get_file(File, Paths)
+          catch _:Reason -> {error,Reason}
+          end,
+    check_file_result(get_file, File, Res).
 
 -doc """
 Lists all the files in a directory.
@@ -370,7 +376,8 @@ set_primary_archive(File, ArchiveBin, FileInfo, ParserFun)
 			 {'ok',{[any()],[any()]}}.
 
 get_modules(Modules, Fun) ->
-    request({get_modules,{Modules,Fun}}).
+    {ok,Paths} = get_path(),
+    get_modules(Modules, Fun, Paths).
 
 -doc false.
 -spec get_modules([module()],
@@ -380,7 +387,7 @@ get_modules(Modules, Fun) ->
 			 {'ok',{[any()],[any()]}}.
 
 get_modules(Modules, Fun, Path) ->
-    request({get_modules,{Modules,Fun,Path}}).
+    efile_get_mods_par(Modules, Fun, Path).
 
 request(Req) ->
     Loader = whereis(erl_prim_loader),
@@ -491,12 +498,6 @@ handle_request(Req, Paths, St0) ->
     case Req of
 	{get_path,_} ->
 	    {{ok,Paths},St0};
-	{get_file,File} ->
-	    handle_get_file(St0, Paths, File);
-	{get_modules,{Modules,Fun}} ->
-	    handle_get_modules(St0, Modules, Fun, Paths);
-	{get_modules,{Modules,Fun,ModPaths}} ->
-	    handle_get_modules(St0, Modules, Fun, ModPaths);
 	{list_dir,Dir} ->
 	    handle_list_dir(St0, Dir);
         {read_file,File} ->
@@ -515,11 +516,6 @@ handle_request(Req, Paths, St0) ->
 	_ ->
 	    ignore
     end.
-
-handle_get_file(State = #state{loader = efile}, Paths, File) ->
-    ?SAFE2(efile_get_file_from_port(State, File, Paths), State);
-handle_get_file(State = #state{loader = inet}, Paths, File) ->
-    ?SAFE2(inet_get_file_from_port(State, File, Paths), State).
 
 handle_set_primary_archive(State= #state{loader = efile}, File, ArchiveBin, FileInfo, ParserFun) ->
     ?SAFE2(efile_set_primary_archive(State, File, ArchiveBin, FileInfo, ParserFun), State).
@@ -567,40 +563,39 @@ handle_timeout(State = #state{loader = inet}, Parent) ->
 %%% --------------------------------------------------------
 
 
-%% -> {{ok,BinFile,File},State} | {{error,Reason},State}
-efile_get_file_from_port(State, File, Paths) ->
+%% -> {ok,BinFile,File} | {error,Reason}
+efile_get_file(File, Paths) ->
     case is_basename(File) of
         false ->                        % get absolute file name.
-            efile_get_file_from_port2(State, File);
+            efile_get_file2(File);
         true when Paths =:= [] ->       % get plain file name.
-            efile_get_file_from_port2(State, File);
+            efile_get_file2(File);
         true ->                         % use paths.
-            efile_get_file_from_port3(State, File, Paths)
+            efile_get_file3(File, Paths)
     end.
 
-efile_get_file_from_port2(#state{prim_state = PS} = State, File) ->
-    {Res, PS2} = prim_read_file(PS, File),
-    case Res of
+efile_get_file2(File) ->
+    case client_or_request(read_file, File) of
         {error,Reason} ->
-            {{error,Reason},State#state{prim_state = PS2}};
+            {error,Reason};
         {ok,BinFile} ->
-            {{ok,BinFile,File},State#state{prim_state = PS2}}
+            {ok,BinFile,File}
     end.
 
-efile_get_file_from_port3(State, File, [P | Paths]) ->
-    case efile_get_file_from_port2(State, join(P, File)) of
-        {{error,Reason},State1} when Reason =/= emfile ->
+efile_get_file3(File, [P | Paths]) ->
+    case efile_get_file2(join(P, File)) of
+        {error,Reason} when Reason =/= emfile ->
             case Paths of
                 [] ->                           % return last error
-                    {{error,Reason},State1};
+                    {error,Reason};
                 _ ->                            % try more paths
-                    efile_get_file_from_port3(State1, File, Paths)
+                    efile_get_file3(File, Paths)
             end;
         Result ->
             Result
     end;
-efile_get_file_from_port3(State, _File, []) ->
-    {{error,enoent},State}.
+efile_get_file3(_File, []) ->
+    {error,enoent}.
 
 efile_set_primary_archive(#state{prim_state = PS} = State, File,
 			  ArchiveBin, FileInfo, ParserFun) ->
@@ -628,37 +623,17 @@ efile_timeout_handler(State, _Parent) ->
 %%% Read and process severals modules in parallel.
 %%% --------------------------------------------------------
 
-handle_get_modules(#state{loader=efile}=St, Ms, Process, Paths) ->
-    Primary = (St#state.prim_state)#prim_state.primary_archive,
-    Res = case (Primary =/= undefined) andalso efile_any_archives(Paths, Primary) of
-	      false ->
-		  efile_get_mods_par(Ms, Process, Paths);
-	      true ->
-		  Get = fun efile_get_file_from_port/3,
-		  gm_get_mods(St, Get, Ms, Process, Paths)
-	  end,
-    {Res,St};
-handle_get_modules(#state{loader=inet}=St, Ms, Process, Paths) ->
-    Get = fun inet_get_file_from_port/3,
-    {gm_get_mods(St, Get, Ms, Process, Paths),St}.
-
 efile_get_mods_par(Ms, Process, Paths) ->
     Self = self(),
     Ref = make_ref(),
     GmSpawn = fun() ->
 		      efile_gm_spawn({Self,Ref}, Ms, Process, Paths)
 	      end,
-    _ = spawn_link(GmSpawn),
+    {_,MRef} = spawn_monitor(GmSpawn),
     N = length(Ms),
-    efile_gm_recv(N, Ref, [], []).
-
-efile_any_archives([H|T], Primary) ->
-    case name_split(Primary, H) of
-	{file,_} -> efile_any_archives(T, Primary);
-	{archive,_,_} -> true
-    end;
-efile_any_archives([], _) ->
-    false.
+    Res = efile_gm_recv(N, Ref, [], []),
+    erlang:demonitor(MRef, [flush]),
+    Res.
 
 efile_gm_recv(0, _Ref, Succ, Fail) ->
     {ok,{Succ,Fail}};
@@ -693,7 +668,7 @@ efile_gm_get(Paths, Mod, ParentRef, Process) ->
 
 efile_gm_get_1([P|Ps], File0, Mod, {Parent,Ref}=PR, Process) ->
     File = join(P, File0),
-    try prim_file:read_file(File) of
+    try client_or_request(read_file, File) of
 	{ok,Bin} ->
 	    Res = gm_process(Mod, File, Bin, Process),
 	    Parent ! {Ref,Mod,Res};
@@ -707,30 +682,6 @@ efile_gm_get_1([P|Ps], File0, Mod, {Parent,Ref}=PR, Process) ->
     end;
 efile_gm_get_1([], _, Mod, {Parent,Ref}, _Process) ->
     Parent ! {Ref,Mod,{error,enoent}}.
-
-gm_get_mods(St, Get, Ms, Process, Paths) ->
-    gm_get_mods(St, Get, Ms, Process, Paths, [], []).
-
-gm_get_mods(St, Get, [M|Ms], Process, Paths, Succ, Fail) ->
-    File = atom_to_list(M) ++ init:objfile_extension(),
-    case gm_arch_get(St, Get, M, File, Paths, Process) of
-	{ok,Res} ->
-	    gm_get_mods(St, Get, Ms, Process, Paths,
-			[{M,Res}|Succ], Fail);
-	{error,Res} ->
-	    gm_get_mods(St, Get, Ms, Process, Paths,
-			Succ, [{M,Res}|Fail])
-    end;
-gm_get_mods(_St, _Get, [], _, _, Succ, Fail) ->
-    {ok,{Succ,Fail}}.
-
-gm_arch_get(St, Get, Mod, File, Paths, Process) ->
-    case Get(St, File, Paths) of
-	{{error,_}=E,_} ->
-	    E;
-	{{ok,Bin,Full},_} ->
-	    gm_process(Mod, Full, Bin, Process)
-    end.
 
 gm_process(Mod, File, Bin, Process) ->
     try Process(Mod, File, Bin) of
@@ -852,39 +803,6 @@ inet_timeout_handler(State, _Parent) ->
        true -> ok
     end,
     State#state{timeout = infinity, data = noport}.
-
-%% -> {{ok,BinFile,Tag},State} | {{error,Reason},State}
-inet_get_file_from_port(State, File, Paths) ->
-    case is_basename(File) of
-        false ->                        % get absolute file name.
-            inet_get_file_from_port1(File, State);
-        true when Paths =:= [] ->       % get plain file name.
-            inet_get_file_from_port1(File, State);
-        true ->                         % use paths.
-            inet_get_file_from_port2(File, Paths, State)
-    end.
-
-inet_get_file_from_port1(File, State0) ->
-    {Res, State1} = inet_send_and_rcv({get,File}, State0),
-    case Res of
-        {ok, BinFile} -> {{ok, BinFile, File}, State1};
-        Other -> {Other, State1}
-    end.
-
-inet_get_file_from_port2(File, [P | Paths], State) ->
-    File1 = join(P, File),
-    case inet_get_file_from_port1(File1, State) of
-        {{error,Reason},State1} ->
-            case Paths of
-                [] ->                           % return last error
-                    {{error,Reason},State1};
-                _ ->                            % try more paths            
-                    inet_get_file_from_port2(File, Paths, State1)
-            end;
-        Result -> Result
-    end;
-inet_get_file_from_port2(_File, [], State) ->
-    {{error,file_not_found},State}.
 
 inet_send_and_rcv(Msg, State0) when State0#state.data =:= noport ->
     {ok,Tcp} = find_master(State0#state.hosts),     %% reconnect

@@ -107,6 +107,20 @@ get_file(Config) when is_list(Config) ->
     error = erl_prim_loader:get_file("duuuuuuummmy_file"),
     error = erl_prim_loader:get_file(duuuuuuummmy_file),
     error = erl_prim_loader:get_file({dummy}),
+
+    %% With an explicit path, a plain file name is looked for in
+    %% each directory in turn.
+    ListsFile = code:which(lists),
+    {ok,ListsBin} = file:read_file(ListsFile),
+    ListsName = filename:basename(ListsFile),
+    ListsDir = filename:dirname(ListsFile),
+    {ok,ListsBin,ListsFile} = erl_prim_loader:get_file(ListsFile, []),
+    {ok,ListsBin,ListsFile} = erl_prim_loader:get_file(ListsName, [ListsDir]),
+    {ok,ListsBin,ListsFile} =
+        erl_prim_loader:get_file(ListsName, ["dummy_dir",ListsDir]),
+    error = erl_prim_loader:get_file(ListsName, ["dummy_dir"]),
+    error = erl_prim_loader:get_file("duuuuuuummmy_file", [ListsDir]),
+    error = erl_prim_loader:get_file({dummy}, [ListsDir]),
     ok.
 
 get_modules(Config) ->
