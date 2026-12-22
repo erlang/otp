@@ -39,7 +39,7 @@
 	 dirty_process_register/1, dirty_process_trace/1,
 	 code_purge/1, literal_area/1, dirty_nif_send_traced/1,
 	 nif_whereis/1, nif_whereis_parallel/1, nif_whereis_proxy/1,
-         dirty_port_command/1,
+         dirty_port_command/1, whereis_from_stop/1,
          set_halt_options_from_nif/1,
          delay_halt/1,
          delay_halt_old_code/1,
@@ -67,6 +67,7 @@
        whereis_term/2,
        whereis_send/3,
        dirty_port_command/2,
+       whereis_from_stop/0,
        dirty_terminating_literal_access/2,
        delay_halt_normal/3,
        delay_halt_io_bound/3,
@@ -97,6 +98,7 @@ all() ->
      nif_whereis,
      nif_whereis_parallel,
      dirty_port_command,
+     whereis_from_stop,
      {group, halt_normal},
      {group, halt_dirty_cpu},
      {group, halt_dirty_io},
@@ -1066,6 +1068,14 @@ dirty_port_command(Config) when is_list(Config) ->
     false = dirty_port_command(Port, Msg),
     ok.
 
+whereis_from_stop(Config) when is_list(Config) ->
+    erl_ddll:try_load(?config(data_dir, Config), echo_drv, []),
+    Port = open_port({spawn, echo_drv}, [eof]),
+    true = register(dirty_nif_whereis_stop_port, Port),
+    ok = whereis_from_stop(),
+    port_close(Port),
+    ok.
+
 nif_whereis_parallel(Config) when is_list(Config) ->
 
     %% try to be at least a little asymmetric
@@ -1198,6 +1208,7 @@ dirty_heap_access_nif(_) -> ?nif_stub.
 whereis_term(_Type,_Name) -> ?nif_stub.
 whereis_send(_Type,_Name,_Msg) -> ?nif_stub.
 dirty_port_command(_Port,_Msg) -> ?nif_stub.
+whereis_from_stop() -> ?nif_stub.
 dirty_terminating_literal_access(_Me, _Literal) -> ?nif_stub.
 delay_halt_normal(_Pid, _FileName, _Delay) -> ?nif_stub.
 delay_halt_io_bound(_Pid, _FileName, _Delay) -> ?nif_stub.
