@@ -81,14 +81,14 @@ main([RelArchiveFile]) ->
     error = erl_prim_loader:list_dir(RelBeam),
     error = erl_prim_loader:list_dir(DotSlashBeam),
 
-    error = erl_prim_loader:get_file(AbsArchiveFile),
-    error = erl_prim_loader:get_file(RelArchiveFile),
-    error = erl_prim_loader:get_file(DotSlashArchiveFile),
-    error = erl_prim_loader:get_file(AbsArchiveFile ++ "/"),
-    error = erl_prim_loader:get_file(AbsArchiveFile ++ "/."),
-    {ok,Bin,AbsBeam} = erl_prim_loader:get_file(AbsBeam),
-    {ok,Bin,RelBeam} = erl_prim_loader:get_file(RelBeam),
-    {ok,Bin,DotSlashBeam} = erl_prim_loader:get_file(DotSlashBeam),
+    error = erl_prim_loader:get_file(AbsArchiveFile, []),
+    error = erl_prim_loader:get_file(RelArchiveFile, []),
+    error = erl_prim_loader:get_file(DotSlashArchiveFile, []),
+    error = erl_prim_loader:get_file(AbsArchiveFile ++ "/", []),
+    error = erl_prim_loader:get_file(AbsArchiveFile ++ "/.", []),
+    {ok,Bin,AbsBeam} = erl_prim_loader:get_file(AbsBeam, []),
+    {ok,Bin,RelBeam} = erl_prim_loader:get_file(RelBeam, []),
+    {ok,Bin,DotSlashBeam} = erl_prim_loader:get_file(DotSlashBeam, []),
 
     error = erl_prim_loader:read_file(AbsArchiveFile),
     error = erl_prim_loader:read_file(RelArchiveFile),
@@ -111,7 +111,7 @@ main([RelArchiveFile]) ->
 
     F = AbsArchiveFile ++ ".extension",
     error = erl_prim_loader:list_dir(F),
-    {ok,_,_} = erl_prim_loader:get_file(F),
+    {ok,_,_} = erl_prim_loader:get_file(F, []),
     {ok,_} = erl_prim_loader:read_file(F),
     {ok,#file_info{type=regular}} = erl_prim_loader:read_file_info(F),
 

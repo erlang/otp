@@ -85,7 +85,7 @@ The loader retains support for the primary archive used by `m:escript`.
 -include("inet_boot.hrl").
 
 %% Public
--export([start/0, set_path/1, get_path/0, get_file/1, read_file/1,
+-export([start/0, get_path/0, read_file/1,
          list_dir/1, read_file_info/1, read_link_info/1, get_cwd/0, get_cwd/1]).
 
 %% Used by erl_boot_server
@@ -96,7 +96,7 @@ The loader retains support for the primary archive used by `m:escript`.
 -export([set_primary_archive/4]).
 
 %% Used by init and the code server
--export([get_file/2, get_modules/2, get_modules/3, is_basename/1]).
+-export([get_file/2, get_modules/3, is_basename/1]).
 
 -include_lib("kernel/include/file.hrl").
 
@@ -193,7 +193,7 @@ start_inet(Parent) ->
     %% the file functions read it in the calling process.
     set_loader_config(inet),
     init_ack(Parent),
-    loop(State, Parent, []).
+    loop(State, Parent).
 
 start_efile(Parent) ->
     %% Check that we started in a valid directory.
@@ -216,7 +216,7 @@ start_efile(Parent) ->
     %% the file functions read it in the calling process.
     set_loader_config({efile, PS#prim_state.primary_archive}),
     init_ack(Parent),
-    loop(State, Parent, []).
+    loop(State, Parent).
 
 init_ack(Pid) ->
     Pid ! {self(),ok},
@@ -227,31 +227,13 @@ set_loader_config(Value) ->
 get_loader_config() ->
     persistent_term:get(?MODULE).
 
-%% Sets the path of the loader if init interprets a path command
-%% in the start script.
--doc false.
--spec set_path(Path) -> 'ok' when
-      Path :: [Dir :: string()].
-set_path(Paths) when is_list(Paths) ->
-    request({set_path,Paths}).
-
-%% Gets the path set in the loader. The path is set by the init
-%% process according to information found in the start script.
+%% The path is kept by init. This function remains for older code
+%% servers, such as the one in the bootstrap system.
 -doc false.
 -spec get_path() -> {'ok', Path} when
       Path :: [Dir :: string()].
 get_path() ->
-    request({get_path,[]}).
-
-%% Fetches a file using the path set in the loader.
--doc false.
--spec get_file(Filename) -> {'ok', Bin, FullName} | 'error' when
-      Filename :: atom() | string(),
-      Bin :: binary(),
-      FullName :: string().
-get_file(File) ->
-    {ok,Paths} = get_path(),
-    get_file(File, Paths).
+    {ok,init:get_path()}.
 
 %% Fetches a file. If Filename is only the name of a file, such as
 %% "lists.beam", it is looked for in each directory of Paths in turn.
@@ -372,16 +354,6 @@ set_primary_archive(File, ArchiveBin, FileInfo, ParserFun)
 -doc false.
 -spec get_modules([module()],
 		  fun((atom(), string(), binary()) ->
-			     {'ok',any()} | {'error',any()})) ->
-			 {'ok',{[any()],[any()]}}.
-
-get_modules(Modules, Fun) ->
-    {ok,Paths} = get_path(),
-    get_modules(Modules, Fun, Paths).
-
--doc false.
--spec get_modules([module()],
-		  fun((atom(), string(), binary()) ->
 			     {'ok',any()} | {'error',any()}),
 		  [string()]) ->
 			 {'ok',{[any()],[any()]}}.
@@ -465,19 +437,16 @@ check_file_result(_, _, Other) ->
 %%% The main loop.
 %%% --------------------------------------------------------
 
-loop(St0, Parent, Paths) ->
+loop(St0, Parent) ->
     receive
-	{Pid,{set_path,NewPaths}} when is_pid(Pid) ->
-	    Pid ! {self(),ok},
-	    loop(St0, Parent, to_strs(NewPaths));
         {Pid,Req} when is_pid(Pid) ->
-	    case handle_request(Req, Paths, St0) of
+	    case handle_request(Req, St0) of
 		ignore ->
 		    ok;
 		{Resp,#state{}=St1} ->
 		    Pid ! {self(),Resp},
                     erlang:garbage_collect(),
-                    loop(St1, Parent, Paths);
+                    loop(St1, Parent);
 		{_,State2,_} ->
                     exit({bad_state,Req,State2})
             end;
@@ -486,18 +455,16 @@ loop(St0, Parent, Paths) ->
             exit(W);
         {'EXIT',P,W} ->
             St1 = handle_exit(St0, P, W),
-            loop(St1, Parent, Paths);
+            loop(St1, Parent);
         _Message ->
-            loop(St0, Parent, Paths)
+            loop(St0, Parent)
     after St0#state.timeout ->
             St1 = handle_timeout(St0, Parent),
-            loop(St1, Parent, Paths)
+            loop(St1, Parent)
     end.
 
-handle_request(Req, Paths, St0) ->
+handle_request(Req, St0) ->
     case Req of
-	{get_path,_} ->
-	    {{ok,Paths},St0};
 	{list_dir,Dir} ->
 	    handle_list_dir(St0, Dir);
         {read_file,File} ->
@@ -1285,15 +1252,6 @@ keysort(_I, [], Ls) -> Ls.
 keyins(X, I, [Y | T]) when X < element(I,Y) -> [X,Y|T];
 keyins(X, I, [Y | T]) -> [Y | keyins(X, I, T)];
 keyins(X, _I, []) -> [X].
-
-to_strs([P|Paths]) when is_atom(P) ->
-    [atom_to_list(P)|to_strs(Paths)];
-to_strs([P|Paths]) when is_list(P) ->
-    [P|to_strs(Paths)];
-to_strs([_|Paths]) ->
-    to_strs(Paths);
-to_strs([]) ->
-    [].
 
 reverse([] = L) ->
     L;
