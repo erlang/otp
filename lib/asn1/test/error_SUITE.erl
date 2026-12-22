@@ -884,6 +884,9 @@ tags(Config) ->
 	   "Seq2 ::= SEQUENCE {\n"
 	   "a [0] IMPLICIT ANY OPTIONAL\n"
 	   "}\n"
+	   "Seq3 ::= SEQUENCE {\n"
+	   "a [0] [1] IMPLICIT Choice OPTIONAL\n"
+	   "}\n"
 	   "Choice ::=\n"
 	   "CHOICE {\n"
 	   "a [0] BOOLEAN,\n"
@@ -903,7 +906,10 @@ tags(Config) ->
        {implicit_tag_before,choice}},
       {structured_error,
        {M,31},asn1ct_check,
-       {implicit_tag_before,open_type}}
+       {implicit_tag_before,open_type}},
+      {structured_error,
+       {M,34},asn1ct_check,
+       {implicit_tag_before,choice}}
      ]} = run(P, Config),
     ok.
 

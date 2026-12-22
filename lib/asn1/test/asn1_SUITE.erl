@@ -413,6 +413,7 @@ testChoice(Config, Rule, Opts) ->
     asn1_test_lib:compile_all(Files, Config, [Rule|Opts]),
     testChoPrim:bool(Rule),
     testChoPrim:int(Rule),
+    testChoPrim:nested(Rule),
     testChoExtension:extension(Rule),
     testChoOptional:run(),
     testChoRecursive:recursive(Rule),

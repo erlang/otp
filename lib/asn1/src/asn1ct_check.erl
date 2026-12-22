@@ -2632,10 +2632,10 @@ check_type(S=#state{recordtopname=TopName},Type,Ts) when is_record(Ts,type) ->
 		end;
 	    'ANY' ->
 		Ct = maybe_illicit_implicit_tag(S, open_type, Tag),
-		TempNewDef#newt{type='ASN1_OPEN_TYPE',tag=Ct};
+		TempNewDef#newt{type='ASN1_OPEN_TYPE',tag=merge_tags(Ct,[])};
 	    {'ANY_DEFINED_BY',_} ->
 		Ct = maybe_illicit_implicit_tag(S, open_type, Tag),
-		TempNewDef#newt{type='ASN1_OPEN_TYPE',tag=Ct};
+		TempNewDef#newt{type='ASN1_OPEN_TYPE',tag=merge_tags(Ct,[])};
 	    'INTEGER' ->
 		TempNewDef#newt{tag=
 				merge_tags(Tag,?TAG_PRIMITIVE(?N_INTEGER))};
@@ -2785,7 +2785,8 @@ check_type(S=#state{recordtopname=TopName},Type,Ts) when is_record(Ts,type) ->
 	    {'CHOICE',_} = Choice->
 		Ct = maybe_illicit_implicit_tag(S, choice, Tag),
                 Components = get_choice_components(S, Choice),
-		TempNewDef#newt{type={'CHOICE',check_choice(S,Type,Components)},tag=Ct};
+		TempNewDef#newt{type={'CHOICE',check_choice(S,Type,Components)},
+				tag=merge_tags(Ct,[])};
 	    Set when is_record(Set,'SET') ->
 		RecordName=
 		    case TopName of
@@ -2933,15 +2934,17 @@ get_class_def(_S, _) ->
     none.
     
 maybe_illicit_implicit_tag(S, Kind, Tag) ->
-    case Tag of
+    %% Only the last (innermost) tag is directly in front of the
+    %% CHOICE or open type. Any tag before it tags a tagged type.
+    case lists:reverse(Tag) of
 	[#tag{type='IMPLICIT'}|_T] ->
 	    asn1_error(S, {implicit_tag_before,Kind});
 	[ChTag = #tag{type={default,_}}|T] -> 
 	    case Kind of
 		open_type ->
-		    [ChTag#tag{type='EXPLICIT',form=32}|T]; %X.680 30.6c, X.690 8.14.2
+		    lists:reverse(T, [ChTag#tag{type='EXPLICIT',form=32}]); %X.680 30.6c, X.690 8.14.2
 		choice ->
-		    [ChTag#tag{type='EXPLICIT',form=32}|T] % X.680 28.6 c, 30.6c
+		    lists:reverse(T, [ChTag#tag{type='EXPLICIT',form=32}]) % X.680 28.6 c, 30.6c
 	    end;
 	_ -> 
 	    Tag % unchanged
