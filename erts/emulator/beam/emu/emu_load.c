@@ -312,7 +312,6 @@ int beam_load_finish_emit(LoaderState *stp) {
         ErlOffHeap code_off_heap;
         ErtsLiteralArea *literal_area;
         Uint tot_lit_size;
-        Uint lit_asize;
 
         tot_lit_size =
             stp->beam.static_literals.heap_size +
@@ -320,10 +319,8 @@ int beam_load_finish_emit(LoaderState *stp) {
 
         ERTS_INIT_OFF_HEAP(&code_off_heap);
 
-        lit_asize = ERTS_LITERAL_AREA_ALLOC_SIZE(tot_lit_size);
-        literal_area = erts_alloc(ERTS_ALC_T_LITERAL, lit_asize);
+        literal_area = erts_literal_area_alloc(tot_lit_size, 0, false);
         ptr = &literal_area->start[0];
-        literal_area->end = ptr + tot_lit_size;
 
         beamfile_move_literals(&stp->beam, &ptr, &code_off_heap);
 
@@ -533,7 +530,7 @@ int beam_load_finish_emit(LoaderState *stp) {
                     /* Correct label in most significant word? */
                     ASSERT(w == i);
 #endif
-                    codev[pos] = ((Uint)rel << BEAM_WIDE_SHIFT) |
+                    codev[pos] = ((BeamInstr)rel << BEAM_WIDE_SHIFT) |
                         (codev[pos] & BEAM_WIDE_MASK);
                     break;
 #endif
@@ -880,7 +877,7 @@ int beam_load_emit_op(LoaderState *stp, BeamOp *tmp_op) {
     /* The size of the loaded func_info instruction is needed by both the nif
      * functionality and line instructions. */
     enum {
-        FUNC_INFO_SZ = sizeof(ErtsCodeInfo) / sizeof(Eterm)
+        FUNC_INFO_SZ = sizeof(ErtsCodeInfo) / sizeof(BeamInstr)
     };
 
     const char *sign;
@@ -1317,7 +1314,7 @@ int beam_load_emit_op(LoaderState *stp, BeamOp *tmp_op) {
 
         ci = src_index;
         while (ci < dst_limit) {
-            Uint w[2];
+            BeamInstr w[2];
             BeamInstr packed = 0;
             int wi;
 
@@ -1328,7 +1325,7 @@ int beam_load_emit_op(LoaderState *stp, BeamOp *tmp_op) {
                 w[1] = 0;
             }
             for (wi = 0; wi < 2; wi++) {
-                Uint lbl = w[wi];
+                BeamInstr lbl = w[wi];
                 LabelPatch* lp = stp->labels[lbl].patches;
                 int num_patches = stp->labels[lbl].num_patches;
 

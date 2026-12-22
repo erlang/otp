@@ -90,28 +90,17 @@ ErtsLiteralArea *erts_global_literal_iterate_area(ErtsLiteralArea *prev)
 
 static void expand_shared_global_literal_area(Uint heap_size)
 {
-    const size_t size = (offsetof(struct global_literal_chunk, area)
-                         + ERTS_LITERAL_AREA_ALLOC_SIZE(heap_size));
-    struct global_literal_chunk *chunk;
-                        
-#ifndef DEBUG 
-    chunk = (struct global_literal_chunk *) erts_alloc(ERTS_ALC_T_LITERAL, size); 
-#else
-    /* erts_mem_guard requires the memory area to be page aligned. Overallocate
-     * and align the address to ensure that is the case. */
-    UWord address;
-    address = (UWord) erts_alloc(ERTS_ALC_T_LITERAL, size + sys_page_size * 2);
-    address = (address + (sys_page_size - 1)) & ~(sys_page_size - 1);
-    chunk = (struct global_literal_chunk *) address;
+    struct global_literal_chunk* chunk;
+    ErtsLiteralArea* lit_area;
 
-    for (int i = 0; i < heap_size; i++) {
-        chunk->area.start[i] = ERTS_HOLE_MARKER;
-    }
-#endif
+    lit_area = erts_literal_area_alloc(heap_size,
+                                       offsetof(struct global_literal_chunk, area),
+                                       true);    
+
+    chunk = ErtsContainerStruct(lit_area, struct global_literal_chunk, area);
 
     chunk->area.end = &(chunk->area.start[0]);
     chunk->chunk_end = &(chunk->area.start[heap_size]);
-    chunk->area.off_heap = NULL;
     chunk->next = global_literal_chunk;
 
     global_literal_chunk = chunk;
@@ -127,7 +116,9 @@ Eterm *erts_global_literal_allocate(Uint heap_size, struct erl_off_heap_header *
         expand_shared_global_literal_area(heap_size + GLOBAL_LITERAL_EXPAND_SIZE);
     }
 
-    *ohp = &global_literal_chunk->area.off_heap;
+    if (ohp) {
+        *ohp = &global_literal_chunk->area.off_heap;
+    }
 
 #ifdef DEBUG
     {
