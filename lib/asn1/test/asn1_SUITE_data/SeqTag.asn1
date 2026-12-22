@@ -34,6 +34,11 @@ SeqTagExpX ::= [APPLICATION 32] SEQUENCE {
 	ximp [4] EXPLICIT XSeqImp,
 	xexp [5] EXPLICIT XSeqExp }
 
+SeqTagNested ::= SEQUENCE {
+	bool [0] [1] BOOLEAN OPTIONAL,
+	int [2] EXPLICIT [3] INTEGER OPTIONAL,
+	nt [4] IMPLICIT [5] EXPLICIT NT }
+
 
 NT ::= SEQUENCE {
   os  OCTET STRING,

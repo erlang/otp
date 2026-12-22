@@ -9,6 +9,12 @@ Seq ::= SEQUENCE {
   d [4] C.&Type OPTIONAL
 }
 
+Nested ::= SEQUENCE {
+  a [1] [2] A,
+  b [3] [4] ANY,
+  c [5] IMPLICIT [6] C.&Type
+}
+
 C ::= CLASS {
   &Type,
   &id  INTEGER

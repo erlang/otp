@@ -24,6 +24,7 @@
 
 -export([bool/1]).
 -export([int/1]).
+-export([nested/1]).
 
 -include_lib("common_test/include/ct.hrl").
 
@@ -67,6 +68,20 @@ int(Rules) ->
 	    ok;
         jer ->
             ok
+    end,
+    ok.
+
+nested(Rules) ->
+    Enc1 = roundtrip('ChoNested', {bool,true}),
+    Enc2 = roundtrip('ChoNested', {int,5}),
+    Enc3 = roundtrip('ChoNestedRef', {bool0,true}),
+    case Rules of
+	ber ->
+	    <<16#A0,3,16#82,1,16#FF>> = Enc1,
+	    <<16#A0,5,16#A4,3,16#85,1,5>> = Enc2,
+	    <<16#A0,3,16#80,1,16#FF>> = Enc3;
+	_ ->
+	    ok
     end,
     ok.
 

@@ -30,10 +30,20 @@
 main(jer) ->
     roundtrip('Seq', {'Seq',<<"123">>,<<"456">>,12,<<"789">>}),
     roundtrip('Seq', {'Seq',<<"4711">>,asn1_NOVALUE,12,<<"1137">>}),
+    roundtrip('Nested', {'Nested',<<"1">>,<<"2">>,<<"3">>}),
     ok;
-main(_Rules) ->
+main(Rules) ->
     roundtrip('Seq', {'Seq',<<1,1,255>>,<<1,1,255>>,12,<<1,1,255>>}),
     roundtrip('Seq', {'Seq',<<1,1,255>>,asn1_NOVALUE,12,<<1,1,255>>}),
+    Enc = roundtrip('Nested', {'Nested',<<1,1,255>>,<<1,1,0>>,<<2,1,5>>}),
+    case Rules of
+	ber ->
+	    %% The inner tag in front of an open type is explicit, and
+	    %% the implicit outer tag replaces it.
+	    <<16#30,15,16#A1,3,1,1,16#FF,16#A3,3,1,1,0,16#A5,3,2,1,5>> = Enc;
+	_ ->
+	    ok
+    end,
     ok.
 
 
