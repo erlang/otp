@@ -224,8 +224,9 @@ jobs:
       actions:  write
     uses: ./.github/workflows/reusable-test.yaml
     with:
-      changes:     ${{ needs.pack.outputs.changes }}
-      base_branch: ${{ needs.pack.outputs.base_branch }}
+      changes:          ${{ needs.pack.outputs.changes }}
+      base_branch:      ${{ needs.pack.outputs.base_branch }}
+      update-preloaded: ${{ needs.pack.outputs.update-preloaded == 'true' }}
 
   system-test:
     name: Test Erlang/OTP (system)

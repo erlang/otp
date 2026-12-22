@@ -30,6 +30,9 @@ on:
       changes:
         required: true
         type: string
+      update-preloaded:
+        required: true
+        type: boolean
 
 env:
   BASE_BRANCH: ${{ inputs.base_branch }}
@@ -62,6 +65,7 @@ jobs:
         id: run-tests
         env:
           MATRIX_TYPE: ${{ matrix.type }}
+          UPDATE_PRELOADED: ${{ inputs.update-preloaded }}
         run: |
           set -x
           mkdir $PWD/make_test_dir
@@ -81,11 +85,16 @@ jobs:
           sudo bash -c "echo 'core.%p' > /proc/sys/kernel/core_pattern"
           docker run --ulimit core=-1 --ulimit nofile=5000:5000 --pids-limit 1024 \
             -e CTRUN_TIMEOUT=90 -e SPEC_POSTFIX=gh \
+            -e UPDATE_PRELOADED \
             -e TEST_NEEDS_RELEASE=true -e "RELEASE_ROOT=/buildroot/otp/Erlang ∅⊤℞" \
             -e EXTRA_ARGS="-ct_hooks cth_surefire [{path,\"/buildroot/otp/$DIR/make_test_dir/${MATRIX_TYPE}_junit.xml\"}]" \
             -v "$PWD/make_test_dir:/buildroot/otp/$DIR/make_test_dir" \
             -v "$PWD/scripts:/buildroot/otp/scripts" \
-            otp "./otp_build download_gdb_tools && make emulator && make TYPE=${TYPE} && make ${APP}_test TYPE=${TYPE}"
+            otp "./otp_build download_gdb_tools &&
+                 if [ \"\$UPDATE_PRELOADED\" = true ]; then
+                   ./otp_build update_preloaded --no-commit
+                 fi &&
+                 make emulator && make TYPE=${TYPE} && make ${APP}_test TYPE=${TYPE}"
           ## Rename os_mon to debug for debug build
           if [ "$APP" != "${MATRIX_TYPE}" ]; then
             mv make_test_dir/${APP}_test "make_test_dir/${MATRIX_TYPE}_test"
