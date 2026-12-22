@@ -536,11 +536,28 @@ static Eterm do_build_utf8(Process *p, Eterm ioterm, Sint *left, int latin1,
 	/* This is done to avoid splitting binaries in two 
 	   and then create an unnecessary rest that eventually gives an error.
 	   For cases where errors are not returned this is unnecessary */
-	if (!latin1) { 
-	    /* Find a valid character boundary */
-	    while (size > (*left) && 
-		   (((byte) bytes[(*left)]) & ((byte) 0xC0)) == ((byte) 0x80)) {
-		++(*left);
+        if (!latin1 && size > (*left)) {
+            /* Do not end this part inside a character, whether it begins in
+               this binary or in the bytes left over from those before. The
+               bytes of a character the boundary cuts would be left over, and
+               returned apart from the rest if the character is invalid. */
+            Sint start;
+
+            for (start = (*left) - 3; start < (*left); start++) {
+                int len;
+
+                if (start >= 0) {
+                    len = utf8_len(bytes[start]);
+                } else if (start == -(Sint) (*num_leftovers)) {
+                    len = utf8_len(leftover[0]);
+                } else {
+                    continue;
+                }
+
+                if (len > (*left) - start) {
+                    *left = start + len;
+                    break;
+                }
 	    }
 	}
 
