@@ -28,6 +28,9 @@
 %%%-------------------------------------------------------------------
 -module(wx_gen_nif).
 
+%% The generated-file markers below are split so that this module is not
+%% itself seen as generated.
+
 -include("wx_gen.hrl").
 
 -compile(export_all).
@@ -41,7 +44,7 @@
 gen(Defs) ->
     open_write("../c_src/gen/wxe_derived_dest.h"),
     c_copyright(),
-    w("~n/***** This file is generated do not edit ****/~n~n", []),
+    w("~n/***** This file is @" "generated do not edit ****/~n~n", []),
     gen_derived_dest(Defs),
     close(),
 
@@ -61,11 +64,13 @@ gen(Defs) ->
 
     open_write("../c_src/gen/wxe_func_table.cpp"),
     c_copyright(),
+    w("~n/***** This file is @" "generated do not edit ****/~n"),
     gen_func_table(Defs),
     close(),
 
     open_write("../c_src/gen/wxe_macros.h"),
     c_copyright(),
+    w("~n/***** This file is @" "generated do not edit ****/~n~n"),
     gen_macros(),
     close(),
 
@@ -90,7 +95,7 @@ split(Defs, GroupString) ->
     end, Groups).
 
 gen_funcs(Defs, First) ->
-    w("~n/***** This file is generated do not edit ****/~n~n"),
+    w("~n/***** This file is @" "generated do not edit ****/~n~n"),
     w("#include <wx/wx.h>~n"),
     w("#include \"../wxe_impl.h\"~n"),
     w("#include \"../wxe_events.h\"~n"),
@@ -1352,7 +1357,7 @@ gen_func_defs({_, #method{id=MId}}=CM, {Id, Strs}) when MId > Id ->
 
 
 build_enums() ->
-    w(" /* This file is also generated */~n"),
+    w(" /* This file is also @" "generated */~n"),
     w("#include <wx/wx.h>~n"),
     w("#include \"../wxe_impl.h\"~n"),
     w("#include \"wxe_macros.h\"~n"),
@@ -1525,7 +1530,7 @@ gen_macros() ->
 build_events() ->
     open_write("../c_src/gen/wxe_events.cpp"),
     c_copyright(),
-    w("~n/***** This file is generated do not edit ****/~n~n"),
+    w("~n/***** This file is @" "generated do not edit ****/~n~n"),
     w("#include <wx/wx.h>~n"),
     w("#include \"../wxe_impl.h\"~n~n"),
     w("#include \"wxe_macros.h\"~n"),

@@ -29,6 +29,9 @@
 
 -module(wx_gen_erl).
 
+%% The generated-file markers below are split so that this module is not
+%% itself seen as generated.
+
 -include("wx_gen.hrl").
 
 %%-compile(export_all).
@@ -75,7 +78,7 @@ gen_static(Files) ->
     open_write("../src/gen/wx_misc.erl"),
     erl_wx_copyright(),
     w("", []),
-    w("%% This file is generated DO NOT EDIT~n~n", []),
+    w("%% This file is @" "generated DO NOT EDIT~n~n", []),
     w("%% @doc See external documentation: "
       "<a href=\"http://www.wxwidgets.org/manuals/2.8.12/wx_miscellany.html\">Misc</a>.\n\n",[]),
 
@@ -118,7 +121,7 @@ gen_class1(C=#class{name=Name,parent=Parent,methods=Ms,options=Opts}) ->
     put(current_class, Name),
     erl_wx_copyright(),
     w("", []),
-    w("%% This file is generated DO NOT EDIT~n~n", []),
+    w("%% This file is @" "generated DO NOT EDIT~n~n", []),
 
     case lists:member(taylormade, Opts) of
 	true ->
@@ -1152,7 +1155,7 @@ gen_event_recs() ->
     open_write("../include/wx.hrl"),
     erl_copyright(),
     w("", []),
-    w("%% This file is generated DO NOT EDIT~n~n", []),
+    w("%% This file is @" "generated DO NOT EDIT~n~n", []),
     w("%%  All event messages are encapsulated in a wx record~n"
       "%%  they contain the widget id and a specialized event record.~n"
       "%%  Each event record may be sent for one or more event types.~n"
@@ -1245,7 +1248,7 @@ gen_funcnames() ->
     Ns = get_unique_names(),
     open_write("../src/gen/wxe_funcs.hrl"),
     erl_wx_copyright(),
-    w("%% This file is generated DO NOT EDIT~n~n", []),
+    w("%% This file is @" "generated DO NOT EDIT~n~n", []),
     w("%% We define each id so we don't get huge diffs when adding new funcs/classes~n~n",[]),
     [w("-define(~s_~s, ~p).~n", [Class,Name,Id]) || {Class,Name,_,Id} <- Ns],
     close().
