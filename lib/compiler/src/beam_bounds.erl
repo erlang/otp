@@ -425,9 +425,7 @@ max_bor(A0, B, C0, D) ->
     case inf_max(B, D) of
         '+inf' ->
             '+inf';
-        Max when Max < 0 ->
-            %% Both B and D are negative. The intersection would be
-            %% infinite.
+        _ when B < 0; D < 0 ->
             -1;
         _ ->
             %% At least one of B and D are positive. The intersection
