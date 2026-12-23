@@ -545,11 +545,12 @@ handle_info({dist_ac_app_started, Node, Name, Res}, S) ->
 	    NAppl = Appl#appl{id = NId},
 	    NAppls = keyreplace(Name, #appl.name, Appls, NAppl),
 	    TmpWeights = keydelete_all(Name, 1, S#state.tmp_weights),
-	    NewS = S#state{appls = NAppls, tmp_weights = TmpWeights},
-	    NPermitReq = req_del_permit_false(NewS#state.p_reqs, Name),
-	    case catch req_start_app(NewS#state{p_reqs = NPermitReq}, Name) of
+            NPermitReq = req_del_permit_false(S#state.p_reqs, Name),
+            NewS = S#state{appls = NAppls, tmp_weights = TmpWeights,
+                           p_reqs = NPermitReq},
+            case catch req_start_app(NewS, Name) of
 		{error, R} ->
-		    {stop, R};
+                    {stop, R, NewS};
 		{ok, NewS2} ->
 		    {noreply, NewS2}
 	    end;
