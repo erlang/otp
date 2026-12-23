@@ -1445,11 +1445,11 @@ erts_proc_sig_fetch__(Process *proc,
     }
     else {
         (void) (!set_flags
-                ? erts_atomic32_read_band_acqb(&proc->state,
-                                               ~clear_flags)
-                : erts_atomic32_read_bset_acqb(&proc->state,
-                                               set_flags | clear_flags,
-                                               set_flags));
+                ? erts_atomic32_read_band_mb(&proc->state,
+                                             ~clear_flags)
+                : erts_atomic32_read_bset_mb(&proc->state,
+                                             set_flags | clear_flags,
+                                             set_flags));
         if (erts_atomic64_read_acqb(&buffers->nonempty_slots)) {
             set_flags = 0;
             /*
