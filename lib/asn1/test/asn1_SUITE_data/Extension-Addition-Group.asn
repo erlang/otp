@@ -131,6 +131,38 @@ InlinedSeq ::= SEQUENCE {
      ]]
 }
 
+-- Extension additions that follow extension addition groups.
+
+AfterGroup ::= SEQUENCE {
+    a BOOLEAN,
+    ...,
+    [[
+        b INTEGER (0..7),
+        c INTEGER (0..7) OPTIONAL
+    ]],
+    d INTEGER (0..7) OPTIONAL,
+    e BOOLEAN
+}
+
+AfterTwoGroups ::= SEQUENCE {
+    a BOOLEAN,
+    ...,
+    [[
+        b INTEGER (0..7),
+        c INTEGER (0..7) OPTIONAL
+    ]],
+    d INTEGER (0..7) OPTIONAL,
+    [[
+        e INTEGER (0..7),
+        f INTEGER (0..7) OPTIONAL,
+        g INTEGER (0..7) OPTIONAL
+    ]],
+    h INTEGER (0..7) OPTIONAL,
+    i BOOLEAN,
+    ...,
+    j INTEGER (0..7)
+}
+
 -- 'ExtAddGroup1' is used internally to represent fake sequences for
 -- extension addition groups. Make sure that a real sequence with that
 -- name at the top-level doesn't cause a problem.
