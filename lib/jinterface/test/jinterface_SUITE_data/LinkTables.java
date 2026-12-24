@@ -22,16 +22,20 @@
 
 import java.lang.reflect.Field;
 import java.util.Map;
+import java.util.concurrent.atomic.AtomicInteger;
 
 import com.ericsson.otp.erlang.OtpCookedConnection;
+import com.ericsson.otp.erlang.OtpErlangExit;
+import com.ericsson.otp.erlang.OtpErlangObject;
 import com.ericsson.otp.erlang.OtpMbox;
 import com.ericsson.otp.erlang.OtpNode;
+import com.ericsson.otp.erlang.OtpNodeStatus;
 
 public class LinkTables {
 
     /*
-      Implements java side of the test case ended_links in
-      jinterface_SUITE.erl
+      Implements java side of the test cases ended_links and
+      connection_lost_with_links in jinterface_SUITE.erl
 
       A link between two nodes has an entry in the link table of the
       mailbox and one in the link table of the connection. The tables
@@ -39,6 +43,7 @@ public class LinkTables {
     */
 
     private static final int ended_links = 1;
+    private static final int connection_lost_with_links = 2;
 
     private static final int local_close = 0;
     private static final int remote_close = 1;
@@ -66,6 +71,9 @@ public class LinkTables {
             for (int i = 0; i < how.length; i++) {
                 ok &= endLinks(i);
             }
+            break;
+        case connection_lost_with_links:
+            ok = loseConnection();
             break;
         default:
             ok = false;
@@ -116,6 +124,45 @@ public class LinkTables {
         a.close();
         b.close();
         return ok;
+    }
+
+    /*
+     * When the connection is lost, each linked mailbox should get an exit
+     * signal, but there is no reason to connect to the other node again.
+     */
+    private static boolean loseConnection() throws Exception {
+        final OtpNode a = new OtpNode("javanode_a");
+        final OtpNode b = new OtpNode("javanode_b");
+        final OtpMbox[] local = new OtpMbox[links];
+        final OtpMbox[] remote = new OtpMbox[links];
+        final AtomicInteger attempts = new AtomicInteger();
+
+        link(a, b, local, remote);
+        a.registerStatusHandler(new OtpNodeStatus() {
+                @Override
+                public void connAttempt(final String node,
+                                        final boolean incoming,
+                                        final Object info) {
+                    attempts.incrementAndGet();
+                }
+            });
+        b.close();
+
+        for (int i = 0; i < links; i++) {
+            try {
+                final OtpErlangObject o = local[i].receive(timeout);
+                System.out.println("No exit signal, got: " + o);
+                return false;
+            } catch (final OtpErlangExit e) {
+                if (!"noconnection".equals(e.reason().toString())) {
+                    System.out.println("Wrong exit reason: " + e.reason());
+                    return false;
+                }
+            }
+        }
+
+        System.out.println("Attempts to connect again: " + attempts.get());
+        return attempts.get() == 0;
     }
 
     private static void link(final OtpNode a, final OtpNode b,
