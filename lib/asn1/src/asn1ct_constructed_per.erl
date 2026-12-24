@@ -72,10 +72,10 @@ gen_encode_constructed_imm(Gen, Typename, #type{}=D) ->
     Ext = extensible_enc(CompList),
     Aligned = is_aligned(Gen),
     ExtImm = case Ext of
-		 {ext,ExtPos,NumExt} when NumExt > 0 ->
+		 {ext,_ExtPos,NumExt} when NumExt > 0 ->
 		     gen_encode_extaddgroup(Gen, CompList),
 		     Value = make_var(val),
-                     enc_extensions(Gen, Value, ExtPos, NumExt, Aligned);
+                     enc_extensions(Gen, Value, ext_positions(CompList), Aligned);
 		 _ ->
 		     []
 	     end,
@@ -106,11 +106,18 @@ external_imm(Gen, ['EXTERNAL']) ->
 external_imm(_, _) ->
     [].
 
-enc_extensions(#gen{pack=record}, Value, ExtPos, NumExt, Aligned) ->
-    asn1ct_imm:per_enc_extensions(Value, ExtPos, NumExt, Aligned);
-enc_extensions(#gen{pack=map}, Value, ExtPos, NumExt, Aligned) ->
-    Vars = [{var,lists:concat(["Input@",Pos])} ||
-               Pos <- lists:seq(ExtPos, ExtPos+NumExt-1)],
+%% Return the position of each extension addition. An extension addition
+%% group has the position of its first component.
+ext_positions(CompList) ->
+    Ext = element(2, CompList),
+    {extgrouppos,Gs} = extgroup_pos_and_length(CompList),
+    [Pos || #'ComponentType'{textual_order=Pos} <-
+                wrap_extensionAdditionGroups(Ext, Gs)].
+
+enc_extensions(#gen{pack=record}, Value, Positions, Aligned) ->
+    asn1ct_imm:per_enc_extensions(Value, Positions, Aligned);
+enc_extensions(#gen{pack=map}, Value, Positions, Aligned) ->
+    Vars = [{var,lists:concat(["Input@",Pos])} || Pos <- Positions],
     Undefined = atom_to_list(?MISSING_IN_MAP),
     asn1ct_imm:per_enc_extensions_map(Value, Vars, Undefined, Aligned).
 
@@ -213,6 +220,12 @@ enc_map_match(#gen{pack=map}, Cs0) ->
     Os = [F(O) || O <- Os0],
     Mand ++ Os.
 
+is_extaddgroup(#'ComponentType'{typespec=Type}) ->
+    case Type of
+        #type{def=#'SEQUENCE'{extaddgroup=G}} -> is_integer(G);
+        _ -> false
+    end.
+
 enc_flatten_components({Root1,Ext0,Root2}=CL) ->
     {_,Gs} = extgroup_pos_and_length(CL),
     Ext = wrap_extensionAdditionGroups(Ext0, Gs),
@@ -258,14 +271,14 @@ test_for_mandatory([Mand|_], Group) ->
 test_for_mandatory([], _) ->
     ok.
 
-gen_encode_eag_record({ActualPos,VirtualPos,Len}) ->
+gen_encode_eag_record({Pos,Len}) ->
     Val = asn1ct_gen:mk_var(asn1ct_name:curr(val)),
-    Elements = get_input_vars(Val, VirtualPos, Len),
-    Expr = any_non_value(Val, VirtualPos, Len),
+    Elements = get_input_vars(Val, Pos, Len),
+    Expr = any_non_value(Val, Pos, Len),
     emit([{next,val}," = case ",Expr," of",nl,
-	  "false -> setelement(",{asis,ActualPos+1},", ",
+	  "false -> setelement(",{asis,Pos+1},", ",
 	  {curr,val},", asn1_NOVALUE);",nl,
-	  "true -> setelement(",{asis,ActualPos+1},", ",
+	  "true -> setelement(",{asis,Pos+1},", ",
 	  {curr,val},", {extaddgroup,", Elements,"})",nl,
 	  "end,",nl]),
     asn1ct_name:new(val).
@@ -474,7 +487,10 @@ gen_dec_do_pack(#gen{pack=record}=Gen, TypeName, CompList) ->
     L = [RecordName|[{var,Var} || {_,Var} <- Zipped]],
     emit([{curr,res}," = {",lists:join(",", L),"}"]);
 gen_dec_do_pack(#gen{pack=map}, _, CompList0) ->
-    CompList = enc_flatten_components(CompList0),
+    %% Extension addition groups are decoded to separate maps that
+    %% are merged below.
+    CompList = [C || C <- enc_flatten_components(CompList0),
+                     not is_extaddgroup(C)],
     Zipped0 = zip_components(CompList, asn1ct_name:all(term)),
     Zipped = textual_order(Zipped0),
     PF = fun({#'ComponentType'{prop='OPTIONAL'},_}) -> false;
@@ -873,25 +889,21 @@ ext_length([],_,Acc) ->
 extgroup_pos_and_length(CompList) when is_list(CompList) ->
     {extgrouppos,[]};
 extgroup_pos_and_length({RootList,ExtList}) ->
-    ActualPos = length(RootList) +1,
-    %% position to get and deliver data in the record to the user
-    VirtualPos = ActualPos,
-    %% position to encode/decode the extaddgroup as an opentype sequence
-    extgrouppos(ExtList,ActualPos,VirtualPos,[]);
+    extgrouppos(ExtList, length(RootList)+1, []);
 extgroup_pos_and_length({RootList,ExtList,_Rl2}) ->
     extgroup_pos_and_length({RootList,ExtList}).
 
-extgrouppos([{'ExtensionAdditionGroup',_Num}|T],ActualPos,VirtualPos,Acc) ->
-    extgrouppos(T,ActualPos,VirtualPos,0,Acc);
-extgrouppos([_|T],ActualPos,VirtualPos,Acc) ->
-    extgrouppos(T,ActualPos+1,VirtualPos+1,Acc);
-extgrouppos([],_,_,Acc) ->
+extgrouppos([{'ExtensionAdditionGroup',_Num}|T], Pos, Acc) ->
+    extgrouppos(T, Pos, 0, Acc);
+extgrouppos([_|T], Pos, Acc) ->
+    extgrouppos(T, Pos+1, Acc);
+extgrouppos([], _, Acc) ->
     {extgrouppos,lists:reverse(Acc)}.
 
-extgrouppos(['ExtensionAdditionGroupEnd'|T],ActualPos,VirtualPos,Len,Acc) ->
-    extgrouppos(T,ActualPos+1,VirtualPos+Len,[{ActualPos,VirtualPos,Len}|Acc]);
-extgrouppos([_|T],ActualPos,VirtualPos,Len,Acc) ->
-    extgrouppos(T,ActualPos,VirtualPos,Len+1,Acc).
+extgrouppos(['ExtensionAdditionGroupEnd'|T], Pos, Len, Acc) ->
+    extgrouppos(T, Pos+Len, [{Pos,Len}|Acc]);
+extgrouppos([_|T], Pos, Len, Acc) ->
+    extgrouppos(T, Pos, Len+1, Acc).
 
 
 gen_dec_extension_value() ->
@@ -1962,10 +1974,9 @@ flat_complist(CompList) -> CompList.
 %%  of type SEQUENCE with the componentTypes as components.
 %%
 wrap_extensionAdditionGroups(ExtCompList, ExtGroupPosLen) ->
-    wrap_eags(ExtCompList, ExtGroupPosLen, 0, 0).
+    wrap_eags(ExtCompList, ExtGroupPosLen, 0).
 
-wrap_eags([{'ExtensionAdditionGroup',_Number}|T0],
-          [{ActualPos,_,_}|Gs], _ExtAddGroupDiff, ExtGroupNum) ->
+wrap_eags([{'ExtensionAdditionGroup',_Number}|T0], [{Pos,_}|Gs], ExtGroupNum) ->
     {ExtGroupCompList,['ExtensionAdditionGroupEnd'|T]} =
 	lists:splitwith(fun(#'ComponentType'{}) -> true;
 			   (_) -> false
@@ -1975,17 +1986,12 @@ wrap_eags([{'ExtensionAdditionGroup',_Number}|T0],
                                 components=ExtGroupCompList}},
     Comp = #'ComponentType'{name=Name,
                             typespec=Seq,
-                            textual_order=ActualPos,
+                            textual_order=Pos,
                             prop='OPTIONAL'},
-    [Comp|wrap_eags(T, Gs, length(ExtGroupCompList)-1, ExtGroupNum+1)];
-wrap_eags([#'ComponentType'{textual_order=Tord}=H|T],
-          ExtAddGrpLenPos, ExtAddGroupDiff, ExtGroupNum)
-  when is_integer(Tord) ->
-    Comp = H#'ComponentType'{textual_order=Tord - ExtAddGroupDiff},
-    [Comp|wrap_eags(T, ExtAddGrpLenPos, ExtAddGroupDiff, ExtGroupNum)];
-wrap_eags([H|T], ExtAddGrpLenPos, ExtAddGroupDiff, ExtGroupNum) ->
-    [H|wrap_eags(T, ExtAddGrpLenPos, ExtAddGroupDiff, ExtGroupNum)];
-wrap_eags([], _, _, _) ->
+    [Comp|wrap_eags(T, Gs, ExtGroupNum+1)];
+wrap_eags([H|T], Gs, ExtGroupNum) ->
+    [H|wrap_eags(T, Gs, ExtGroupNum)];
+wrap_eags([], _, _) ->
     [].
 
 value_match(#gen{pack=record}, VIs, Value) ->

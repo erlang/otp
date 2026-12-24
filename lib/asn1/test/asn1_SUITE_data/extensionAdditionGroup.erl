@@ -40,7 +40,37 @@ run(Erule) ->
     roundtrip('InlinedSeq', #'InlinedSeq'{s=#'InlinedSeq_s'{a=42,b=true}}),
     roundtrip('ExtAddGroup1', #'ExtAddGroup1'{x=42,y=1023}),
 
+    after_group(Erule),
+
     ok.
+
+%% Test extension additions that follow extension addition groups.
+after_group(Erule) ->
+    AG = #'AfterGroup'{a=true,b=1,c=2,d=3,e=true},
+    asn1_test_lib:roundtrip('Extension-Addition-Group', 'AfterGroup', AG),
+    roundtrip('AfterGroup', AG, hex_to_binary(encoded_after_group(Erule))),
+    roundtrip('AfterGroup', AG#'AfterGroup'{c=asn1_NOVALUE,d=asn1_NOVALUE}),
+
+    ATG = #'AfterTwoGroups'{a=true,b=1,c=2,d=3,e=4,f=5,g=6,h=7,i=true,j=0},
+    asn1_test_lib:roundtrip('Extension-Addition-Group', 'AfterTwoGroups', ATG),
+    roundtrip('AfterTwoGroups', ATG#'AfterTwoGroups'{d=asn1_NOVALUE}),
+    roundtrip('AfterTwoGroups', ATG#'AfterTwoGroups'{g=asn1_NOVALUE,
+                                                     h=asn1_NOVALUE}),
+    case Erule of
+        _ when Erule =:= per; Erule =:= uper ->
+            roundtrip('AfterGroup', AG#'AfterGroup'{b=asn1_NOVALUE,
+                                                    c=asn1_NOVALUE}),
+            roundtrip('AfterTwoGroups',
+                      ATG#'AfterTwoGroups'{e=asn1_NOVALUE,f=asn1_NOVALUE,
+                                           g=asn1_NOVALUE});
+        _ ->
+            %% BER and JER don't support absent groups.
+            ok
+    end.
+
+encoded_after_group(per) ->  "C1700194 01600180";
+encoded_after_group(uper) -> "C1701940 16001800";
+encoded_after_group(_) -> none.
 
 %% From X.691 (07/2002) A.4.
 encoded_ax(per) ->  "9E000180 010291A4";
