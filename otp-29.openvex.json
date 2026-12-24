@@ -3,8 +3,8 @@
   "@id": "https://erlang.org/download/vex/otp-29.openvex.json",
   "author": "vexctl",
   "timestamp": "2026-10-16T13:51:15.218346+02:00",
-  "last_updated": "2026-12-11T01:15:32.35601907Z",
-  "version": 149,
+  "last_updated": "2026-12-24T01:09:06.089281644Z",
+  "version": 151,
   "statements": [
     {
       "vulnerability": {
@@ -4239,6 +4239,95 @@
         },
         {
           "@id": "pkg:otp/inets@9.8.2"
+        }
+      ],
+      "status": "fixed"
+    },
+    {
+      "vulnerability": {
+        "name": "CVE-2026-128875"
+      },
+      "timestamp": "2026-12-24T01:09:06.07416396Z",
+      "products": [
+        {
+          "@id": "pkg:github/erlang/otp@OTP-29.0"
+        },
+        {
+          "@id": "pkg:github/erlang/otp@OTP-29.0.1"
+        },
+        {
+          "@id": "pkg:github/erlang/otp@OTP-29.0.2"
+        },
+        {
+          "@id": "pkg:github/erlang/otp@OTP-29.0.3"
+        },
+        {
+          "@id": "pkg:github/erlang/otp@OTP-29.0.4"
+        },
+        {
+          "@id": "pkg:github/erlang/otp@OTP-29.0.5"
+        },
+        {
+          "@id": "pkg:github/erlang/otp@OTP-29.0.6"
+        },
+        {
+          "@id": "pkg:github/erlang/otp@OTP-29.1"
+        },
+        {
+          "@id": "pkg:github/erlang/otp@OTP-29.1.1"
+        },
+        {
+          "@id": "pkg:github/erlang/otp@OTP-29.1.2"
+        },
+        {
+          "@id": "pkg:github/erlang/otp@OTP-29.1.3"
+        },
+        {
+          "@id": "pkg:otp/erts@17.0"
+        },
+        {
+          "@id": "pkg:otp/erts@17.0.1"
+        },
+        {
+          "@id": "pkg:otp/erts@17.0.2"
+        },
+        {
+          "@id": "pkg:otp/erts@17.0.3"
+        },
+        {
+          "@id": "pkg:otp/erts@17.0.4"
+        },
+        {
+          "@id": "pkg:otp/erts@17.0.5"
+        },
+        {
+          "@id": "pkg:otp/erts@17.0.6"
+        },
+        {
+          "@id": "pkg:otp/erts@17.1"
+        },
+        {
+          "@id": "pkg:otp/erts@17.1.1"
+        },
+        {
+          "@id": "pkg:otp/erts@17.1.2"
+        }
+      ],
+      "status": "affected",
+      "action_statement": "Update to any of the following versions: pkg:otp/erts@17.1.3",
+      "action_statement_timestamp": "2026-12-24T01:09:06.07416396Z"
+    },
+    {
+      "vulnerability": {
+        "name": "CVE-2026-128875"
+      },
+      "timestamp": "2026-12-24T01:09:06.089282105Z",
+      "products": [
+        {
+          "@id": "pkg:github/erlang/otp@OTP-29.2"
+        },
+        {
+          "@id": "pkg:otp/erts@17.1.3"
         }
       ],
       "status": "fixed"
