@@ -572,6 +572,7 @@ public class OtpMbox {
                 } else {
                     final OtpCookedConnection conn = home.getConnection(node);
                     if (conn != null) {
+                        conn.node_link(self, to, false);
                         conn.unlink(self, to, unlink_id);
                     }
                 }
@@ -773,7 +774,9 @@ public class OtpMbox {
             break;
 
         case OtpMsg.exitTag:
-            if (links.removeActiveLink(self, m.getSenderPid())) {
+            if (links.removeActiveLink(self, remote)) {
+                if (conn != null)
+                    conn.node_link(self, remote, false);
                 queue.put(m);
             }
             break;

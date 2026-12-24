@@ -45,6 +45,7 @@
 	 kill_mbox_from_erlang/1,
 	 erl_exit_with_reason_any_term/1,
 	 java_exit_with_reason_any_term/1,
+	 ended_links/1,
 	 status_handler_localStatus/1, status_handler_remoteStatus/1,
 	 status_handler_connAttempt/1,
 	 maps/1,
@@ -89,6 +90,8 @@
 -define(simultaneous_erl_link_java_link_unlink, 17).
 -define(simultaneous_erl_link_unlink_java_link, 18).
 
+%% Test cases in LinkTables.java
+-define(ended_links,1).
 
 %% Test cases in NodeStatusHandler.java
 -define(status_handler_localStatus,1).
@@ -175,7 +178,10 @@ link_unlink() ->
      kill_erl_proc_from_java,
      kill_mbox_from_erlang,
      erl_exit_with_reason_any_term,
-     java_exit_with_reason_any_term
+     java_exit_with_reason_any_term,
+
+     %% Implemented in LinkTables.java
+     ended_links
     ].
 
 status_handler() ->
@@ -766,6 +772,19 @@ java_exit_with_reason_any_term(Config) when is_list(Config) ->
 		receive after infinity -> ok end
 	end,
     erl_java_link(LinkFun,java_exit_with_reason_any_term,Reason,Config).
+
+%%%-----------------------------------------------------------------
+ended_links(doc) ->
+    ["LinkTables.java: "
+     "Test that links that have ended are removed from the link tables "
+     "of the mailbox and of the connection."];
+ended_links(suite) ->
+    [];
+ended_links(Config) when is_list(Config) ->
+    ok = jitu:java(?config(java, Config),
+		   ?config(data_dir, Config),
+		   "LinkTables",
+		   [erlang:get_cookie(),node(),?ended_links]).
 
 
 %%%-----------------------------------------------------------------
