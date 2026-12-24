@@ -160,6 +160,7 @@ roundtrip(T, V, Expected) ->
     Mod = 'Extension-Addition-Group',
     {ok,E} = Mod:encode(T, V),
     {ok,V} = Mod:decode(T, E),
+    asn1_test_lib:map_roundtrip(Mod, T, E),
     case Expected of
 	none -> ok;
 	E -> ok
