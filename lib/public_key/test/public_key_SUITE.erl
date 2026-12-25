@@ -708,7 +708,12 @@ ml_kem_priv_pkcs8() ->
 ml_kem_priv_pkcs8(Config) when is_list(Config) ->
     ml_kem_priv("ml-kem-512.pem", ?'id-alg-ml-kem-512', Config),
     ml_kem_priv("ml-kem-768.pem", ?'id-alg-ml-kem-768', Config),
-    ml_kem_priv("ml-kem-1024.pem", ?'id-alg-ml-kem-1024', Config).
+    ml_kem_priv("ml-kem-1024.pem", ?'id-alg-ml-kem-1024', Config),
+    [ml_kem_expanded_priv(Alg, Size)
+     || {Alg, Size} <- [{mlkem512, 1632},
+                        {mlkem768, 2400},
+                        {mlkem1024, 3168}]],
+    ok.
 
 ml_kem_priv(File, AlgOid, Config) ->
     Datadir = proplists:get_value(data_dir, Config),
@@ -719,6 +724,14 @@ ml_kem_priv(File, AlgOid, Config) ->
     PrivEntry0 = public_key:pem_entry_encode('PrivateKeyInfo', MLKEMKey),
     MLKEMPemNoEndNewLines = strip_licence(strip_superfluous_newlines(MLKEMPrivPem)),
     MLKEMPemNoEndNewLines = strip_superfluous_newlines(public_key:pem_encode([PrivEntry0])).
+
+ml_kem_expanded_priv(Alg, Size) ->
+    ExpandedKey = binary:copy(<<0>>, Size),
+    PrivateKey0 = #'ML-KEMPrivateKey'{algorithm = Alg,
+                                      expandedkey = ExpandedKey},
+    PKCS8Key = public_key:pem_entry_encode('PrivateKeyInfo', PrivateKey0),
+    PrivateKey0 = public_key:pem_entry_decode(PKCS8Key),
+    ok.
 
 ml_kem_pub_pem() ->
     [{doc, "ML-KEM public_key decode/encode"}].
