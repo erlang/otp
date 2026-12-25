@@ -799,17 +799,9 @@ void BeamGlobalAssembler::emit_bif_nif_epilogue(void) {
 
     a.bind(error);
     {
-        a.mov(ARG2, E);
-
-        emit_enter_runtime<Update::eStack>();
-
-        a.mov(ARG1, c_p);
-        runtime_call<ErtsCodePtr (*)(const Process *, const Eterm *),
-                     erts_printable_return_address>();
-
-        emit_leave_runtime<Update::eStack>();
-
-        a.mov(ARG2, RET);
+        /* handle_error() finds the call through the return address on the
+         * stack. */
+        mov_imm(ARG2, 0);
         a.mov(ARG4, x86::qword_ptr(c_p, offsetof(Process, current)));
         a.jmp(labels[raise_exception_shared]);
     }

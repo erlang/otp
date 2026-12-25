@@ -632,12 +632,8 @@ nif_bif.epilogue() {
         SET_I(c_p->i);
         $DISPATCH();
     }
-    {
-        const BeamInstr *cp =
-            (const BeamInstr*)erts_printable_return_address(c_p, E);
-        ASSERT(VALID_INSTR(*cp));
-        I = handle_error(c_p, cp, reg, c_p->current);
-    }
+    /* handle_error() finds the call through the return address on the stack. */
+    I = handle_error(c_p, NULL, reg, c_p->current);
     goto post_error_handling;
 }
 

@@ -427,6 +427,10 @@ ErtsCodePtr erts_printable_return_address(const Process* p, const Eterm *E) {
             scanner += CP_SIZE + BEAM_RETURN_CALL_ACC_TRACE_FRAME_SZ;
         } else if (BeamIsReturnToTrace(return_address)) {
             scanner += CP_SIZE + BEAM_RETURN_TO_TRACE_FRAME_SZ;
+        } else if (return_address == NULL) {
+            /* Skip the fake CP pushed by the JIT when the error address is
+             * not known. */
+            scanner += CP_SIZE;
         } else {
             return return_address;
         }
@@ -443,6 +447,10 @@ ErtsCodePtr erts_printable_return_address(const Process* p, const Eterm *E) {
  * current process to terminate), the saved information may be used to
  * create a symbolic (human-readable) representation of the stack trace
  * at the point of the original exception.
+ *
+ * When a BIF or NIF fails after having been called through its export entry,
+ * the address of the call is not known. In that case, `pc` must be NULL and
+ * the call will be found through the return address on the stack.
  */
 
 ErtsCodePtr
@@ -778,10 +786,30 @@ expand_error_value(Process* c_p, Uint freason, Eterm Value) {
 }
 
 
-static void
-gather_stacktrace(Process* p, struct StackTrace* s)
+/*
+ * Adjust a continuation pointer so that it points inside the call instruction
+ * that precedes it. See save_stacktrace() for an explanation.
+ */
+static ErtsCodePtr
+adjust_return_address(ErtsCodePtr return_address)
 {
-    ErtsCodePtr prev;
+#ifdef BEAMASM
+    /* Some instructions (e.g. call) are shorter than one word, so we will need
+     * to subtract one byte from the pointer to avoid ending up before the
+     * start of the instruction. */
+    return ((char*)return_address) - 1;
+#else
+    /* Subtract one word from the pointer. */
+    return ((char*)return_address) - sizeof(UWord);
+#endif
+}
+
+/*
+ * `prev` is the unadjusted address of the most recent entry, if any.
+ */
+static void
+gather_stacktrace(Process* p, struct StackTrace* s, ErtsCodePtr prev)
+{
     Eterm *ptr;
 
     if (s->depth >= s->max_depth) {
@@ -789,7 +817,6 @@ gather_stacktrace(Process* p, struct StackTrace* s)
         return;
     }
 
-    prev = s->depth ? s->trace[s->depth - 1] : s->pc;
     ptr = p->stop;
 
     /*
@@ -814,24 +841,13 @@ gather_stacktrace(Process* p, struct StackTrace* s)
             } else if (BeamIsReturnToTrace(return_address)) {
                 ptr += CP_SIZE + BEAM_RETURN_TO_TRACE_FRAME_SZ;
             } else {
-                if (return_address != prev) {
-                    ErtsCodePtr adjusted_address;
-
+                /* A NULL address is a fake CP pushed by the JIT when the error
+                 * address is not known. */
+                if (return_address != NULL && return_address != prev) {
                     /* Record non-duplicates only */
                     prev = return_address;
-
-#ifdef BEAMASM
-                    /* Some instructions (e.g. call) are shorter than one word,
-                     * so we will need to subtract one byte from the pointer
-                     * to avoid ending up before the start of the
-                     * instruction. */
-                    adjusted_address = ((char*)return_address) - 1;
-#else
-                    /* Subtract one word from the pointer. */
-                    adjusted_address = ((char*)return_address) - sizeof(UWord);
-#endif
-
-                    s->trace[s->depth++] = adjusted_address;
+                    s->trace[s->depth++] =
+                        adjust_return_address(return_address);
                 }
 
                 ptr += CP_SIZE;
@@ -884,6 +900,13 @@ save_stacktrace(Process* c_p, ErtsCodePtr pc, Eterm* reg,
     /* Max depth (never negative), -1 as there is always a current function. */
     const int max_depth = MAX(erts_backtrace_depth - 1, 0);
     Eterm error_info = THE_NON_VALUE;
+    ErtsCodePtr prev = pc;
+
+    if (bif_mfa && pc == NULL) {
+        /* The BIF or NIF was called through its export entry. */
+        prev = erts_printable_return_address(c_p, c_p->stop);
+        pc = adjust_return_address(prev);
+    }
 
     /* Create a bignum container for the stack trace */
     sz = (offsetof(struct StackTrace, trace) + sizeof(ErtsCodePtr) * max_depth
@@ -1022,6 +1045,7 @@ save_stacktrace(Process* c_p, ErtsCodePtr pc, Eterm* reg,
 	    a = s->current->arity;
 	    args = make_arglist(c_p, reg, a);
 	    s->pc = NULL; /* Ignore pc */
+	    prev = NULL;
 	} else {
 	    s->pc = pc;
 	}
@@ -1052,7 +1076,7 @@ save_stacktrace(Process* c_p, ErtsCodePtr pc, Eterm* reg,
     }
 
     /* Save the actual stack trace */
-    gather_stacktrace(c_p, s);
+    gather_stacktrace(c_p, s, prev);
 
 #ifdef VALGRIND
     /* Make sure entire bignum is defined in case it shows up in a crash dump */
@@ -1069,7 +1093,7 @@ save_stacktrace(Process* c_p, ErtsCodePtr pc, Eterm* reg,
 void
 erts_save_stacktrace(Process* p, struct StackTrace* s)
 {
-    gather_stacktrace(p, s);
+    gather_stacktrace(p, s, s->depth ? s->trace[s->depth - 1] : s->pc);
 }
 
 /*

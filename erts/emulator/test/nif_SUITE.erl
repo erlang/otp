@@ -3515,7 +3515,24 @@ nif_exception(Config) when is_list(Config) ->
     end,
     %% this checks that a NIF can raise various terms as exceptions
     ok = nif_raise_exceptions(call_nif_exception),
+
+    %% GH-12506: When a NIF raised an exception, and the call was directly
+    %% followed by a line instruction, the call was given the wrong line.
+    3 = nif_exception_line(fun() -> nif_exception_line_1(reason) end),
+    7 = nif_exception_line(fun() -> nif_exception_line_2(1, 2) end),
     ok.
+
+nif_exception_line(Fun) ->
+    try Fun() of
+        Result -> ct:fail({unexpected_result, Result})
+    catch
+        error:_:Stk ->
+            %% The caller must only occur once.
+            [Line] = [proplists:get_value(line, Loc) ||
+                         {?MODULE, _, _, Loc} <- Stk,
+                         proplists:get_value(file, Loc) =:= "nif_line.erl"],
+            Line
+    end.
 
 nif_nan_and_inf(Config) when is_list(Config) ->
     ensure_lib_loaded(Config),
@@ -4736,3 +4753,13 @@ dynamic_resource_call(_,_,_,_) -> ?nif_stub.
 
 nif_stub_error(Line) ->
     exit({nif_not_loaded,module,?MODULE,line,Line}).
+
+-file("nif_line.erl", 1).
+nif_exception_line_1(A) ->                      %Line 2.
+    Res = call_nif_exception(A),                %Line 3.
+    Id = id(Res),                               %Line 4.
+    [Id].                                       %Line 5.
+nif_exception_line_2(A, B) ->                   %Line 6.
+    Res = call_nif_schedule(A, B),              %Line 7.
+    Id = id(Res),                               %Line 8.
+    [Id].                                       %Line 9.

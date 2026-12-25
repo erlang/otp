@@ -186,7 +186,21 @@ dirty_nif_exception(Config) when is_list(Config) ->
     end,
     %% this checks that a dirty NIF can raise various terms as
     %% exceptions
-    ok = nif_raise_exceptions(call_dirty_nif_exception).
+    ok = nif_raise_exceptions(call_dirty_nif_exception),
+
+    %% GH-12506: When a NIF raised an exception, and the call was directly
+    %% followed by a line instruction, the call was given the wrong line.
+    try
+        dirty_nif_exception_line(reason),
+        ct:fail(expected_reason)
+    catch
+        error:reason:Stk3 ->
+            [{?MODULE,call_dirty_nif_exception,[reason],_},
+             {?MODULE,dirty_nif_exception_line,1,
+              [{file,"dirty_nif_line.erl"},{line,3}]},
+             {?MODULE,dirty_nif_exception,1,_}|_] = Stk3,
+            ok
+    end.
 
 nif_raise_exceptions(NifFunc) ->
     ExcTerms = [{error, test}, "a string", <<"a binary">>,
@@ -1210,3 +1224,11 @@ set_halt_option_from_nif_cpu_bound(_Op) -> ?nif_stub.
 
 nif_stub_error(Line) ->
     exit({nif_not_loaded,module,?MODULE,line,Line}).
+
+id(I) -> I.
+
+-file("dirty_nif_line.erl", 1).
+dirty_nif_exception_line(A) ->                  %Line 2.
+    Res = call_dirty_nif_exception(A),          %Line 3.
+    Id = id(Res),                               %Line 4.
+    [Id].                                       %Line 5.
