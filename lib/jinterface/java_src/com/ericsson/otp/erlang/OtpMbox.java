@@ -572,6 +572,7 @@ public class OtpMbox {
                 } else {
                     final OtpCookedConnection conn = home.getConnection(node);
                     if (conn != null) {
+                        conn.node_link(self, to, false);
                         conn.unlink(self, to, unlink_id);
                     }
                 }
@@ -733,7 +734,9 @@ public class OtpMbox {
         final OtpErlangPid remote = m.getSenderPid();
         final String node = remote.node();
         final boolean is_local = node.equals(home.node());
-        final OtpCookedConnection conn = is_local ? null : home.getConnection(node);
+        // A link does not outlive its connection. If the connection is gone
+        // there is no reason to set up a new one here.
+        final OtpCookedConnection conn = is_local ? null : home.findConnection(node);
 
         switch (m.type()) {
         case OtpMsg.linkTag:
@@ -773,7 +776,9 @@ public class OtpMbox {
             break;
 
         case OtpMsg.exitTag:
-            if (links.removeActiveLink(self, m.getSenderPid())) {
+            if (links.removeActiveLink(self, remote)) {
+                if (conn != null)
+                    conn.node_link(self, remote, false);
                 queue.put(m);
             }
             break;
