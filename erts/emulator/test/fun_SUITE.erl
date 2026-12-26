@@ -25,6 +25,7 @@
 -export([all/0, suite/0,
          init_per_testcase/2, end_per_testcase/2,
 	 bad_apply/1,bad_fun_call/1,badarity/1,ext_badarity/1,
+         badfun_stacktrace/1,badarity_stacktrace/1,
          bad_arglist/1,
 	 equality/1,ordering/1,
 	 fun_to_port/1,t_phash/1,t_phash2/1,md5/1,
@@ -46,6 +47,7 @@ suite() ->
 
 all() ->
     [bad_apply, bad_fun_call, badarity, ext_badarity,
+     badfun_stacktrace, badarity_stacktrace,
      bad_arglist,
      equality, ordering, fun_to_port, t_phash,
      t_phash2, md5,
@@ -121,6 +123,35 @@ bad_call_fc(Fun) ->
 	    ok = io:format("~p(~p) -> ~p\n", [Fun,Args,Res]),
 	    ct:fail({bad_result,Other})
     end.
+
+%% A failed fun call should appear exactly once, followed by its caller.
+badfun_stacktrace(Config) when is_list(Config) ->
+    fun_stacktrace(not_a_fun, {badfun,not_a_fun}).
+
+badarity_stacktrace(Config) when is_list(Config) ->
+    Fun = fun() -> ok end,
+    fun_stacktrace(Fun, {badarity,{Fun,[arg]}}).
+
+fun_stacktrace(Fun, Reason) ->
+    check_fun_stacktrace(call, Fun, Reason),
+    check_fun_stacktrace(apply, Fun, Reason),
+    check_fun_stacktrace(tail_call, Fun, Reason),
+    check_fun_stacktrace(tail_apply, Fun, Reason).
+
+check_fun_stacktrace(How, Fun, Reason) ->
+    try call_fun(How, id(Fun), [arg]) of
+        Value -> ct:fail({unexpected_return,Value})
+    catch
+        error:Reason:Stack ->
+            [{?MODULE,call_fun,3,_},
+             {?MODULE,check_fun_stacktrace,3,_}|_] = Stack,
+            ok
+    end.
+
+call_fun(call, Fun, _) -> [Fun(arg)];
+call_fun(apply, Fun, Args) -> [apply(Fun, Args)];
+call_fun(tail_call, Fun, _) -> Fun(arg);
+call_fun(tail_apply, Fun, Args) -> apply(Fun, Args).
 
 % Test erlang:apply with non-proper arg-list
 bad_arglist(Config) when is_list(Config) ->

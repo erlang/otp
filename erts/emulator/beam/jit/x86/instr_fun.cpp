@@ -73,7 +73,6 @@ void BeamGlobalAssembler::emit_unloaded_fun() {
 void BeamGlobalAssembler::emit_handle_call_fun_error() {
     Label bad_arity = a.new_label(), bad_fun = a.new_label();
 
-    emit_enter_frame();
     emit_is_boxed(bad_fun, ARG4);
 
     x86::Gp fun_thing = emit_ptr_val(RET, ARG4);
@@ -369,15 +368,16 @@ void BeamModuleAssembler::emit_i_apply_fun_only() {
 x86::Gp BeamModuleAssembler::emit_call_fun(bool skip_box_test,
                                            bool skip_header_test) {
     const bool can_fail = !(skip_box_test && skip_header_test);
-    Label next = a.new_label();
+    Label next = a.new_label(), error;
 
     /* Speculatively strip the literal tag when needed. */
     x86::Gp fun_thing = emit_ptr_val(RET, ARG4);
 
     if (can_fail) {
-        /* Load the error fragment into ARG1 so that we'll land there on any
-         * error. */
-        a.mov(ARG1, ga->get_handle_call_fun_error());
+        /* Branch to the error handler while still in the caller's frame.
+         * Calling it would save a return address for the same call site
+         * that the handler passes to `raise_exception`. */
+        error = resolve_fragment(ga->get_handle_call_fun_error());
     }
 
     /* The `handle_call_fun_error` and `unloaded_fun` fragments expect current
@@ -388,10 +388,7 @@ x86::Gp BeamModuleAssembler::emit_call_fun(bool skip_box_test,
     if (skip_box_test) {
         comment("skipped box test since source is always boxed");
     } else {
-        /* As emit_is_boxed(), but explicitly sets ZF so we can rely on that
-         * for error checking in `next`. */
-        a.test(ARG4d, imm(_TAG_PRIMARY_MASK - TAG_PRIMARY_BOXED));
-        a.short_().jne(next);
+        emit_is_boxed(error, ARG4);
     }
 
     if (skip_header_test) {
@@ -401,7 +398,7 @@ x86::Gp BeamModuleAssembler::emit_call_fun(bool skip_box_test,
         ERTS_CT_ASSERT(FUN_HEADER_ARITY_OFFS == 8);
         ERTS_CT_ASSERT(FUN_HEADER_ENV_SIZE_OFFS == 16);
         a.cmp(emit_boxed_val(fun_thing, 0, sizeof(Uint16)), ARG3.r16());
-        a.short_().jne(next);
+        a.jne(error);
     }
 
     a.mov(RET, emit_boxed_val(fun_thing, offsetof(ErlFunThing, entry)));
