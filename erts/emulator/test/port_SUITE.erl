@@ -93,6 +93,7 @@
     exit_status/1,
     exit_status_multi_scheduling_block/1,
     huge_env/1,
+    kill_emulator_during_spawn/1,
     pipe_limit_env/1,
     input_only/1,
     iter_max_ports/1,
@@ -155,7 +156,7 @@
          port_exit_call_request_race/1,
          port_exit_info_request_race/1]).
 
--export([do_iter_max_ports/2, relative_cd/0]).
+-export([do_iter_max_ports/2, relative_cd/0, spawn_forever/0]).
 
 %% Internal exports.
 -export([tps/3]).
@@ -177,7 +178,8 @@ all() ->
      port_program_with_path, name1, env, huge_env, bad_env, cd,
      cd_relative, pipe_limit_env, bad_args, badarg_port_with_atom,
      exit_status, iter_max_ports, count_fds, t_exit, {group, tps}, line,
-     stderr_to_stdout, otp_3906, otp_4389, win_massive,
+     stderr_to_stdout, kill_emulator_during_spawn, otp_3906, otp_4389,
+     win_massive,
      mix_up_ports, otp_5112, otp_5119,
      exit_status_multi_scheduling_block, ports, spawn_driver,
      spawn_executable, spawn_executable_nul,
@@ -902,6 +904,57 @@ stderr_to_stdout(Config) when is_list(Config) ->
     %% See that it doesn't always happen (will generate garbage on stderr)
     port_expect(Config,[{Packet,[eof]}], 0, "-e -l10", [line,eof]),
     ok.
+
+%% Test that nothing is written to stderr when the emulator is killed
+%% while port programs are being started. The forked child then sees its
+%% pipe being closed before it has received everything from the emulator.
+kill_emulator_during_spawn(Config) when is_list(Config) ->
+    case {os:type(), os:find_executable("true")} of
+        {{win32, _}, _} ->
+            {skipped, "Uses kill and erl_child_setup"};
+        {_, false} ->
+            {skipped, "No true program found"};
+        {{unix, _}, _} ->
+            ct:timetrap({minutes, 3}),
+            Cmd = ct:get_progname() ++ " +B -noinput -pa " ++
+                filename:dirname(code:which(?MODULE)) ++
+                " -s port_SUITE spawn_forever",
+            [kill_emulator_during_spawn_1(Cmd) || _ <- lists:seq(1, 30)],
+            ok
+    end.
+
+kill_emulator_during_spawn_1(Cmd) ->
+    Port = open_port({spawn, Cmd}, [stderr_to_stdout, eof, {line, 256}]),
+    receive
+        {Port, {data, {eol, "pid " ++ OsPid}}} ->
+            timer:sleep(100 + rand:uniform(20)),
+            [] = os:cmd("kill -KILL " ++ OsPid)
+    end,
+    %% The forked children inherit stderr from the emulator, so when
+    %% we get eof all of them have terminated.
+    [] = kill_emulator_during_spawn_output(Port),
+    port_close(Port).
+
+kill_emulator_during_spawn_output(Port) ->
+    receive
+        {Port, {data, Data}} ->
+            [Data | kill_emulator_during_spawn_output(Port)];
+        {Port, eof} ->
+            []
+    end.
+
+%% Start port programs until the emulator is killed.
+spawn_forever() ->
+    True = os:find_executable("true"),
+    [spawn_link(fun() -> spawn_forever(True) end) || _ <- lists:seq(1, 10)],
+    io:format("pid ~s~n", [os:getpid()]).
+
+spawn_forever(True) ->
+    Port = open_port({spawn_executable, True}, [exit_status]),
+    receive
+        {Port, {exit_status, _}} ->
+            spawn_forever(True)
+    end.
 
 
 bad_argument(Config, ArgList) ->
