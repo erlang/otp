@@ -3877,8 +3877,6 @@ static Sint do_cmp_partly_bound(Eterm a, Eterm b, int *done)
 	while (1) {
 	    if ((j = do_cmp_partly_bound(*aa++, *bb++, done)) != 0 || *done)
 		return j;
-	    if (is_same(*aa, *bb))
-		return 0;
 	    if (is_not_list(*aa) || is_not_list(*bb))
 		return do_cmp_partly_bound(*aa, *bb, done);
 	    aa = list_val(*aa);
@@ -4012,8 +4010,11 @@ static int do_partly_bound_can_match_lesser(Eterm a, Eterm b,
 	return 0;
 
     if (not_eq_tags(a,b)) {
-	*done = 1;
-	return (CMP(a, b) < 0) ? 1 : 0;
+	/* An integer and a float can compare equal */
+	if ((i = CMP(a, b)) != 0) {
+	    *done = 1;
+	}
+	return (i < 0) ? 1 : 0;
     }
 
     /* we now know that tags are the same */
@@ -4022,8 +4023,10 @@ static int do_partly_bound_can_match_lesser(Eterm a, Eterm b,
 	aa = tuple_val(a);
 	bb = tuple_val(b);
 	/* compare the arities */
-	if (arityval(*aa) < arityval(*bb)) return 1;
-	if (arityval(*aa) > arityval(*bb)) return 0;
+	if (arityval(*aa) != arityval(*bb)) {
+	    *done = 1;
+	    return arityval(*aa) < arityval(*bb);
+	}
 	i = arityval(*aa);	/* get the arity*/
 	while (i--) {
 	    if ((j = do_partly_bound_can_match_lesser(*++aa, *++bb, 
@@ -4083,8 +4086,11 @@ static int do_partly_bound_can_match_greater(Eterm a, Eterm b,
 	return 0;
 
     if (not_eq_tags(a,b)) {
-	*done = 1;
-	return (CMP(a, b) > 0) ? 1 : 0;
+	/* An integer and a float can compare equal */
+	if ((i = CMP(a, b)) != 0) {
+	    *done = 1;
+	}
+	return (i > 0) ? 1 : 0;
     }
 
     /* we now know that tags are the same */
@@ -4093,8 +4099,10 @@ static int do_partly_bound_can_match_greater(Eterm a, Eterm b,
 	aa = tuple_val(a);
 	bb = tuple_val(b);
 	/* compare the arities */
-	if (arityval(*aa) < arityval(*bb)) return 0;
-	if (arityval(*aa) > arityval(*bb)) return 1;
+	if (arityval(*aa) != arityval(*bb)) {
+	    *done = 1;
+	    return arityval(*aa) > arityval(*bb);
+	}
 	i = arityval(*aa);	/* get the arity*/
 	while (i--) {
 	    if ((j = do_partly_bound_can_match_greater(*++aa, *++bb, 

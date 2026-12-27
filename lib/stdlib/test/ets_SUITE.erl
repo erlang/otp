@@ -67,7 +67,8 @@
 -export([ordered/1, ordered_match/1, interface_equality/1,
 	 fixtable_next/1, fixtable_iter_bag/1,
          fixtable_insert/1, rename/1, rename_unnamed/1, evil_rename/1,
-	 update_element/1, update_element_default/1, update_counter/1, evil_update_counter/1, partly_bound/1, match_heavy/1]).
+	 update_element/1, update_element_default/1, update_counter/1, evil_update_counter/1, partly_bound/1,
+         partly_bound_range/1, match_heavy/1]).
 -export([update_counter_with_default/1]).
 -export([update_counter_with_default_bad_pos/1,
 	 update_counter_with_default_bad_default/1]).
@@ -164,7 +165,7 @@ all() ->
      update_counter_with_default,
      update_counter_with_default_bad_pos,
      update_counter_with_default_bad_default,
-     partly_bound,
+     partly_bound, partly_bound_range,
      update_counter_table_growth,
      match_heavy, {group, fold}, member, t_delete_object,
      select_bound_chunk,
@@ -2207,6 +2208,67 @@ partly_bound(Config) when is_list(Config) ->
 	    make_better(),
 	    verify_etsmem(EtsMem)
     end.
+
+%% Test that select on an ordered_set finds all matching objects when
+%% the keys in the match spec are used to limit the traversal.
+partly_bound_range(Config) when is_list(Config) ->
+    repeat_for_opts(fun partly_bound_range_do/1,
+                    [ord_set_types, compressed]).
+
+partly_bound_range_do(Opts) ->
+    EtsMem = etsmem(),
+
+    %% An integer and a float that compare equal
+    partly_bound_range_check(Opts, [{1, 2}, {1.0, 1}, {1, 3}],
+                             [{1, 2}, {1.0, 1}, {1.0, 3}, {1, '_'}]),
+    partly_bound_range_check(Opts, [[1, 2], [1.0, 1], [1, 3]],
+                             [[1, 2], [1.0, 1], [1.0, 3], [1 | '_']]),
+
+    %% Nested tuples of different sizes
+    partly_bound_range_check(Opts,
+                             [{{1, 2}, 2}, {{1, 2, 3}, 1}, {{0}, 3}],
+                             [{{1, 2}, 2}, {{1, 2, 3}, 1}, {{'_'}, 3},
+                              {{1, '_'}, 2}]),
+
+    %% Stored keys with atoms that look like variables
+    [partly_bound_range_check(Opts,
+                              [{[1 | 0], 3}, {[1 | Var], 1}, {[1 | Var], 4}],
+                              [{[1 | Var], 3}, {[1 | Var], 1}, {[1 | 0], '_'}])
+     || Var <- ['_', '$1']],
+
+    verify_etsmem(EtsMem).
+
+%% Compare with a set, where the traversal is not limited to a range, for
+%% every sequence of up to three clauses.
+partly_bound_range_check(Opts, Keys, Patterns) ->
+    Objects = [{Key, I} || {I, Key} <- lists:enumerate(Keys)],
+    OrdSet = ets_new(ordered, Opts),
+    Set = ets_new(set, [set]),
+    true = ets:insert(OrdSet, Objects),
+    true = ets:insert(Set, Objects),
+    Specs = [[P] || P <- Patterns] ++
+        [[P1, P2] || P1 <- Patterns, P2 <- Patterns] ++
+        [[P1, P2, P3] || P1 <- Patterns, P2 <- Patterns, P3 <- Patterns],
+    [begin
+         MS = [{{P, '_'}, [], ['$_']} || P <- Spec],
+         CountMS = [{{P, '_'}, [], [true]} || P <- Spec],
+         Expected = lists:sort(ets:select(Set, MS)),
+         Expected = lists:sort(ets:select(OrdSet, MS)),
+         Expected = lists:sort(ets:select_reverse(OrdSet, MS)),
+         Expected = lists:sort(ets_select_chunks(ets:select(OrdSet, MS, 1))),
+         Count = length(Expected),
+         Count = ets:select_count(OrdSet, CountMS),
+         Count = ets:select_delete(OrdSet, CountMS),
+         true = ets:insert(OrdSet, Objects)
+     end || Spec <- Specs],
+    true = ets:delete(OrdSet),
+    true = ets:delete(Set),
+    ok.
+
+ets_select_chunks('$end_of_table') ->
+    [];
+ets_select_chunks({Objects, Continuation}) ->
+    Objects ++ ets_select_chunks(ets:select(Continuation)).
 
 dont_make_worse() ->
     seventyfive_percent_success(fun dont_make_worse_sub/0, 0, 0, 10).
