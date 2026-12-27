@@ -1235,10 +1235,10 @@ static BIF_RETTYPE ets_select_reverse(BIF_ALIST_3)
 	hp += 2;
 	list = CDR(pair);
     }
+    HRelease(p, hend, hp);
     if (is_not_nil(list))  {
 	goto error;
     }
-    HRelease(p, hend, hp);
     BUMP_REDS(p,CONTEXT_REDS - max_iter / 10);
     hp = HAlloc(p,3);
     BIF_RET(TUPLE2(hp, result, a3));

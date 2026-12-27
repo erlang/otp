@@ -8143,12 +8143,34 @@ types_do(Opts) ->
     ets:delete(T),
     verify_etsmem(EtsMem).
 
-%% Bad continuation with a 'got' value larger than the length of the list.
-%% Expect badarg, not SEGV.
+%% Bad continuations. Expect badarg, not a crash.
 bad_continuation(Config) when is_list(Config) ->
     T = ets:new(t, []),
     MP = ets:match_spec_compile([{'_', [], [true]}]),
-    ?assertError(badarg, ets:select({T, 0, 1, MP, [], 2})).
+
+    %% A 'got' value larger than the length of the list.
+    ?assertError(badarg, ets:select({T, 0, 1, MP, [], 2})),
+
+    %% A 'got' value too large to allocate memory for.
+    ?assertError(badarg, ets:select({T, -1, 1, MP, [x], (1 bsl 59) - 1})),
+    ets:delete(T),
+
+    %% An improper list. This used to leave uninitialized words on the heap,
+    %% which could crash a later garbage collection.
+    OrdT = ets:new(t, [ordered_set]),
+    ets:insert(OrdT, [{N} || N <- lists:seq(1, 6)]),
+    OrdC = {OrdT, 2, [], 2, MP, [x | y], 0, 1},
+    [begin
+         {_, Mon} = spawn_monitor(
+                      fun() ->
+                              [?assertError(badarg, ets:select(OrdC)) ||
+                                  _ <- lists:seq(1, N)],
+                              erlang:garbage_collect()
+                      end),
+         receive {'DOWN', Mon, _, _, Reason} -> normal = Reason end
+     end || N <- lists:seq(1, 50)],
+    ets:delete(OrdT),
+    ok.
 
 racy_rename(_Config) ->
     EtsMem = etsmem(),
