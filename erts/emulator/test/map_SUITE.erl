@@ -79,6 +79,7 @@
          t_hashmap_balance/1,
          t_erts_internal_order/1,
          t_erts_internal_hash/1,
+         t_external_ref_lengths/1,
          t_pdict/1,
          t_ets/1,
          t_dets/1,
@@ -164,6 +165,7 @@ groups() ->
        t_hashmap_balance,
        t_erts_internal_order,
        t_erts_internal_hash,
+       t_external_ref_lengths,
        t_pdict,
        t_ets,
        t_tracing,
@@ -3147,6 +3149,38 @@ t_erts_internal_order(_Config) when is_list(_Config) ->
     8  = maps:size(M1),
     1  = maps:get(0,M1),
     ok.
+
+%% External references of different lengths are equal if the additional
+%% numbers are zero, so they must be the same key.
+t_external_ref_lengths(_Config) ->
+    Large = maps:from_list([{I, I} || I <- lists:seq(1, 100)]),
+    _ = [begin
+             Refs = [external_ref(Ns ++ lists:duplicate(Zeros, 0)) ||
+                        Zeros <- lists:seq(0, 5 - length(Ns))],
+             _ = [external_ref_lengths(A, B, Large) || A <- Refs, B <- Refs]
+         end || Ns <- [[5], [5,6], [5,0,7], [5,6,7,8]]],
+
+    %% Zeros that are not at the end are significant.
+    A = external_ref([5,0,7]),
+    B = external_ref([5,7]),
+    false = A =:= B,
+    error = maps:find(B, Large#{A => 1}),
+    ok.
+
+external_ref_lengths(A, B, Large) ->
+    true = A =:= B,
+    #{B := 1} = #{A => 1},
+    #{B := 1} = Large#{A => 1},
+    true = Large#{A => 1} =:= Large#{B => 1},
+    T = ets:new(t, [set]),
+    true = ets:insert(T, {A, 1}),
+    [{_, 1}] = ets:lookup(T, B),
+    true = ets:delete(T),
+    ok.
+
+external_ref(Numbers) ->
+    binary_to_term(<<131, 90, (length(Numbers)):16, 119, 3, "a@b", 1:32,
+                     << <<N:32>> || N <- Numbers >>/binary>>).
 
 t_erts_internal_hash(_Config) when is_list(_Config) ->
     K1 = 0.0,

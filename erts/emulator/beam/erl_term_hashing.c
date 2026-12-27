@@ -2156,6 +2156,12 @@ make_internal_hash(Eterm term, erts_ihash_t salt)
                 numbers = external_thing_ref_numbers(thing);
                 ASSERT(n <= 5);
 
+                /* References of different lengths are equal if the additional
+                 * numbers are zero, so they must not affect the hash. */
+                while (n > 0 && numbers[n - 1] == 0) {
+                    n--;
+                }
+
                 IHASH_MIX_ALPHA_2F32(IHASH_TYPE_EXTERNAL_REF, n);
 
                 for (i = 0; (i + 2) <= n; i += 2) {
