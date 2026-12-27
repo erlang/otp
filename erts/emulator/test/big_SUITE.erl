@@ -464,6 +464,16 @@ system_limit(Config) when is_list(Config) ->
         true -> ok
     end,
 
+    %% The result of `band` can be one bit larger than its operands when both
+    %% are negative.
+    MinusHalfMax = -((Maxbig bsr 1) + 1),
+    ?assertError(system_limit, -Maxbig band MinusHalfMax),
+    ?assertError(system_limit, apply(erlang, id('band'), [-Maxbig,MinusHalfMax])),
+    if
+        is_integer(-Maxbig band MinusHalfMax) -> error(should_fail);
+        true -> ok
+    end,
+
     %% bnot -Maxbig should not raise an exception.
     MaxMinusOne = Maxbig - 1,
     MinusMaxbig = -Maxbig,
