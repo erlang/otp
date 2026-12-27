@@ -105,10 +105,33 @@ will_succeed(erlang, BoolOp, [_, _] = Args) when BoolOp =:= 'and';
                                                  BoolOp =:= 'or' ->
     Bool = beam_types:make_boolean(),
     succeeds_if_types(Args, [Bool, Bool]);
-will_succeed(erlang, Op, [_, _] = Args) when Op =:= 'band';
-                                             Op =:= 'bor';
-                                             Op =:= 'bxor' ->
+will_succeed(erlang, 'band', [LHS, RHS]=Args) ->
+    case succeeds_if_types(Args, [#t_integer{}, #t_integer{}]) of
+        yes ->
+            %% The result can only be larger than the arguments if both
+            %% are negative.
+            case is_non_negative(LHS) orelse is_non_negative(RHS) of
+                true -> yes;
+                false -> succeeds_if_smallish(LHS, RHS)
+            end;
+        Other ->
+            Other
+    end;
+will_succeed(erlang, 'bor', [_, _]=Args) ->
+    %% The result is never larger than the arguments.
     succeeds_if_types(Args, [#t_integer{}, #t_integer{}]);
+will_succeed(erlang, 'bxor', [LHS, RHS]=Args) ->
+    case succeeds_if_types(Args, [#t_integer{}, #t_integer{}]) of
+        yes ->
+            %% The result can only be larger than the arguments if one of
+            %% them is negative.
+            case is_non_negative(LHS) andalso is_non_negative(RHS) of
+                true -> yes;
+                false -> succeeds_if_smallish(LHS, RHS)
+            end;
+        Other ->
+            Other
+    end;
 will_succeed(erlang, bit_size, [Arg]) ->
     succeeds_if_type(Arg, #t_bs_matchable{});
 will_succeed(erlang, byte_size, [Arg]) ->
@@ -260,6 +283,11 @@ succeeds_if_type(ArgType, Required) ->
         none -> no;
         _ -> 'maybe'
     end.
+
+is_non_negative(#t_integer{elements={Min,_}}) when is_integer(Min) ->
+    Min >= 0;
+is_non_negative(_) ->
+    false.
 
 succeeds_if_smallish(#t_integer{elements={Min,Max}})
   when abs(Min) bsr 128 =:= 0, abs(Max) bsr 128 =:= 0 ->

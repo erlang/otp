@@ -1583,6 +1583,11 @@ gh_7197() ->
 
 will_succeed(_Config) ->
     b = will_succeed_1(id(ok), id(#{})),
+
+    %% `bxor` was assumed to never fail when the arguments were integers.
+    Max = erlang:system_info(max_integer),
+    system_limit = will_succeed_bxor(id(Max), id(-1)),
+    2#0110 = will_succeed_bxor(id(2#1010), id(2#1100)),
     ok.
 
 %% OTP-18576: the beam_call_types:will_succeed/3 check was incorrect for 'bsl',
@@ -1593,6 +1598,14 @@ will_succeed_1(_V0, _V1)
     a;
 will_succeed_1(_, _) ->
     b.
+
+will_succeed_bxor(A, B) when is_integer(A), is_integer(B) ->
+    try
+        A bxor B
+    catch
+        error:system_limit ->
+            system_limit
+    end.
 
 %% GH-7901: Range operations did not honor the total order of floats.
 float_confusion(_Config) ->
