@@ -1572,13 +1572,26 @@ get_fieldtype([Field|Rest],FieldName) ->
 
 
 list2name(L) ->
+    limit_name(full_name(L)).
+
+full_name(L) ->
     NewL = list2name1(L),
     lists:concat(lists:reverse(NewL)).
 
+%% The name of a deeply nested type can be too long for an atom.
+%% Replace the end of such a name with a hash of the entire name. The
+%% limit leaves room for the prefixes and suffixes that are added here
+%% and by the Erlang compiler, for example "-inlined-" and "/3-".
+limit_name(Name) when length(Name) > 225 ->
+    Hash = binary_to_list(binary:encode_hex(erlang:md5(Name), lowercase)),
+    lists:sublist(Name, 180) ++ "_" ++ Hash;
+limit_name(Name) ->
+    Name.
+
 list2name1([{ptype,H1},H2|T]) ->
-    [H1,"_",list2name([H2|T])];
+    [H1,"_",full_name([H2|T])];
 list2name1([H1,H2|T]) ->
-    [H1,"_",list2name([H2|T])];
+    [H1,"_",full_name([H2|T])];
 list2name1([{ptype,H}|_T]) ->
     [H];
 list2name1([H|_T]) ->
@@ -1594,12 +1607,12 @@ list2name1(H) ->
 
 list2rname(L) ->
     NewL = list2rname1(L),
-    lists:concat(lists:reverse(NewL)).
+    limit_name(lists:concat(lists:reverse(NewL))).
 
 list2rname1([{ptype,H1},_H2|_T]) ->
     [H1];
 list2rname1([H1,H2|T]) ->
-    [H1,"_",list2name([H2|T])];
+    [H1,"_",full_name([H2|T])];
 list2rname1([{ptype,H}|_T]) ->
     [H];
 list2rname1([H|_T]) ->

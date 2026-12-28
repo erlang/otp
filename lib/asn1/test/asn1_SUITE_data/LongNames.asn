@@ -1,0 +1,19 @@
+LongNames DEFINITIONS AUTOMATIC TAGS ::=
+
+BEGIN
+
+-- The names of the inner types are too long for an atom.
+
+T ::= SEQUENCE {
+  component-one-xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx SEQUENCE {
+    component-two-xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx SEQUENCE OF SET {
+      component-three-xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx SEQUENCE { a INTEGER },
+      other-component-three-xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx CHOICE {
+        b BOOLEAN,
+        c SEQUENCE OF SEQUENCE { d INTEGER }
+      }
+    }
+  }
+}
+
+END
