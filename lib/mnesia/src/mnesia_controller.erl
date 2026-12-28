@@ -1240,9 +1240,16 @@ handle_info(Done = #loader_done{worker_pid=WPid, table_name=Tab, reply=Reply}, S
                         State1#state{late_loader_queue=gb_trees:delete_any(Tab, LateQueue0)};
                     {_, [_|_], _} -> % still available elsewhere
                         add_loader(Tab,Worker,State1);
-                    {ram_copies, [], _} ->
+                    {ram_copies, [], ByForce} ->
                         DelState = State1#state{late_loader_queue=gb_trees:delete_any(Tab, LateQueue0)},
-                        cast({disc_load, Tab, ram_only}),
+                        case ByForce =/= true andalso has_disc_resident_copy(Tab) of
+                            true ->
+                                %% Some other node has copy on disc, wait for it
+                                %% as at startup instead of loading an empty table
+                                ignore;
+                            false ->
+                                cast({disc_load, Tab, ram_only})
+                        end,
                         DelState;
                     {_, [], true} when is_record(Worker, net_load), Reply =:= {not_loaded, none_active} ->
                         %% Network load could have been aborted by Sender node going down,
@@ -1681,6 +1688,12 @@ last_consistent_replica(Cs, Tab, Downs) ->
 	true ->
 	    {true, {Tab, initial}}
     end.
+
+has_disc_resident_copy(Tab) ->
+    Cs = val({Tab, cstruct}),
+    Cs#cstruct.disc_copies /= [] orelse
+        Cs#cstruct.disc_only_copies /= [] orelse
+        Cs#cstruct.external_copies /= [].
 
 reconfigure_tables(N, [Tab |Tail]) ->
     del_active_replica(Tab, N),

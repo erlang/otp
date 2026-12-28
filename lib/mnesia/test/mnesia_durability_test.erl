@@ -38,6 +38,7 @@
          load_when_down_from_all_other_replica_nodes/1,
          late_load_transforms_into_disc_load/1,
          late_load_leads_to_hanging/1,
+         late_load_of_ram_copy_waits_for_disc_copy/1,
          force_load_when_nobody_intents_to_load/1,
          force_load_when_someone_has_decided_to_load/1,
          force_load_when_someone_else_has_loaded/1,
@@ -126,6 +127,7 @@ groups() ->
        load_when_down_from_all_other_replica_nodes,
        late_load_transforms_into_disc_load,
        late_load_leads_to_hanging,
+       late_load_of_ram_copy_waits_for_disc_copy,
        force_load_when_nobody_intents_to_load,
        force_load_when_someone_has_decided_to_load,
        force_load_when_someone_else_has_loaded,
@@ -702,6 +704,61 @@ late_load_leads_to_hanging(Config) when is_list(Config) ->
     ?match(ok, rpc:call(Node2, mnesia, start, [])),
     ?match(ok, mnesia:wait_for_tables([Tab], timer:seconds(30))),
     ?match([{Tab, 333, 666}], mnesia:dirty_read({Tab, 333})),   
+    ?verify_mnesia([Node2, Node1], []).
+
+%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%
+
+late_load_of_ram_copy_waits_for_disc_copy(doc) ->
+    ["Same as late_load_leads_to_hanging, but for a ram_copies replica ",
+     "whose table has a disc_copies replica on another node. ",
+     "N1 holds a ram copy and N2 the only disc copy. N1 loads the table ",
+     "from N2, and N2 dies in mid copy. N1 shall not initialize an empty ",
+     "table, since N2's disc holds the data, but wait for N2 to come up ",
+     "again. Otherwise N2 loads N1's empty copy when it starts, and ",
+     "the data on N2's disc is lost."];
+
+late_load_of_ram_copy_waits_for_disc_copy(suite) -> [];
+late_load_of_ram_copy_waits_for_disc_copy(Config) when is_list(Config) ->
+    ?is_debug_compiled,
+
+    [Node1, Node2] = ?acquire_nodes(2, Config),
+
+    Tab = late_load_ram_table,
+    Def = [{attributes, [key, value]},
+           {ram_copies, [Node1]},
+           {disc_copies, [Node2]}],
+
+    ?match({atomic, ok}, mnesia:create_table(Tab, Def)),
+    ?match(ok, mnesia:dirty_write({Tab, 111, 4711})),
+    ?match(ok, mnesia:dirty_write({Tab, 222, 42})),
+
+    DebugId = {mnesia_loader, do_get_network_copy},
+    DebugFun = fun(PrevContext, EvalContext) ->
+		       ?verbose("interrupt late load,  pid ~p  #~p ~n context ~p ~n",
+			    [self(), PrevContext, EvalContext]),
+		       mnesia_test_lib:kill_mnesia([Node2]),
+		       ?verbose("interrupt late load - continues ~n",[]),
+		       ?deactivate_debug_fun(DebugId),
+		       PrevContext+1
+	       end,
+
+    ?remote_activate_debug_fun(Node1, DebugId, DebugFun, 1),
+    mnesia_test_lib:kill_mnesia([Node1]),
+    %% wait a while, so  that mnesia is really down
+    timer:sleep(timer:seconds(1)),
+
+    %% start Mnesia on node1, which loads the table from node2
+    ?match(ok, mnesia:start()),
+
+    ?match({timeout, [Tab]}, mnesia:wait_for_tables([Tab], timer:seconds(2))),
+    ?match({'EXIT', {aborted, _}}, mnesia:dirty_read({Tab, 222})),
+    %% mnesia on node1 is waiting for node2 coming up
+
+    ?match(ok, rpc:call(Node2, mnesia, start, [])),
+    ?match(ok, rpc:call(Node2, mnesia, wait_for_tables, [[Tab], timer:seconds(30)])),
+    ?match([{Tab, 222, 42}], rpc:call(Node2, mnesia, dirty_read, [{Tab, 222}])),
+    ?match(ok, mnesia:wait_for_tables([Tab], timer:seconds(30))),
+    ?match([{Tab, 222, 42}], mnesia:dirty_read({Tab, 222})),
     ?verify_mnesia([Node2, Node1], []).
 
 %%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%
