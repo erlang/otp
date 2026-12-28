@@ -313,6 +313,8 @@ handshake(#sslsocket{connection_handler = Pid} = Socket, SslOptions, Timeout) ->
     case call(Pid, {start, SslOptions, Timeout}) of
 	connected ->
 	    {ok, Socket};
+        {ok, Ext} ->
+            {ok, Socket, no_records(Ext)};
 	Error ->
 	    Error
     end.
