@@ -97,6 +97,19 @@ BEGIN
  StringExtFromX03 ::= IA5String ((FROM ("AB", ..., "CD")) ^ (SIZE (1..10, ..., 15..20)))
  StringExtFromX04 ::= IA5String (StringExtFromX00)
 
+ NumericStringRangeX00 ::= NumericString (FROM (" 01"))
+ NumericStringRangeX01 ::= NumericString (FROM (" ".."1"))
+ NumericStringRangeX02 ::= NumericString (FROM (space..one))
+ NumericStringRangeX03 ::= NumericAlias (FROM (" ".."1"))
+ NumericStringRangeX04 ::= NumericString (FROM (" ".."0" | "1"))
+ NumericAlias ::= NumericString
+
+ PrintableStringRangeX00 ::= PrintableString (FROM ("9:=?AB"))
+ PrintableStringRangeX01 ::= PrintableString (FROM ("9".."B"))
+
+ PrintableStringFullX00 ::= PrintableString (FROM ("ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789 '()+,-./:=?"))
+ PrintableStringFullX01 ::= PrintableString (FROM (" ".."z"))
+
  -- Note: None of the back-ends care about the exact values
  -- outside of the root range.
  ExtConstrainedStringX00 ::= IA5String (SIZE (1..2, ...))
@@ -108,6 +121,9 @@ BEGIN
                                         SIZE (1|2|3|4|5, ...))
  -- The following syntax is not recommended, but should work.
  ExtConstrainedStringX06 ::= IA5String (SIZE (1..2), ...)
+
+ space NumericString ::= " "
+ one NumericString ::= "1"
 
  integer4 INTEGER ::= 4
  integer11 INTEGER ::= 11

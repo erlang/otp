@@ -169,9 +169,11 @@ BS1024 ::= BIT STRING (SIZE (1024))
   Ns ::= NumericString
   NsCon ::= [70] NumericString
   NsExpCon ::= [71] EXPLICIT NumericString
+  NsRange ::= NumericString (FROM (" ".."1"))
 
   Ps ::= PrintableString
   Ps11 ::= PrintableString (FROM ("0123456789*"))
+  PsRange ::= PrintableString (FROM ("Z".."a"))
 
   Ts ::= TeletexString
 

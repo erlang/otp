@@ -3306,7 +3306,11 @@ simplify_element_set(S, HostType, {'SingleValue',V0}) ->
 simplify_element_set(S, HostType, {'ValueRange',{Lb0,Ub0}}) ->
     Lb = resolve_value(S, HostType, Lb0),
     Ub = resolve_value(S, HostType, Ub0),
-    V = make_constr_set(S, Lb, Ub),
+    V0 = make_constr_set(S, Lb, Ub),
+    V = case {Lb,Ub} of
+            {[_],[_]} -> restrict_char_range(HostType, V0);
+            {_,_} -> V0
+        end,
     simplify_element_set(S, HostType, V);
 simplify_element_set(S, HostType, {'ALL-EXCEPT',Set0}) ->
     Set = simplify_element_set(S, HostType, Set0),
@@ -3449,6 +3453,32 @@ make_constr_set(S, _, _) ->
 
 make_constr_set_val([C]) when is_integer(C) -> C;
 make_constr_set_val(Val) -> Val.
+
+%% The characters of NumericString and PrintableString are not
+%% contiguous. A range between two of them must not include the code
+%% points in the gaps.
+
+restrict_char_range(#type{def='NumericString'}, Set) ->
+    restrict_char_range_1(Set, [{range,$\s,$\s},{range,$0,$9}]);
+restrict_char_range(#type{def='PrintableString'}, Set) ->
+    restrict_char_range_1(Set, [{range,$\s,$\s},{range,$',$)},
+                                {range,$+,$:},{range,$=,$=},
+                                {range,$?,$?},{range,$A,$Z},
+                                {range,$a,$z}]);
+restrict_char_range(_, Set) ->
+    Set.
+
+restrict_char_range_1({set,[{range,Lb,Ub}]=Range}=Set, Alphabet) ->
+    case range_intersection(Range, Alphabet) of
+        [{range,Lb,_}|_]=Restricted ->
+            case lists:last(Restricted) of
+                {range,_,Ub} -> {set,Restricted};
+                _ -> Set
+            end;
+        _ ->
+            %% An endpoint is not a character of the type.
+            Set
+    end.
 
 make_constr_set_vs(Vs) ->
     {set,make_constr_set_vs_1(Vs)}.
