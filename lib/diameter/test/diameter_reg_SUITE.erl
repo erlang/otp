@@ -49,7 +49,7 @@ parallel(_Config) ->
 %% run/0
 
 run() ->
-    run([add, add_new, remove, down, terms, pids]).
+    run([add, add_new, remove, down, terms, pids, drain]).
 
 %% run/1
 
@@ -100,4 +100,33 @@ run(pids) ->
     true = ?reg:add_new(Ref),
     %% Don't match [[Ref]] since this will only necessarily be the
     %% case when the test is run in its own process.
-    [_|_] = [L || {P,L} <- ?reg:pids(), P == self()].
+    [_|_] = [L || {P,L} <- ?reg:pids(), P == self()];
+
+run(drain) ->
+    Ref = make_ref(),
+    OtherRef = make_ref(),
+    Key = {diameter_config, transport, Ref},
+    OtherKey = {diameter_config, transport, OtherRef},
+    true = ?reg:add_new(Key),
+    true = ?reg:add_new(OtherKey),
+    try
+        [{Key, _}] = ?reg:subscribe(Key, transport),
+        [{OtherKey, _}] = ?reg:subscribe(OtherKey, transport),
+        [Self] = ?reg:begin_drain(Key),
+        Self = self(),
+        [] = ?reg:subscribe(Key, transport),
+        [{OtherKey, _}] = ?reg:subscribe(OtherKey, transport),
+        ok = ?reg:notify_drain(Key),
+        receive
+            {transport, remove, {Key, Self}} ->
+                ok
+        after 1000 ->
+                error(drain_notification_timeout)
+        end,
+        ok = ?reg:end_drain(Key),
+        [{Key, _}] = ?reg:subscribe(Key, transport)
+    after
+        ok = ?reg:end_drain(Key),
+        true = ?reg:remove(Key),
+        true = ?reg:remove(OtherKey)
+    end.

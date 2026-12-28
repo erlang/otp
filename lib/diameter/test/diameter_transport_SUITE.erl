@@ -128,6 +128,7 @@ parallel(_) ->
 run() ->
     ok = diameter:start(),
     try
+        ?RUN([[fun removed/1, P] || P <- [sctp || ?HAVE_SCTP()] ++ [tcp]]),
         ?RUN([[fun run/1, {P,F}]
               || P <- [sctp || ?HAVE_SCTP()] ++ [tcp],
                  F <- [connect, accept, reconnect, callback]])
@@ -725,3 +726,34 @@ putr(Key, Val) ->
 
 getr(Key) ->
     get({?MODULE, Key}).
+
+%% ===========================================================================
+%% removed/1
+%%
+%% A listener whose transport reference has already been removed must
+%% fail to start cleanly instead of crashing on an empty registry match.
+
+removed(Prot) ->
+    ?TL("removed -> entry with"
+        "~n   Prot: ~p", [Prot]),
+    Ref = make_ref(),
+    Key = {diameter_config, transport, Ref},
+    Svc = #diameter_service{pid = self(),
+                            capabilities = #diameter_caps{
+                                              host_ip_address = [?ADDR]}},
+    Mod = list_to_atom("diameter_" ++ atom_to_list(Prot)),
+    true = diameter_reg:add_new(Key),
+    [] = diameter_reg:begin_drain(Key),
+    try
+        {error, {transport_removed, Ref}} =
+            start_accept(Prot, {accept, Ref}, Svc, [{port, 0}]),
+        [] = diameter_reg:match({Mod, listener, {Ref, '_'}})
+    after
+        ok = diameter_reg:end_drain(Key),
+        true = diameter_reg:remove(Key)
+    end,
+    RemovedRef = make_ref(),
+    {error, {transport_removed, RemovedRef}} =
+        start_accept(Prot, {accept, RemovedRef}, Svc, [{port, 0}]),
+    [] = diameter_reg:match({Mod, listener, {RemovedRef, '_'}}),
+    ok.

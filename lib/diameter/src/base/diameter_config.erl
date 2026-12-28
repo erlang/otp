@@ -795,19 +795,41 @@ remove(_, []) ->
 
 remove(SvcName, L) ->
     Refs = lists:map(fun(#transport{ref = R}) -> R end, L),
-    case stop_transport(SvcName, Refs) of
-        ok ->
-            lists:foreach(fun stop_child/1, Refs),
-            diameter_stats:flush(Refs),
-            lists:foreach(fun delete_object/1, L);
-        {error, _} = No ->
-            No
+    Gates = [{R, diameter_reg:begin_drain(?TRANSPORT_KEY(R))}
+             || R <- Refs],
+    try
+        case stop_transport(SvcName, Refs) of
+            ok ->
+                lists:foreach(fun(R) ->
+                                      diameter_reg:notify_drain(
+                                        ?TRANSPORT_KEY(R))
+                              end, Refs),
+                lists:foreach(fun({_R, Pids}) ->
+                                      diameter_lib:wait(
+                                        [monitor(process, Pid) || Pid <- Pids])
+                              end, Gates),
+                lists:foreach(fun stop_child/1, Refs),
+                diameter_stats:flush(Refs),
+                lists:foreach(fun delete_object/1, L);
+            {error, _} = No ->
+                No
+        end
+    after
+        lists:foreach(fun(R) ->
+                              diameter_reg:end_drain(
+                                ?TRANSPORT_KEY(R))
+                      end, Refs)
     end.
 
 stop_child(Ref) ->
     case diameter_reg:match(?TRANSPORT_KEY(Ref)) of
         [{_, Pid}] ->  %% tell the transport-specific child to die
-            Pid ! stop;
+            MRef = monitor(process, Pid),
+            Pid ! stop,
+            receive
+                {'DOWN', MRef, process, Pid, _} ->
+                    ok
+            end;
         [] ->          %% already removed/dead
             ok
     end.

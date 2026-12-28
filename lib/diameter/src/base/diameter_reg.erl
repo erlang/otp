@@ -34,7 +34,10 @@
          remove/1,
          match/1,
          wait/1,
-         subscribe/2]).
+         subscribe/2,
+         begin_drain/1,
+         end_drain/1,
+         notify_drain/1]).
 
 -export([start_link/0]).
 
@@ -67,13 +70,16 @@
 
 -record(state, {id = diameter_lib:now(),
                 notify = #{} :: #{pattern() => [rcvr()]},
-                monitors = sets:new() :: sets:set(pid())}).
+                monitors = sets:new() :: sets:set(pid()),
+                draining = sets:new() :: sets:set(pattern())}).
 
 %% The ?TABLE bag contains the Key -> Pid mapping, as {Key, Pid}
 %% tuples. Each pid is stored in the monitors set to ensure only one
 %% monitor for each pid: more are harmless, but unnecessary. A pattern
 %% is added to notify a result of calls to wait/1 or subscribe/2:
-%% changes to ?TABLE causes processes to be notified as required.
+%% changes to ?TABLE causes processes to be notified as required. A
+%% pattern can also be marked as draining to reject new subscribers
+%% while existing subscribers are being stopped.
 
 %% ===========================================================================
 %% # add(T)
@@ -171,6 +177,31 @@ subscribe(Pat, T) ->
     _ = match(Pat),  %% ensure match can succeed
     call({subscribe, Pat, T}).
 
+%% # begin_drain/1
+%%
+%% Prevent new subscribers for Pat and return existing subscribers.
+
+-spec begin_drain(pattern()) -> [pid()].
+
+begin_drain(Pat) ->
+    call({begin_drain, Pat}).
+
+%% # end_drain/1
+
+-spec end_drain(pattern()) -> ok.
+
+end_drain(Pat) ->
+    call({end_drain, Pat}).
+
+%% # notify_drain/1
+%%
+%% Notify current subscribers without removing the registry entry.
+
+-spec notify_drain(pattern()) -> ok.
+
+notify_drain(Pat) ->
+    call({notify_drain, Pat}).
+
 %% ===========================================================================
 
 start_link() ->
@@ -255,6 +286,20 @@ handle_call({remove, Key}, {Pid, _}, S) ->
                       ets:delete_object(?TABLE, Rec)
                   end};
 
+handle_call({begin_drain, Pat}, _,
+            #state{notify = Notify, draining = Draining} = S) ->
+    Pids = lists:usort([Pid || [Pid | _] <- maps:get(Pat, Notify, [])]),
+    {reply, Pids, S#state{draining = sets:add_element(Pat, Draining)}};
+
+handle_call({end_drain, Pat}, _, #state{draining = Draining} = S) ->
+    {reply, ok, S#state{draining = sets:del_element(Pat, Draining)}};
+
+handle_call({notify_drain, Pat}, _, S) ->
+    NS = lists:foldl(fun(Rec, Acc) -> notify(remove, Rec, Acc) end,
+                     S,
+                     match(Pat)),
+    {reply, ok, NS};
+
 handle_call({wait, Pat}, {Pid, _} = From, S) ->
     NS = add_monitor(Pid, S),
     case match(Pat) of
@@ -264,8 +309,14 @@ handle_call({wait, Pat}, {Pid, _} = From, S) ->
             {noreply, queue(Pat, From, NS)}
     end;
 
-handle_call({subscribe, Pat, T}, {Pid, _}, S) ->
-    {reply, match(Pat), queue(Pat, [Pid | T], add_monitor(Pid, S))};
+handle_call({subscribe, Pat, T}, {Pid, _},
+            #state{draining = Draining} = S) ->
+    case sets:is_element(Pat, Draining) of
+        true ->
+            {reply, [], S};
+        false ->
+            {reply, match(Pat), queue(Pat, [Pid | T], add_monitor(Pid, S))}
+    end;
 
 handle_call(state, _, S) ->
     {reply, S, S};
@@ -304,10 +355,19 @@ terminate(_Reason, _State)->
 %% # code_change/3
 %% ----------------------------------------------------------
 
-code_change(_, State, "2.1") ->
+code_change(_, {state, Id, Notify, Monitors}, "2.1") ->
+    State = #state{id = Id, notify = Notify, monitors = Monitors},
     {ok, lists:foldl(fun add_monitor/2,
                      State,
                      ets:select(?TABLE, [{{'_', '$1'}, [], ['$1']}]))};
+
+code_change(_, #state{} = State, "2.1") ->
+    {ok, lists:foldl(fun add_monitor/2,
+                     State,
+                     ets:select(?TABLE, [{{'_', '$1'}, [], ['$1']}]))};
+
+code_change(_OldVsn, {state, Id, Notify, Monitors}, _Extra) ->
+    {ok, #state{id = Id, notify = Notify, monitors = Monitors}};
 
 code_change(_OldVsn, State, _Extra) ->
     {ok, State}.
