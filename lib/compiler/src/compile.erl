@@ -1208,6 +1208,8 @@ structure is processed.
 
 format_error({obsolete_option,Ver}) ->
     io_lib:fwrite("the ~p option is no longer supported", [Ver]);
+format_error(bad_nif_on_load) ->
+    "the nif form of the on_load attribute must be nif or {nif,Name/0}";
 format_error(no_crypto) ->
     "this system is not configured with crypto support.";
 format_error(bad_crypto_key) ->
@@ -1744,6 +1746,7 @@ make_ssa_check_pass(PassFlag) ->
 
 standard_passes() ->
     [?pass(transform_module),
+     ?pass(nif_on_load),
 
      {iff,makedep_side_effect,?pass(makedep_and_output)},
      {iff,makedep,[
@@ -2463,6 +2466,85 @@ makedep_output(Code, #compile{options=Opts,ofile=Ofile}=St) ->
 expand_records(Code0, #compile{options=Opts}=St) ->
     Code = erl_expand_records:module(Code0, Opts),
     {ok,Code,St}.
+
+%% -on_load(nif) loads the NIF library from the module's app priv
+%% directory. -on_load({nif,Init/0}) calls Init/0 first, and passes its
+%% result as the load info of erlang:load_nif/2. The compiler generates
+%% the on_load function, so the erlang:load_nif/2 call is made from the
+%% module itself, as required. This runs before lint, so the generated
+%% forms are checked as usual.
+nif_on_load(Forms0, #compile{ifile=File}=St) ->
+    case nif_on_load_forms(Forms0) of
+        {ok,Forms} ->
+            {ok,Forms,St};
+        {error,Anno} ->
+            Error = {Anno,?MODULE,bad_nif_on_load},
+            {error,St#compile{errors=St#compile.errors ++ [{File,[Error]}]}}
+    end.
+
+nif_on_load_forms(Forms) ->
+    case [A || {attribute,A,on_load,{nif,Init}} <- Forms,
+               not is_fa0(Init)] of
+        [Anno|_] ->
+            {error,Anno};
+        [] ->
+            case [V || {attribute,_,on_load,V} <- Forms, is_nif_on_load(V)] of
+                [] ->
+                    {ok,Forms};
+                [_|_] ->
+                    {attribute,_,module,Mod} = lists:keyfind(module, 3, Forms),
+                    Funs = [nif_on_load_fun(A, Mod, nif_init(V)) ||
+                               {attribute,A,on_load,V} <- Forms, is_nif_on_load(V)],
+                    Forms1 = [replace_nif_on_load(F) || F <- Forms],
+                    case lists:last(Forms1) of
+                        {eof,_}=Eof ->
+                            {ok,lists:droplast(Forms1) ++ Funs ++ [Eof]};
+                        _ ->
+                            {ok,Forms1 ++ Funs}
+                    end
+            end
+    end.
+
+is_nif_on_load(nif) -> true;
+is_nif_on_load({nif,_}) -> true;
+is_nif_on_load(_) -> false.
+
+nif_init({nif,Init}) -> Init;
+nif_init(nif) -> none.
+
+is_fa0({Name,0}) when is_atom(Name) -> true;
+is_fa0(_) -> false.
+
+nif_on_load_name() -> '__nif_on_load__'.
+
+replace_nif_on_load({attribute,A,on_load,V}=F) ->
+    case is_nif_on_load(V) of
+        true -> {attribute,A,on_load,{nif_on_load_name(),0}};
+        false -> F
+    end;
+replace_nif_on_load(F) ->
+    F.
+
+%% With {nif,Init/0}, Init/0 is called first, and its result is passed
+%% as the second argument of erlang:load_nif/2.
+nif_on_load_fun(A, Mod, Init) ->
+    LoadInfo = {call,A,
+                {remote,A,{atom,A,erl_nif_archive},{atom,A,load_info}},
+                [{atom,A,Mod}]},
+    Load = fun(Args) ->
+                   {call,A,
+                    {remote,A,{atom,A,erlang},{atom,A,load_nif}},
+                    [LoadInfo, Args]}
+           end,
+    Body = case Init of
+               none ->
+                   [Load({nil,A})];
+               {Name,0} ->
+                   [{match,A,{var,A,'_NifInitArgs'},
+                     {call,A,{atom,A,Name},[]}},
+                    Load({var,A,'_NifInitArgs'})]
+           end,
+    {function,A,nif_on_load_name(),0,[{clause,A,[],[],Body}]}.
 
 legalize_vars(Code0, St) ->
     Code = map(fun(F={function,_,_,_,_}) ->

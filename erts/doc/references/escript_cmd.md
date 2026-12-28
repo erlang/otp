@@ -223,6 +223,14 @@ the `main/1` function in the module with the same name as the basename of the
 of a module that has an exported `main/1` function. For more information about
 archives and code loading, see `m:escript` and `m:code`.
 
+An archive script can also contain NIF libraries. A module in the archive that
+declares `-on_load(nif).`, or `-on_load({nif, Function}).`, loads its NIF library
+from the `priv` directory of the application in the archive. For example, module
+`my_mod` in `my_app/ebin/my_mod.beam` loads `my_app/priv/my_mod.so`. The library
+is read from the archive, so it does not need to be extracted to disk. For more
+information, see the section "Loading a NIF Library from the priv Directory" in
+the Code Loading chapter of the Erlang Reference Manual.
+
 It is often very convenient to have a header in the escript, especially on Unix
 platforms. However, the header is optional, so you directly can "execute" an
 Erlang module, Beam file, or archive file without adding any header to them. But

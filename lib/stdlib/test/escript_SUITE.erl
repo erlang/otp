@@ -21,29 +21,30 @@
 
 -module(escript_SUITE).
 -export([
-	 all/0, suite/0,groups/0,init_per_suite/1, end_per_suite/1,
-	 init_per_group/2,end_per_group/2,
-	 init_per_testcase/2,
-	 end_per_testcase/2,
-	 basic/1,
-	 errors/1,
-	 strange_name/1,
-	 emulator_flags/1,
-	 emulator_flags_no_shebang/1,
-	 two_lines/1,
-	 module_script/1,
-	 beam_script/1,
-	 archive_script/1,
-	 archive_script_file_access/1,
-	 epp/1,
-	 create_and_extract/1,
-	 foldl/1,
-	 overflow/1,
-	 verify_sections/4,
-         unicode/1,
-         bad_io_server/1,
-         bypass_unicode_conversion/1
-	]).
+    all/0, suite/0,groups/0,init_per_suite/1, end_per_suite/1,
+    init_per_group/2,end_per_group/2,
+    init_per_testcase/2,
+    end_per_testcase/2,
+    basic/1,
+    errors/1,
+    strange_name/1,
+    emulator_flags/1,
+    emulator_flags_no_shebang/1,
+    two_lines/1,
+    module_script/1,
+    beam_script/1,
+    archive_script/1,
+    archive_script_load_nif/1,
+    archive_script_file_access/1,
+    epp/1,
+    create_and_extract/1,
+    foldl/1,
+    overflow/1,
+    verify_sections/4,
+    unicode/1,
+    bad_io_server/1,
+    bypass_unicode_conversion/1
+]).
 
 -include_lib("common_test/include/ct.hrl").
 -include_lib("kernel/include/file.hrl").
@@ -52,10 +53,10 @@ suite() ->
     [{ct_hooks,[ts_install_cth]},
      {timetrap,{minutes,5}}].
 
-all() -> 
+all() ->
     [basic, errors, strange_name, emulator_flags,
      emulator_flags_no_shebang, two_lines,
-     module_script, beam_script, archive_script, epp,
+     module_script, beam_script, archive_script, archive_script_load_nif, epp,
      create_and_extract, foldl, overflow,
      archive_script_file_access, unicode, bad_io_server,
      bypass_unicode_conversion].
@@ -518,6 +519,57 @@ archive_script(Config) when is_list(Config) ->
 	   "ExitCode:0">>]),
 
     ok.
+
+%% Load a NIF whose shared object is stored in the escript archive.
+archive_script_load_nif(Config) when is_list(Config) ->
+    case supports_in_memory_nif_loading() of
+        false ->
+            {skip, "In-memory NIF loading is not supported on this platform"};
+        true ->
+            DataDir = proplists:get_value(data_dir, Config),
+            PrivDir = proplists:get_value(priv_dir, Config),
+            NifDataDir = filename:join(DataDir, "archive_script_nif"),
+            NifSource = filename:join(NifDataDir, "escript_archive_nif.erl"),
+            {ok, escript_archive_nif, BeamBin} =
+                compile:file(NifSource, [binary, report_errors]),
+            NifPaths = [Path || Path <- filelib:wildcard(
+                                           filename:join(NifDataDir,
+                                                         "escript_archive_nif.*")),
+                                  lists:member(filename:extension(Path),
+                                               [".so", ".dylib", ".dll"])],
+            case NifPaths of
+                [] ->
+                    {skip, "NIF shared object not built"};
+                [NifPath] ->
+                    {ok, NifBin} = file:read_file(NifPath),
+                    NifName = filename:basename(NifPath),
+                    Entries = [
+                        {"archive_nif_app/ebin/escript_archive_nif.beam", BeamBin},
+                        {"archive_nif_app/priv/" ++ NifName, NifBin}
+                    ],
+                    {ok, {"mem", ArchiveBin}} = zip:create("mem", Entries, [memory]),
+                    Script = filename:join(PrivDir, "archive_script_load_nif"),
+                    Flags = "-escript main escript_archive_nif",
+                    ok = escript:create(Script,
+                                        [shebang, {emu_args, Flags}, {archive, ArchiveBin}]),
+                    run(Config, PrivDir, "archive_script_load_nif",
+                        <<"loaded_from_escript_archive\nExitCode:0">>),
+                    ok
+            end
+    end.
+
+supports_in_memory_nif_loading() ->
+    case os:type() of
+        {unix, linux} -> true;
+        {unix, freebsd} -> true;
+        {unix, openbsd} -> true;
+        {unix, darwin} -> true;
+        {unix, netbsd} -> true;
+        {unix, dragonfly} -> true;
+        {unix, haiku} -> true;
+        {unix, sunos} -> true;
+        _ -> false
+    end.
 
 %% Test the correction of OTP-10071
 %% The errors identified are
