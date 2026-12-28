@@ -34,7 +34,7 @@
          incompatible_options/1, table_absolute_names/1,
          sparse_hole/1,
          streamed_extract/1, symlink_parent_dir/1,
-         streamed_extract/1, max_size/1, pax_record_length/1,
+         streamed_extract/1, max_size/1, name_encoding/1, pax_record_length/1,
          ustar_prefix_length/1]).
 
 -include_lib("common_test/include/ct.hrl").
@@ -53,7 +53,7 @@ all() ->
      apply_file_info_opts,incompatible_options, table_absolute_names,
      sparse_hole,
      streamed_extract, symlink_parent_dir,
-     max_size, pax_record_length, ustar_prefix_length].
+     max_size, name_encoding, pax_record_length, ustar_prefix_length].
 
 groups() -> 
     [].
@@ -1078,6 +1078,60 @@ unicode_create_files() ->
 	       latin1 ->
 		   []
 	   end].
+
+%% With {name_encoding,utf8} the names of extracted files and the targets
+%% of symbolic links are written in UTF-8 with both file name encodings.
+name_encoding(Config) when is_list(Config) ->
+    PrivDir = proplists:get_value(priv_dir, Config),
+    Dir = filename:join(PrivDir, ?FUNCTION_NAME),
+    ok = file:make_dir(Dir),
+    Link = filename:join(Dir, "link"),
+    TarName = filename:join(Dir, "names.tar"),
+    Files = [{"café", <<"a">>}, {"日本/語", <<"b">>}],
+    HasLink =
+        case make_symlink("café", Link) of
+            ok ->
+                ok = erl_tar:create(TarName, [{"link", Link} | Files]),
+                true;
+            {error, enotsup} ->
+                ok = erl_tar:create(TarName, Files),
+                false
+        end,
+    _ = [begin
+             {ok, Peer, Node} = ?CT_PEER([Arg]),
+             ok = rpc:call(Node, erlang, apply,
+                           [fun() ->
+                                    do_name_encoding(Dir, TarName, Arg, HasLink)
+                            end, []]),
+             peer:stop(Peer)
+         end || Arg <- ["+fnu", "+fnl"]],
+    ok.
+
+do_name_encoding(Dir, TarName, Arg, HasLink) ->
+    OutDir = filename:join(Dir, Arg),
+    ok = erl_tar:extract(TarName, [{cwd, OutDir}, {name_encoding, utf8}]),
+    Bytes = fun(Name) when is_binary(Name) ->
+                    Name;
+               (Name) ->
+                    unicode:characters_to_binary(Name, unicode,
+                                                 file:native_name_encoding())
+            end,
+    {ok, Names} = file:list_dir_all(OutDir),
+    Cafe = <<"café"/utf8>>,
+    Japan = <<"日本"/utf8>>,
+    [Cafe, Japan] = lists:sort([Bytes(Name) || Name <- Names]) -- [<<"link">>],
+    Out = Bytes(OutDir),
+    {ok, <<"a">>} = file:read_file(<<Out/binary, "/", Cafe/binary>>),
+    {ok, [File]} = file:list_dir_all(<<Out/binary, "/", Japan/binary>>),
+    <<"語"/utf8>> = Bytes(File),
+    case HasLink of
+        true ->
+            {ok, Target} = file:read_link_all(<<Out/binary, "/link">>),
+            Cafe = Bytes(Target);
+        false ->
+            ok
+    end,
+    ok.
 
 leading_slash(Config) ->
     PrivDir = proplists:get_value(priv_dir, Config),
