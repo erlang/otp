@@ -34,6 +34,9 @@
          consistency_after_restart_2_disc/1,
          consistency_after_restart_2_disc_only/1,
          overlapping_replica_loads/1,
+         overlapping_replica_loads_before_ack/1,
+         join_during_replica_load/1,
+         stale_copy_sender/1,
          consistency_after_dump_tables_1_ram/1,
          consistency_after_dump_tables_2_ram/1,
          consistency_after_add_replica_2_ram/1,
@@ -123,7 +126,10 @@ groups() ->
        consistency_after_restart_2_ram,
        consistency_after_restart_2_disc,
        consistency_after_restart_2_disc_only,
-       overlapping_replica_loads]},
+       overlapping_replica_loads,
+       overlapping_replica_loads_before_ack,
+       join_during_replica_load,
+       stale_copy_sender]},
      {consistency_after_dump_tables, [],
       [consistency_after_dump_tables_1_ram,
        consistency_after_dump_tables_2_ram]},
@@ -394,37 +400,118 @@ consistency_after_restart(ReplicaType, NodeConfig, Config) ->
 
 overlapping_replica_loads(suite) -> [];
 overlapping_replica_loads(Config) when is_list(Config) ->
+    overlapping_replica_loads(before_announce, Config).
+
+overlapping_replica_loads_before_ack(suite) -> [];
+overlapping_replica_loads_before_ack(Config) when is_list(Config) ->
+    overlapping_replica_loads(before_ack, Config).
+
+join_during_replica_load(suite) -> [];
+join_during_replica_load(Config) when is_list(Config) ->
+    overlapping_replica_loads(before_block, Config).
+
+stale_copy_sender(suite) -> [];
+stale_copy_sender(Config) when is_list(Config) ->
+    overlapping_replica_loads(stale_sender, Config).
+
+overlapping_replica_loads(Stage, Config) ->
     ?is_debug_compiled,
     [A, B, C] = Nodes = ?acquire_nodes(3, Config),
     Tab = ?FUNCTION_NAME,
     ?match({atomic, ok}, mnesia:create_table(Tab, [{ram_copies, Nodes}])),
+    ?match(ok, mnesia:dirty_write({Tab, counter, 0})),
     mnesia_test_lib:stop_mnesia([A]),
     ?match(ok, mnesia:set_master_nodes(Tab, [B])),
     Parent = self(),
-    Id = {mnesia_loader, before_announce},
-    Pause = fun(_, T) when T =:= Tab ->
-                    Parent ! {copied, self()},
+    Block = {mnesia_controller, before_block},
+    Ack = {mnesia_loader, before_ack},
+    Announce = {mnesia_loader, before_announce},
+    Wait = {mnesia_controller, waiting_for_replica},
+    Pause = fun(Id, T) when T =:= Tab; T =:= {Tab, A} ->
+                    Parent ! {Id, self()},
                     receive resume -> ok after 30000 -> timeout end
             end,
-    ?activate_debug_fun(Id, Pause, ok),
+    ?activate_debug_fun(Announce, Pause, Announce),
+    ?activate_debug_fun(Wait, fun(_, T) -> Parent ! {waiting, T}, ok end, ok),
+    case Stage of
+        before_ack -> ?activate_debug_fun(Ack, Pause, Ack);
+        before_announce -> ok;
+        _ ->
+            mnesia_test_lib:stop_mnesia([C]),
+            ?remote_activate_debug_fun(B, Block, Pause, Block)
+    end,
     try
         ?match(ok, mnesia:start()),
-        Loader = receive {copied, Pid} -> Pid after 10000 -> error(copy_timeout) end,
+        case Stage of
+            before_announce ->
+                Loader = paused_copy(Announce),
+                mnesia_test_lib:stop_mnesia([C]),
+                ?match(ok, rpc:call(C, mnesia, start, []));
+            stale_sender ->
+                Sender = paused_copy(Block),
+                ?remote_deactivate_debug_fun(B, Block),
+                mnesia_test_lib:stop_mnesia([A]),
+                ?match(ok, mnesia:start()),
+                Loader = paused_copy(Announce),
+                Ref = monitor(process, Sender),
+                Sender ! resume,
+                receive {'DOWN', Ref, process, Sender, _} -> ok
+                after 5000 -> error(stale_sender_alive)
+                end,
+                ?match(true, is_list(mnesia:table_info(Tab, where_to_commit))),
+                ?match(ok, rpc:call(C, mnesia, start, []));
+            _ ->
+                Copy = case Stage of
+                           before_block -> paused_copy(Block);
+                           before_ack ->
+                               Pid = paused_copy(Ack),
+                               mnesia_test_lib:stop_mnesia([C]),
+                               Pid
+                       end,
+                ?match(ok, rpc:call(C, mnesia, start, [])),
+                receive {waiting, Tab} -> ok after 5000 -> error(no_waiter) end,
+                ?match(nowhere, rpc:call(C, mnesia, table_info, [Tab, where_to_read])),
+                ?match([A], Nodes -- rpc:call(C, mnesia, table_info, [Tab, where_to_write])),
+                Write = fun() -> mnesia:write({Tab, during, copy}) end,
+                Req = erpc:send_request(C, mnesia, sync_dirty, [Write]),
+                %% Use the synchronous protocol so the increment can be issued
+                %% before C has a local read target.
+                Op = {{Tab, queued_counter}, {Tab, 1}, update_counter},
+                Incr = erpc:send_request(C, mnesia_tm, dirty, [sync_dirty, Op]),
+                try
+                    ?match(no_response, erpc:wait_response(Req, 100)),
+                    ?match(no_response, erpc:wait_response(Incr, 100))
+                after
+                    Copy ! resume
+                end,
+                Loader = paused_copy(Announce),
+                ?match(ok, erpc:receive_response(Req, 5000)),
+                ?match(1, erpc:receive_response(Incr, 5000)),
+                lists:foreach(
+                  fun(N) ->
+                          ?match([{Tab, during, copy}], rpc:call(N, ets, lookup, [Tab, during])),
+                          ?match([{Tab, queued_counter, 1}],
+                                 rpc:call(N, ets, lookup, [Tab, queued_counter]))
+                  end, Nodes)
+        end,
         try
-            %% B registered A on C, but A cannot yet announce a readable copy.
-            ?match([], Nodes -- rpc:call(C, mnesia, table_info, [Tab, active_replicas])),
-            mnesia_test_lib:stop_mnesia([C]),
-            ?match(ok, rpc:call(C, mnesia, start, [])),
             ?match(ok, rpc:call(C, mnesia, wait_for_tables, [[Tab], 5000])),
             ?match(nowhere, mnesia:table_info(Tab, where_to_read)),
             ?match([], Nodes -- mnesia:table_info(Tab, active_replicas)),
+            ?match([], Nodes -- rpc:call(C, mnesia, table_info, [Tab, where_to_write])),
+            ?match(1, rpc:call(C, mnesia, dirty_update_counter, [Tab, counter, 1])),
+            %% Simulate an older peer that needs the final announcement.
+            ?match(ignore, rpc:call(C, mnesia_controller, unannounce_add_table_copy, [Tab, A])),
             ?match([A], Nodes -- rpc:call(C, mnesia, table_info, [Tab, active_replicas]))
         after
             Loader ! resume
         end,
         ?match(ok, mnesia:wait_for_tables([Tab], 5000))
     after
-        ?deactivate_debug_fun(Id)
+        ?deactivate_debug_fun(Ack),
+        ?deactivate_debug_fun(Announce),
+        ?deactivate_debug_fun(Wait),
+        ?remote_deactivate_debug_fun(B, Block)
     end,
     wait_for_replica(C, Tab, A, 500),
     ?match(ok, rpc:call(C, mnesia, sync_dirty, [fun() -> mnesia:write({Tab, k, v}) end])),
@@ -434,9 +521,13 @@ overlapping_replica_loads(Config) when is_list(Config) ->
               ?match([], Nodes -- rpc:call(N, mnesia, table_info, [Tab, where_to_write])),
               Commit = rpc:call(N, mnesia, table_info, [Tab, where_to_commit]),
               ?match([], Nodes -- [Peer || {Peer, _} <- Commit]),
+              ?match([{Tab, counter, 1}], rpc:call(N, ets, lookup, [Tab, counter])),
               ?match([{Tab, k, v}], rpc:call(N, ets, lookup, [Tab, k]))
       end, Nodes),
     ?verify_mnesia(Nodes, []).
+
+paused_copy(Id) ->
+    receive {Id, Pid} -> Pid after 10000 -> error({copy_timeout, Id}) end.
 
 wait_for_replica(Node, Tab, Replica, Attempts) when Attempts > 0 ->
     case lists:member(Replica, rpc:call(Node, mnesia, table_info, [Tab, active_replicas])) of
