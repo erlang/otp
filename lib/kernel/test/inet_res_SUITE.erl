@@ -39,7 +39,8 @@
          servfail_retry_timeout_default/1, servfail_retry_timeout_1000/1,
          label_compression_limit/1, update/1,
          tsig_client/1, tsig_server/1, tsig_baderror/1,
-         mdns_encode_decode/1, bad_decode/1, bad_decode_2/1
+         mdns_encode_decode/1, bad_decode/1, bad_decode_2/1,
+         bailiwick_inject/1
         ]).
 -export([
 	 gethostbyaddr/0, gethostbyaddr/1,
@@ -84,6 +85,7 @@ all() ->
      label_compression_limit, update,
      tsig_client, tsig_server, tsig_baderror,
      mdns_encode_decode, bad_decode, bad_decode_2,
+     bailiwick_inject,
      gethostbyaddr, gethostbyaddr_v6, gethostbyname,
      gethostbyname_v6, getaddr, getaddr_v6, ipv4_to_ipv6,
      host_and_addr].
@@ -455,6 +457,49 @@ ns_internal(#{rcode := Rcode} = ServerSpec, Req) ->
 
 
 %% %%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%
+%% Verify that answer RRs for names outside the CNAME chain from the
+%% queried name are not cached (bailiwick filtering, RFC 5452).
+%%
+%% A proxy nameserver relays the queries to the real nameserver, but
+%% injects an answer RR for an unrelated name, 'poison.otptest', into
+%% each reply.  The lookups must still succeed and the queried names
+%% must be cached, but the injected RR for the unrelated name must
+%% not enter the cache.
+bailiwick_inject(Config) when is_list(Config) ->
+    ?P("begin"),
+    NS = ns(Config),
+    PSpec = proxy_start(bailiwick_inject, NS),
+    ProxyNS = proxy_ns(PSpec),
+    Options = [{nameservers, [ProxyNS]}],
+    %%
+    Name = "ns.otptest",
+    CName = "cname.resolve.otptest",
+    Poison = "poison.otptest",
+    %%
+    %% Plain name
+    ?P("resolve ~p", [Name]),
+    {ok, HEnt} = inet_res:getbyname(Name, a, Options, infinity),
+    [{127,0,0,253},{127,0,0,254}] =
+	lists:sort(HEnt#hostent.h_addr_list),
+    %%
+    %% CNAME chain; both the followed name and the canonical
+    %% name must be cached, but not the injected RR
+    ?P("resolve ~p", [CName]),
+    {ok, HEntC} = inet_res:getbyname(CName, a, Options, infinity),
+    [{127,0,0,28}] = HEntC#hostent.h_addr_list,
+    %%
+    %% The injected RR must not be in the cache
+    CRRs = [RR || #dns_rr{bm = BM} = RR <- ets:tab2list(inet_cache),
+		 string:prefix(BM, Poison) =/= false],
+    ?P("poison cache entries: ~p", [CRRs]),
+    [] = CRRs,
+    %%
+    proxy_wait(PSpec),
+    ?P("end"),
+    ok.
+
+
+%% %%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%
 %% Behaviour modifying nameserver proxy
 
 proxy_start(TC, {NS,P}) ->
@@ -532,6 +577,31 @@ proxy__last_ms_answer(Socket, IP, Port, BadReply, Reply, N) ->
     ok = gen_udp:send(Socket, IP, Port, BadReply),
     receive after 1 -> ok end,
     proxy__last_ms_answer(Socket, IP, Port, BadReply, Reply, N-1).
+
+proxy(bailiwick_inject, Outbound, NS, P, Inbound) ->
+    receive
+	{udp,Inbound,SrcIP,SrcPort,Data} ->
+	    ok = gen_udp:send(Outbound, NS, P, Data),
+	    receive
+		{udp,Outbound,NS,P,Reply} ->
+		    {ok,Msg} = inet_dns:decode(Reply),
+		    Anlist = inet_dns:msg(Msg, anlist),
+		    %%
+		    %% Inject an answer RR for an unrelated name to
+		    %% provoke an attempt to cache poison a name that
+		    %% was never queried
+		    Poison = inet_dns:make_rr(
+			       [{domain, "poison.otptest"},
+				{class, in},
+				{type, a},
+				{ttl, 30},
+				{data, {127,0,0,66}}]),
+		    Msg1 = inet_dns:make_msg(
+			     Msg, anlist, [Poison | Anlist]),
+		    PoisonReply = inet_dns:encode(Msg1),
+		    ok = gen_udp:send(Inbound, SrcIP, SrcPort, PoisonReply)
+	    end
+    end.
 
 proxy_wait({proxy,Pid,_,_}) ->
     Mref = erlang:monitor(process, Pid),

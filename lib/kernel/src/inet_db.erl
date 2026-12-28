@@ -704,7 +704,8 @@ res_hostent_by_domain(Domain, Type, Rec) ->
         {error, _} = Error ->
             Error;
         {D, Addrs, Aliases} ->
-            res_cache_answer(RRs),
+            res_cache_answer(
+              res_filter_bailiwick(Domain, Aliases, D, RRs)),
             {ok, make_hostent(D, Addrs, Aliases, Type)}
     end.
 
@@ -743,6 +744,19 @@ res_filter_rrs(Type, RRs) ->
            class = in,
            type = T} = RR <- RRs,
         T =:= Type orelse T =:= ?S_CNAME].
+
+%%% Filter out answer RRs for names outside the bailiwick of the
+%%% resolution, that is names other than the queried one, the
+%%% names of a followed CNAME chain, and the canonical name.
+%%% This prevents caching RRs for names that were never queried,
+%%% which a nameserver reply can include in the answer section
+%%% (RFC 5452 section 5.1, bailiwick checking).
+res_filter_bailiwick(Queried, Aliases, Canonical, RRs) ->
+    Bailiwick =
+        [tolower(stripdot(Queried)), tolower(Canonical) |
+         [tolower(A) || A <- Aliases]],
+    [RR || #dns_rr{domain = Domain} = RR <- RRs,
+           lists:member(tolower(Domain), Bailiwick)].
 
 res_lookup_fun(RRs) ->
     fun (LcDomain, Type) ->
@@ -812,7 +826,8 @@ res_gethostbyaddr(Domain, IP, Rec) ->
         {_D, Domains, _Aliases} ->
             case ent_gethostbyaddr(Domains, IP) of
                 {ok, _HEnt} = Result ->
-                    res_cache_answer(RRs),
+                    res_cache_answer(
+                      res_filter_bailiwick(Domain, _Aliases, _D, RRs)),
                     Result;
                 {error, _} = Error ->
                     Error
