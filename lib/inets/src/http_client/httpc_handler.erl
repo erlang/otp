@@ -521,11 +521,15 @@ do_handle_info({Proto, _Socket, Data},
 		    true ->
 			Length - byte_size(Body)
 		end,
-	    
-	    NewState = next_body_chunk(State, Code),
-	    NewMFA   = {Module, whole_body, [NewBody, NewLength]}, 
-	    {noreply, NewState#state{mfa     = NewMFA,
-				     request = NewRequest}};
+            case body_fits(NewBody, NewLength, State#state.max_body_size) of
+                true ->
+                    NewState = next_body_chunk(State, Code),
+                    NewMFA   = {Module, whole_body, [NewBody, NewLength]},
+                    {noreply, NewState#state{mfa     = NewMFA,
+                                             request = NewRequest}};
+                false ->
+                    {stop, normal, body_too_big(Request, State)}
+            end;
         {Module, decode_size,
              [TotalChunk, HexList, AccHeaderSize,
               {MaxBodySize, BodySoFar, AccLength, MaxHeaderSize}]}
@@ -1011,7 +1015,7 @@ handle_http_body(Body, #state{headers       = #http_response_h{'transfer-encodin
         Enc when Enc =:= "identity"; Enc =:= undefined ->
             Length =
                 list_to_integer(Headers#http_response_h.'content-length'),
-            case ((Length =< MaxBodySize) orelse (MaxBodySize =:= nolimit)) of
+            case body_fits(Body, Length, MaxBodySize) of
                 true ->
                     case httpc_response:whole_body(Body, Length) of
                         {ok, Body} ->
@@ -1024,12 +1028,7 @@ handle_http_body(Body, #state{headers       = #http_response_h{'transfer-encodin
 			    {noreply, NewState#state{mfa = MFA}}
 		    end;
                 false ->
-		    NewState = 
-			answer_request(Request,
-				       httpc_response:error(Request, 
-							    body_too_big),
-				       State),
-                    {stop, normal, NewState}
+                    {stop, normal, body_too_big(Request, State)}
             end;
         Encoding when is_list(Encoding) ->
             NewState = answer_request(Request,
@@ -1792,3 +1791,15 @@ clobber_and_retry(#state{session = #session{id = Id,
         _ ->
             maybe_retry_queue(KeepAlive, State)
     end.
+
+%% A body that ends when the server closes the connection (Length -1)
+%% has no length to check up front, so check what has been read so far.
+body_fits(_Body, _Length, nolimit) ->
+    true;
+body_fits(Body, Length, MaxBodySize) when Length < 0 ->
+    byte_size(Body) =< MaxBodySize;
+body_fits(_Body, Length, MaxBodySize) ->
+    Length =< MaxBodySize.
+
+body_too_big(Request, State) ->
+    answer_request(Request, httpc_response:error(Request, body_too_big), State).

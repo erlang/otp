@@ -167,6 +167,7 @@ send({Module, Function, Args}, Msg) ->
 %%% Internal functions
 %%%========================================================================
 parse_version(<<>>, Version, MaxHeaderSize, Result, Relaxed) ->
+    check_status_line_size(Version, MaxHeaderSize),
     {?MODULE, parse_version, [Version, MaxHeaderSize,Result, Relaxed]};
 parse_version(<<?SP, Rest/binary>>, Version, 
 	      MaxHeaderSize, Result, Relaxed) ->
@@ -183,6 +184,7 @@ parse_version(<<Octet, Rest/binary>>, Version,
     parse_version(Rest, [Octet | Version], MaxHeaderSize,Result, Relaxed).
 
 parse_status_code(<<>>, StatusCodeStr, MaxHeaderSize, Result, Relaxed) -> 
+    check_status_line_size(StatusCodeStr, MaxHeaderSize),
     {?MODULE, parse_status_code, 
      [StatusCodeStr, MaxHeaderSize, Result, Relaxed]};
 
@@ -217,6 +219,7 @@ parse_status_code(<<Octet, Rest/binary>>, StatusCodeStr,
 		      Relaxed).
 
 parse_reason_phrase(<<>>, Phrase, MaxHeaderSize, Result, Relaxed) ->
+    check_status_line_size(Phrase, MaxHeaderSize),
     {?MODULE, parse_reason_phrase, 
      [<<>>, Phrase, MaxHeaderSize, Result, Relaxed]};
 
@@ -263,6 +266,19 @@ parse_reason_phrase(<<Octet, Rest/binary>>, Phrase, MaxHeaderSize, Result,
 		    Relaxed) ->
     parse_reason_phrase(Rest, [Octet | Phrase], MaxHeaderSize, 
 			Result, Relaxed).
+
+%% The status line counts against max_header_size like the headers after
+%% it. It is checked when the data so far is used up, so at most one more
+%% packet is kept before the limit is enforced.
+check_status_line_size(Acc, MaxHeaderSize) when is_integer(MaxHeaderSize) ->
+    case length(Acc) > MaxHeaderSize of
+        true ->
+            throw({error, {header_too_long, {max, MaxHeaderSize}}});
+        false ->
+            ok
+    end;
+check_status_line_size(_Acc, _MaxHeaderSize) ->
+    ok.
 
 parse_headers(<<>>, Header, Headers, MaxHeaderSize, CurrentSize, Result, Relaxed) ->
     {?MODULE, parse_headers, [<<>>, Header, Headers, MaxHeaderSize, CurrentSize, Result,
