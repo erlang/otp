@@ -50,6 +50,11 @@ following syntax:
   ...
   {kernel_load_completed},
   {progress, loaded},
+  {concurrent, Name},
+  {path, [Dir1,"$ROOT/Dir",...]},
+  {primLoad, [Mod1, Mod2, ...]},
+  ...
+  {endconcurrent, Name},
   {kernelProcess, Name, {Mod, Func, Args}},
   ...
   {apply, {Mod, Func, Args}},
@@ -96,6 +101,64 @@ following syntax:
   `{primLoad,[Mod]}` commands interpreted after this command are ignored, and
   these modules are loaded on demand. In embedded mode, `kernel_load_completed`
   is ignored, and all modules are loaded during system start.
+
+- **`{concurrent, Name}` ... `{endconcurrent}` or `{endconcurrent, Name}`** -
+  Marks a block of `{path, [Dir]}` and `{primLoad, [Mod]}` commands whose
+  modules can be loaded concurrently. `Name` is any term and identifies the
+  block in error messages and in `-init_debug` output.
+
+  Without the concurrent block, each `{primLoad, [Mod,...]}` command loads its
+  modules in parallel, but waits for them to finish before the next command
+  (e.g., `{prin_load, [Mod,...]}`) starts. Inside a concurrent block, the
+  modules of all `{primLoad, [Mod,...]}` commands are fetched and prepared
+  together and loaded in one step at the end of the block. Each module is still
+  searched for in the load path that was in effect for its own `{primLoad,
+  [Mod]}` command.
+
+  Larger blocks make start-up faster, but increase the peak memory use during
+  start-up, because all modules in a block are kept in memory until the block is
+  loaded. Several blocks of similar total `.beam` size usually give a good
+  balance between start-up time and memory use.
+
+  A concurrent block is only used when all of the following are true. Otherwise
+  it is ignored, and its commands are evaluated as if the block was not there:
+
+  - the system runs in embedded mode;
+  - the `efile` loader is used;
+  - at least schedulers online + sched.online/2 schedulers are available;
+  - the system is not running with small memory (a 32-bit emulator with one
+    scheduler, or a debug-compiled emulator).
+
+  The structure of the concurrent blocks is checked before the script is
+  evaluated. The system terminates with `{'invalid concurrent block in
+  bootfile', Reason}` if:
+
+  - a block appears before `{kernel_load_completed}`;
+  - a block is opened inside another block;
+  - a block is not closed, or contains a command other than `{path, [Dir]}` or
+    `{primLoad, [Mod]}`;
+  - `{endconcurrent, Name}` does not match the `Name` of the open block;
+  - `{endconcurrent}` or `{endconcurrent, Name}` appears outside a block.
+
+  Example:
+
+  ```erlang
+  {kernel_load_completed},
+  {progress, kernel_load_completed},
+  {concurrent, base},
+  {path, ["$ROOT/lib/kernel-11.0.5/ebin"]},
+  {primLoad, [code, code_server, ...]},
+  {path, ["$ROOT/lib/stdlib-8.1.3/ebin"]},
+  {primLoad, [array, base64, ...]},
+  {endconcurrent, base},
+  ...
+  ```
+
+  > #### Note {: .info }
+  >
+  > Boot scripts that contain `{concurrent, Name}` blocks cannot be used with
+  > older versions of `m:init`, which terminate with
+  > `{'unexpected command in bootfile', ...}`.
 
 - **`{kernelProcess, Name, {Mod, Func, Args}}`** - Starts the "kernel process"
   `Name` by evaluating [`apply(Mod, Func, Args)`](`apply/3`). The start function
