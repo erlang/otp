@@ -1063,17 +1063,17 @@ value(_, Original, Skip, Acc, Stack, Decode) ->
 true(<<"rue", Rest/bits>>, Original, Skip, Acc, Stack, Decode) ->
     continue(Rest, Original, Skip+4, Acc, Stack, Decode, true);
 true(_Rest, Original, Skip, Acc, Stack, Decode) ->
-    unexpected(Original, Skip, Acc, Stack, Decode, 1, 3, value).
+    unexpected_literal(<<"rue">>, Original, Skip, Acc, Stack, Decode, 1).
 
 false(<<"alse", Rest/bits>>, Original, Skip, Acc, Stack, Decode) ->
     continue(Rest, Original, Skip+5, Acc, Stack, Decode, false);
 false(_Rest, Original, Skip, Acc, Stack, Decode) ->
-    unexpected(Original, Skip, Acc, Stack, Decode, 1, 4, value).
+    unexpected_literal(<<"alse">>, Original, Skip, Acc, Stack, Decode, 1).
 
 null(<<"ull", Rest/bits>>, Original, Skip, Acc, Stack, Decode) ->
     continue(Rest, Original, Skip+4, Acc, Stack, Decode, Decode#decode.null);
 null(_Rest, Original, Skip, Acc, Stack, Decode) ->
-    unexpected(Original, Skip, Acc, Stack, Decode, 1, 3, value).
+    unexpected_literal(<<"ull">>, Original, Skip, Acc, Stack, Decode, 1).
 
 number_minus(<<$0, Rest/bits>>, Original, Skip, Acc, Stack, Decode) ->
     number_zero(Rest, Original, Skip, Acc, Stack, Decode, 2);
@@ -1471,6 +1471,15 @@ unexpected(Original, Skip, Acc, Stack, Decode, Pos, Len, FuncData) ->
             {continue, {Rest, Acc, Stack, Decode, FuncData}};
         false ->
             invalid_byte(Original, Skip+Pos)
+    end.
+
+%% Literal is the part of true, false or null that is expected at Skip + Pos.
+unexpected_literal(<<Byte, Literal/binary>>, Original, Skip, Acc, Stack, Decode, Pos) ->
+    case Original of
+        <<_:(Skip + Pos)/binary, Byte, _/bits>> ->
+            unexpected_literal(Literal, Original, Skip, Acc, Stack, Decode, Pos + 1);
+        _ ->
+            unexpected(Original, Skip, Acc, Stack, Decode, Pos, 0, value)
     end.
 
 -spec unexpected_sequence(binary(), non_neg_integer()) -> no_return().

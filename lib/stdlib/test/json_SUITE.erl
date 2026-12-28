@@ -688,7 +688,35 @@ test_format_fun(_Config) ->
 test_decode_atoms(_Config) ->
     ?assertEqual(true, decode(<<"true">>)),
     ?assertEqual(false, decode(<<"false">>)),
-    ?assertEqual(null, decode(<<"null">>)).
+    ?assertEqual(null, decode(<<"null">>)),
+
+    %% The input ends inside the literal
+    [?assertError(unexpected_end, decode(binary:part(Literal, 0, Size))) ||
+        Literal <- [<<"true">>, <<"false">>, <<"null">>],
+        Size <- lists:seq(1, byte_size(Literal) - 1)],
+
+    %% The first byte that differs is the invalid one, however many bytes
+    %% follow it
+    [begin
+         Bin = <<"[", (binary:part(Literal, 0, Size))/binary, Rest/binary>>,
+         ?assertError({invalid_byte, Byte}, decode(Bin)),
+         ?assertEqual(1 + Size, decode_error_position(Bin))
+     end ||
+        Literal <- [<<"true">>, <<"false">>, <<"null">>],
+        Size <- lists:seq(1, byte_size(Literal) - 1),
+        Rest <- [<<"]">>, <<"x">>, <<", 1, 2, 3]">>],
+        <<Byte, _/binary>> <- [Rest]],
+    ok.
+
+decode_error_position(Bin) ->
+    try json:decode(Bin) of
+        Result -> ct:fail({unexpected_result, Result})
+    catch
+        error:_:Stack ->
+            [{json, _, _, Info} | _] = Stack,
+            #{cause := #{position := Position}} = proplists:get_value(error_info, Info),
+            Position
+    end.
 
 test_decode_numbers(_Config) ->
     ?assertError(unexpected_end, decode(<<"-">>)),
