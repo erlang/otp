@@ -1379,12 +1379,15 @@ enif_select_x(ErlNifEnv* env,
                 erts_io_clear_nif_select(fd, state);
                 /* Clear the marker in scheduler data so that the scheduler
                  * does not detect the flag is this FD is again triggered very
-                 * soon.
+                 * soon. A thread created by a NIF library has no scheduler
+                 * data.
                  */
-                for (int i = 0; i < sizeof(esdp->nif_select_fds) / sizeof(ErtsSysFdType); i++) {
-                    if (esdp->nif_select_fds[i] == fd) {
-                        DEBUG_PRINT("%d: Clear in sched %d's state", esdp->nif_select_fds[i], esdp->no);
-                        esdp->nif_select_fds[i] = ERTS_SYS_FD_INVALID;
+                if (esdp) {
+                    for (int i = 0; i < sizeof(esdp->nif_select_fds) / sizeof(ErtsSysFdType); i++) {
+                        if (esdp->nif_select_fds[i] == fd) {
+                            DEBUG_PRINT("%d: Clear in sched %d's state", esdp->nif_select_fds[i], esdp->no);
+                            esdp->nif_select_fds[i] = ERTS_SYS_FD_INVALID;
+                        }
                     }
                 }
             }
