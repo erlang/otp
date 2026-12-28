@@ -2049,6 +2049,8 @@ macro_arg([{'->',_}|_]=Toks, [fun_end|E], Arg) ->
     %% This is the `->` inside a fun definition such as:
     %%   fun() -> ok end.
     macro_arg(Toks, ['end'|E], Arg);
+macro_arg([{Rb,Lrb}|Toks], [fun_end,Rb|E], Arg) ->
+    macro_arg(Toks, E, [{Rb,Lrb}|Arg]);
 macro_arg([{Rb,_Lrb}=T|Toks], [fun_end|E], Arg) ->
     case Rb of
         Eb when Eb =:= ','; Eb =:= ')'  ->
