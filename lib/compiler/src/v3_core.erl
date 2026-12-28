@@ -2634,24 +2634,35 @@ append_tail_segment(Segs, St0) ->
 %%  in the skip clause that will continue the iteration when
 %%  the accumulator pattern didn't match.
 
-skip_segments([#ibitstr{val=#c_var{},type=#c_literal{val=float}}=B|Rest], St, Acc) ->
-    skip_segments(Rest, St, [B#ibitstr{type=#c_literal{val=integer}}|Acc]);
-skip_segments([#ibitstr{type=#c_literal{val=float}}=B|Rest], St0, Acc) ->
+skip_segments(Segs, St, Acc) ->
+    skip_segments(Segs, St, Acc, ordsets:new()).
+
+skip_segments([#ibitstr{val=#c_var{},type=#c_literal{val=float}}=B|Rest], St, Acc, Seen) ->
+    skip_segments([B#ibitstr{type=#c_literal{val=integer}}|Rest], St, Acc, Seen);
+skip_segments([#ibitstr{type=#c_literal{val=float}}=B|Rest], St0, Acc, Seen) ->
     %% If the binary pattern has the form X:Y/float, the generated skip
     %% clause is _:Y/integer, so that we skip as long as Y is valid.
     {Var,St1} = new_var(St0),
     B1 = B#ibitstr{val=Var,type=#c_literal{val=integer}},
-    skip_segments(Rest, St1, [B1|Acc]);
-skip_segments([#ibitstr{val=#c_var{}}=B|Rest], St, Acc) ->
-    %% We must keep the names of existing variables to ensure that
-    %% patterns such as <<Size,X:Size>> will work.
-    skip_segments(Rest, St, [B|Acc]);
-skip_segments([B|Rest], St0, Acc) ->
+    skip_segments(Rest, St1, [B1|Acc], Seen);
+skip_segments([#ibitstr{val=#c_var{name=V}}=B|Rest], St0, Acc, Seen) ->
+    case is_element(V, Seen) andalso V =/= '_' of
+        true ->
+            %% Replace repeated variable with a new variable, so
+            %% binary pattern like <<A, A, X:A>> becomes <<A, _1, X:A>>.
+            {Var,St1} = new_var(St0),
+            skip_segments(Rest, St1, [B#ibitstr{val=Var}|Acc], Seen);
+        false ->
+            %% We must keep the names of existing variables to ensure that
+            %% patterns such as <<Size,X:Size>> will work.
+            skip_segments(Rest, St0, [B|Acc], add_element(V, Seen))
+    end;
+skip_segments([B|Rest], St0, Acc, Seen) ->
     %% Replace literal or expression with a variable (whose value will
     %% be ignored).
     {Var,St1} = new_var(St0),
-    skip_segments(Rest, St1, [B#ibitstr{val=Var}|Acc]);
-skip_segments([], St, Acc) ->
+    skip_segments(Rest, St1, [B#ibitstr{val=Var}|Acc], Seen);
+skip_segments([], St, Acc, _Seen) ->
     {reverse(Acc),St}.
 
 lc_guard_tests([], St) -> {[],St};

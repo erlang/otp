@@ -31,7 +31,8 @@
 	 extended_bit_aligned/1,mixed/1,filters/1,trim_coverage/1,
 	 nomatch/1,sizes/1,general_expressions/1,
          no_generator/1,zero_pattern/1,multiple_segments/1,
-         grab_bag/1, strict_generators/1, float_skip/1]).
+         grab_bag/1, strict_generators/1, float_skip/1,
+         gh_12197/1]).
 
 -include_lib("common_test/include/ct.hrl").
 
@@ -42,7 +43,8 @@ all() ->
      extended_bit_aligned, mixed, filters, trim_coverage,
      nomatch, sizes, general_expressions,
      no_generator, zero_pattern, multiple_segments,
-     grab_bag, strict_generators, float_skip].
+     grab_bag, strict_generators, float_skip,
+     gh_12197].
 
 groups() ->
     [].
@@ -689,6 +691,14 @@ strict_generators(_Config) ->
     ?assertError({badmatch,<<9,2>>}, [Y || <<X, Y:X>> <:= <<8,1,9,2>>]),
 
     ok.
+
+gh_12197(_Config) ->
+    [1,3] = gh_12197_1(id(<<8,8,1,8,9,2,8,8,3>>)),
+    [1] = gh_12197_1(id(<<8,8,1,8,16,0,2,8,8,3>>)),
+    [1,3] = gh_12197_1(id(<<8,8,1,16,8,0,2,8,8,3>>)).
+
+gh_12197_1(B) ->
+    [X || <<A, A, X:A>> <= B].
 
 cs_init() ->
     erts_debug:set_internal_state(available_internal_state, true),
