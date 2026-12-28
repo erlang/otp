@@ -91,8 +91,11 @@ gen_encode_sequence(Gen, Typename, #type{}=D) ->
 	    #'SET'{tablecinf=TCI,components=CL} -> 
 		{'SET',TCI,CL}
 	end,
+    %% An extension addition group can be absent, even if it has
+    %% mandatory components.
+    {OptCompList,Groups} = optional_groups(CompList0),
     %% filter away extensionAdditiongroup markers
-    CompList = filter_complist(CompList0),
+    CompList = filter_complist(OptCompList),
     Ext = extensible(CompList),
     CompList1 = case CompList of
 		    {Rl1,El,Rl2} -> Rl1 ++ El ++ Rl2;
@@ -101,6 +104,7 @@ gen_encode_sequence(Gen, Typename, #type{}=D) ->
 		end,
 
     enc_match_input(Gen, ValName, CompList1),
+    _ = [enc_check_group(Gen, CompList1, G) || G <- Groups],
 
     EncObj =
 	case TableConsInfo of
@@ -197,6 +201,61 @@ enc_match_input(#gen{pack=map}, ValName, CompList) ->
         end,
     emit(lists:join(",\n", [F(E) || E <- Os0]++[[]])).
 
+%% Make all components in the extension addition groups optional, and
+%% return a list of the original components of each group.
+optional_groups({Root,Ext0}) ->
+    {Ext,Groups} = optional_groups_1(Ext0),
+    {{Root,Ext},Groups};
+optional_groups({Root1,Ext0,Root2}) ->
+    {Ext,Groups} = optional_groups_1(Ext0),
+    {{Root1,Ext,Root2},Groups};
+optional_groups(CompList) ->
+    {CompList,[]}.
+
+optional_groups_1([#'ExtensionAdditionGroup'{}|T0]) ->
+    {Group,['ExtensionAdditionGroupEnd'|T1]} =
+        lists:splitwith(fun(C) -> is_record(C, 'ComponentType') end, T0),
+    {T,Groups} = optional_groups_1(T1),
+    {optional_ext(Group) ++ T,[Group|Groups]};
+optional_groups_1([H|T0]) ->
+    {T,Groups} = optional_groups_1(T0),
+    {[H|T],Groups};
+optional_groups_1([]) ->
+    {[],[]}.
+
+%% Generate code that fails if some components of an extension addition
+%% group are present, but not all of the mandatory ones. DEFAULT
+%% components are ignored, because the decoder sets them even if the
+%% group is absent.
+enc_check_group(Gen, CompList, Group) ->
+    Mandatory = [N || #'ComponentType'{name=N,prop=mandatory} <- Group],
+    Optional = [N || #'ComponentType'{name=N,prop='OPTIONAL'} <- Group],
+    case {Mandatory,Optional} of
+        {[],_} ->
+            ok;
+        {[_],[]} ->
+            ok;
+        {_,_} ->
+            Missing = case Gen of
+                          #gen{pack=record} -> asn1_NOVALUE;
+                          #gen{pack=map} -> ?MISSING_IN_MAP
+                      end,
+            Vars = #{Name => lists:concat(["Cindex",Pos]) ||
+                       {Pos,#'ComponentType'{name=Name}} <-
+                           lists:enumerate(CompList)},
+            Test = fun(Names, Op) ->
+                           lists:join(", ", [[map_get(N, Vars),Op,Missing] ||
+                                                N <- Names])
+                   end,
+            emit(["if",nl,
+                  "  ",Test(Mandatory, " =/= ")," -> ok;",nl,
+                  "  ",Test(Mandatory ++ Optional, " =:= ")," -> ok;",nl,
+                  "  true -> exit({error,{asn1,"
+                  "{incomplete_extension_addition_group,",
+                  {asis,Mandatory},"}}})",nl,
+                  "end,",nl])
+    end.
+
 gen_decode_sequence(Gen, Typename, #type{}=D) ->
     asn1ct_name:start(),
     asn1ct_name:new(tag),
@@ -207,8 +266,8 @@ gen_decode_sequence(Gen, Typename, #type{}=D) ->
     Ext = extensible(CList),
     {CompList,CompList2} = 
 	case CList of
-	    {Rl1,El,Rl2} -> {Rl1 ++ El ++ Rl2, CList};
-	    {Rl,El}  -> {Rl ++ El, Rl ++ El};
+	    {Rl1,El,Rl2} -> {Rl1 ++ optional_ext(El) ++ Rl2, CList};
+	    {Rl,El}  -> {Rl ++ optional_ext(El), Rl ++ optional_ext(El)};
 	    _ -> {CList, CList}
 	end,
 
@@ -299,6 +358,16 @@ gen_decode_sequence(Gen, Typename, #type{}=D) ->
             gen_dec_pack(Gen, RecordName, Typename, CompList),
             emit([".",nl])
     end.
+
+%% An extension addition is absent if the value was encoded by an
+%% earlier version of the specification.
+optional_ext(ExtList) ->
+    [case C of
+         #'ComponentType'{prop=mandatory} ->
+             C#'ComponentType'{prop='OPTIONAL'};
+         _ ->
+             C
+     end || C <- ExtList].
 
 gen_dec_pack(Gen, RecordName, Typename, CompList) ->
     case Typename of
@@ -412,13 +481,9 @@ gen_decode_set(Gen, Typename, #type{}=D) ->
     %% filter away extensionAdditiongroup markers
     TCompList = filter_complist(TCompList0),
     Ext = extensible(TCompList),
-    ToOptional = fun(mandatory) ->
-			 'OPTIONAL';
-		    (X) -> X
-		 end,
     CompList = case TCompList of
-		   {Rl1,El,Rl2} -> Rl1 ++ [X#'ComponentType'{prop=ToOptional(Y)}||X = #'ComponentType'{prop=Y}<-El] ++ Rl2;
-		   {Rl,El} -> Rl ++ El;
+		   {Rl1,El,Rl2} -> Rl1 ++ optional_ext(El) ++ Rl2;
+		   {Rl,El} -> Rl ++ optional_ext(El);
 		   _ -> TCompList
 	       end,
 
