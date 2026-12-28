@@ -92,6 +92,7 @@
     eof/1,
     exit_status/1,
     exit_status_multi_scheduling_block/1,
+    fd_reopen_after_close/1,
     huge_env/1,
     pipe_limit_env/1,
     input_only/1,
@@ -155,7 +156,7 @@
          port_exit_call_request_race/1,
          port_exit_info_request_race/1]).
 
--export([do_iter_max_ports/2, relative_cd/0]).
+-export([do_iter_max_ports/2, relative_cd/0, fd_reopen_after_close_child/0]).
 
 %% Internal exports.
 -export([tps/3]).
@@ -181,7 +182,7 @@ all() ->
      mix_up_ports, otp_5112, otp_5119,
      exit_status_multi_scheduling_block, ports, spawn_driver,
      spawn_executable, spawn_executable_nul,
-     close_deaf_port, unregister_name,
+     close_deaf_port, fd_reopen_after_close, unregister_name,
      port_setget_data,
      parallelism_option,
      mon_port_invalid_type,
@@ -2585,6 +2586,55 @@ close_deaf_port_1(N, Cmd) ->
         _:eagain ->
             {comment, "Could not spawn more than " ++ integer_to_list(N) ++ " OS processes."}
     end.
+
+%% Close an {fd,0,1} port while it still has output queued, then open
+%% {fd,0,1} again and write to it. On Windows the second port reuses the
+%% driver data of the first one. The child must deliver both packets and
+%% exit, instead of hanging in halt/1 on the first port that never
+%% finished closing (GH-11950).
+fd_reopen_after_close(Config) when is_list(Config) ->
+    Program = ct:get_progname(),
+    Dir = filename:dirname(code:which(?MODULE)),
+    Cmd = Program ++ " -pz " ++ Dir ++ " -noshell -s " ++ ?MODULE_STRING
+        ++ " fd_reopen_after_close_child",
+    lists:foreach(fun(_) -> fd_reopen_after_close_1(Cmd) end,
+                  lists:seq(1, 5)).
+
+fd_reopen_after_close_1(Cmd) ->
+    Port = open_port({spawn, Cmd}, [binary, exit_status]),
+    {os_pid, OsPid} = erlang:port_info(Port, os_pid),
+    case fd_reopen_after_close_collect(Port, <<>>) of
+        {0, <<0,0,0,1,$x,0,0,0,1,$y>>} ->
+            ok;
+        {timeout, Data} ->
+            _ = case os:type() of
+                    {win32, _} ->
+                        os:cmd("taskkill /F /PID " ++ integer_to_list(OsPid));
+                    _ ->
+                        os:cmd("kill -9 " ++ integer_to_list(OsPid))
+                end,
+            ct:fail({child_hung, Data});
+        Other ->
+            ct:fail(Other)
+    end.
+
+fd_reopen_after_close_collect(Port, Acc) ->
+    receive
+        {Port, {data, Data}} ->
+            fd_reopen_after_close_collect(Port, <<Acc/binary, Data/binary>>);
+        {Port, {exit_status, Status}} ->
+            {Status, Acc}
+    after 10000 ->
+            {timeout, Acc}
+    end.
+
+fd_reopen_after_close_child() ->
+    P = open_port({fd,0,1}, [binary, {packet,4}]),
+    true = port_command(P, <<"x">>),
+    true = port_close(P),
+    Q = open_port({fd,0,1}, [binary, {packet,4}]),
+    true = port_command(Q, <<"y">>),
+    halt(0).
 
 %% Test undocumented port_set_data/2 and port_get_data/1
 %% Hammer from multiple processes a while
