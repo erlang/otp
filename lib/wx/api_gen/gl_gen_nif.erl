@@ -28,6 +28,9 @@
 %%%-------------------------------------------------------------------
 
 -module(gl_gen_nif).
+
+%% The generated-file markers below are split so that this module is not
+%% itself seen as generated.
 -export([gen/2]).
 
 -include("gl_gen.hrl").
@@ -47,7 +50,7 @@ gen(GLFuncs, GLUFuncs) ->
     %% Marshal funcs
     open_write("../c_src/gen/glu_nif.cpp"),
     c_copyright(),
-    w("/***** This file is generated do not edit ****/~n~n", []),
+    w("/***** This file is @" "generated do not edit ****/~n~n", []),
     w("#include <stdio.h>~n", []),
     w("#include <string.h>~n", []),
     w("extern \"C\" {~n", []),
@@ -59,7 +62,7 @@ gen(GLFuncs, GLUFuncs) ->
 
     open_write("../c_src/gen/gl_nif.cpp"),
     c_copyright(),
-    w("/***** This file is generated do not edit ****/~n~n", []),
+    w("/***** This file is @" "generated do not edit ****/~n~n", []),
     w("#include <stdio.h>~n", []),
     w("#include <string.h>~n", []),
     w("#include <vector>~n", []),
@@ -650,7 +653,7 @@ prepare_ret(_) ->
 gen_defines(GLFuncs,GLUFuncs) ->
     open_write("../c_src/gen/gl_fdefs.h"),
     c_copyright(),
-    w("/***** This file is generated do not edit ****/~n~n", []),
+    w("/***** This file is @" "generated do not edit ****/~n~n", []),
     w("#ifdef WX_DEF_EXTS~n", []),
     w("# define WXE_EXTERN~n", []),
     w("#else~n# define WXE_EXTERN extern~n", []),
@@ -712,7 +715,7 @@ fdef_types(As) ->
 gen_init(GLFuncs, GLUFuncs) ->
     open_write("../c_src/gen/gl_finit.h"),
     c_copyright(),
-    w("/***** This file is generated do not edit ****/~n~n", []),
+    w("/***** This file is @" "generated do not edit ****/~n~n", []),
     w("gl_fns_t gl_fns[] =\n"
       "{\n", []),
     w("  {5000, \"init_opengl\", NULL, NULL, &ecb_init_opengl},~n ",[]),

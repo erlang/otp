@@ -198,20 +198,23 @@ xmerl_b64Bin.erl: xmerl_b64Bin.yrl
 xmerl_xsd_re_parse.erl:	xmerl_xsd_re_parse.yrl
 	$(yecc_verbose)$(ERLC)  -o  $(ESRC) $(DETERMINISM_FLAG) $<
 
+# The marker is split so that this Makefile is not itself seen as generated.
+SAX_PARSER_GEN = (awk '{ print } /%CopyrightEnd%/ && !done { print "%% @" "generated from $(word 1,$^) and $(word 2,$^). DO NOT EDIT."; done = 1 }' $<; cat $(word 2,$^)) >$@
+
 xmerl_sax_parser_list.erl: xmerl_sax_parser_list.erlsrc xmerl_sax_parser_base.erlsrc
-	$(gen_verbose)cat xmerl_sax_parser_list.erlsrc xmerl_sax_parser_base.erlsrc >$@
+	$(gen_verbose)$(SAX_PARSER_GEN)
 
 xmerl_sax_parser_latin1.erl: xmerl_sax_parser_latin1.erlsrc xmerl_sax_parser_base.erlsrc
-	$(gen_verbose)cat xmerl_sax_parser_latin1.erlsrc xmerl_sax_parser_base.erlsrc >$@
+	$(gen_verbose)$(SAX_PARSER_GEN)
 
 xmerl_sax_parser_utf8.erl: xmerl_sax_parser_utf8.erlsrc xmerl_sax_parser_base.erlsrc
-	$(gen_verbose)cat xmerl_sax_parser_utf8.erlsrc xmerl_sax_parser_base.erlsrc >$@
+	$(gen_verbose)$(SAX_PARSER_GEN)
 
 xmerl_sax_parser_utf16be.erl: xmerl_sax_parser_utf16be.erlsrc xmerl_sax_parser_base.erlsrc
-	$(gen_verbose)cat xmerl_sax_parser_utf16be.erlsrc xmerl_sax_parser_base.erlsrc >$@
+	$(gen_verbose)$(SAX_PARSER_GEN)
 
 xmerl_sax_parser_utf16le.erl: xmerl_sax_parser_utf16le.erlsrc xmerl_sax_parser_base.erlsrc
-	$(gen_verbose)cat xmerl_sax_parser_utf16le.erlsrc xmerl_sax_parser_base.erlsrc >$@
+	$(gen_verbose)$(SAX_PARSER_GEN)
 
 $(EBIN)/%.beam:	%.erl
 	$(V_ERLC)  $(ERL_COMPILE_FLAGS) -o $(EBIN) $<

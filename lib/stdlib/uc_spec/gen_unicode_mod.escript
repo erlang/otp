@@ -271,9 +271,10 @@ gen_file(Fd, Data, ExclData, Props, WideCs, UpdateTests) ->
     ok.
 
 gen_header(Fd) ->
-    io:put_chars(Fd,"""
+    %% The marker is split so that this script is not itself seen as generated.
+    io:format(Fd,"""
 %%
-%% this file is generated do not modify
+%% this file is ~ts do not modify
 %% see ../uc_spec/gen_unicode_mod.escript
 
 -module(unicode_util).
@@ -328,7 +329,7 @@ gen_header(Fd) ->
 -define(IS_HANGUL(CP), is_integer(CP, 16#AC00, 16#D7A3)).
 
 
-"""),
+""", ["@" "generated"]),
    ok.
 
 gen_static(Fd) ->
