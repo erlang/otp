@@ -1745,6 +1745,168 @@ Returns `true` on success, or `false` if `iovec_term` not an iovec.
 
 Available since OTP 20.1
 
+## enif_inspect_bigint()
+
+```c
+int enif_inspect_bigint(
+        ErlNifEnv* env,
+        ERL_NIF_TERM term,
+        int* sign,
+        unsigned char* buffer,
+        size_t buffer_size);
+```
+
+Inspects an Erlang integer term and extracts its sign and binary representation (big-endian).
+
+**Parameters:**
+- `term` - Erlang integer term (small or big)
+- `sign` - Pointer to sign output: `-1` for negative, `0` for zero, `1` for positive
+- `buffer` - Caller-provided buffer to store bigint bytes
+- `buffer_size` - Available space in buffer (must be > 0)
+
+**Returns:**
+- `0` - `term` is not an integer
+- `> 0` - Number of bytes in bigint representation:
+  - If `<= buffer_size`: success, bytes written to buffer
+  - If `> buffer_size`: buffer too small, caller must reallocate with returned size
+
+**Notes:**
+- Bytes are in big-endian format (most significant byte first)
+- Thread-safe; uses caller-provided buffer (no temporary buffers)
+- Always returns actual size needed, allowing two-phase allocation if necessary
+
+**Example:**
+```c
+int sign;
+unsigned char buffer[256];
+
+int bytes = enif_inspect_bigint(env, argv[0], &sign, buffer, sizeof(buffer));
+
+if (bytes == 0) {
+    /* Not an integer */
+    return enif_make_badarg(env);
+} else if (bytes <= sizeof(buffer)) {
+    /* Success, buffer contains 'bytes' bytes */
+    process_bigint(sign, buffer, bytes);
+} else {
+    /* Buffer too small, need 'bytes' bytes */
+    unsigned char* larger_buffer = enif_alloc(bytes);
+    if (larger_buffer != NULL) {
+        enif_inspect_bigint(env, argv[0], &sign, larger_buffer, bytes);
+        process_bigint(sign, larger_buffer, bytes);
+        enif_free(larger_buffer);
+    }
+}
+```
+
+Available since OTP 31.0
+
+## enif_get_bigint_binary()
+
+```c
+int enif_get_bigint_binary(
+        ErlNifEnv* env,
+        ERL_NIF_TERM term,
+        int* sign,
+        ErlNifBinary* bin);
+```
+
+Allocates a binary and copies the bigint value into it.
+
+**Parameters:**
+- `term` - Erlang integer term
+- `sign` - Pointer to sign output
+- `bin` - Pointer to binary structure for allocated data
+
+**Returns:**
+`1` on success, `0` if memory allocation fails or `term` is not an integer.
+
+**Notes:**
+- Allocates a new binary; caller must release with [`enif_release_binary`](erl_nif.md#enif_release_binary)
+- Bytes are in big-endian format
+- Useful when you need persistent storage of the bigint bytes
+
+**Example:**
+```c
+int sign;
+ErlNifBinary bin;
+
+if (enif_get_bigint_binary(env, argv[0], &sign, &bin)) {
+    /* Use bin.data for persistent storage */
+    write_bigint_to_file(bin.data, bin.size);
+    enif_release_binary(&bin);
+}
+```
+
+Available since OTP 31.0
+
+## enif_make_bigint_binary()
+
+```c
+ERL_NIF_TERM enif_make_bigint_binary(
+        ErlNifEnv* env,
+        int sign,
+        const ErlNifBinary* bin);
+```
+
+Creates an Erlang bigint term from a binary representation.
+
+**Parameters:**
+- `sign` - Integer sign: `-1` for negative, `0` for zero, `1` for positive
+- `bin` - Binary containing bigint bytes in big-endian format
+
+**Returns:**
+Erlang bigint term on success, or `enif_make_badarg(env)` if conversion fails 
+(e.g., bigint too large for current phase support).
+
+**Notes:**
+- Bytes must be in big-endian format (most significant byte first)
+- Phase 1: Supports bigints up to ~64-bit
+- Canonical representation: leading zeros are removed
+- Zero is represented as sign=0 with any binary size (internally optimized)
+
+**Example:**
+```c
+unsigned char bytes[] = {0x01, 0x00, 0x00};
+ErlNifBinary bin = {.data = bytes, .size = 3};
+ERL_NIF_TERM result = enif_make_bigint_binary(env, 1, &bin);
+```
+
+Available since OTP 31.0
+
+## enif_make_bigint_bytes()
+
+```c
+ERL_NIF_TERM enif_make_bigint_bytes(
+        ErlNifEnv* env,
+        int sign,
+        const unsigned char* bytes,
+        size_t num_bytes);
+```
+
+Creates an Erlang bigint term from a byte array.
+
+**Parameters:**
+- `sign` - Integer sign
+- `bytes` - Byte array in big-endian format
+- `num_bytes` - Length of byte array
+
+**Returns:**
+Erlang bigint term on success, or `enif_make_badarg(env)` on failure.
+
+**Notes:**
+- Convenience wrapper around `enif_make_bigint_binary()`
+- Useful when you have raw byte data without an `ErlNifBinary` structure
+- Bytes must be in big-endian format
+
+**Example:**
+```c
+unsigned char bytes[] = {0xFF, 0xFE, 0xFD};
+ERL_NIF_TERM result = enif_make_bigint_bytes(env, -1, bytes, 3);
+```
+
+Available since OTP 31.0
+
 ## enif_ioq_create()
 
 ```c

@@ -229,6 +229,11 @@ ERL_NIF_API_FUNC_DECL(size_t,enif_term_size,(ERL_NIF_TERM term));
 ERL_NIF_API_FUNC_DECL(int, enif_get_atom_cache_index, (ErlNifEnv *env, ERL_NIF_TERM atom, unsigned *index));
 ERL_NIF_API_FUNC_DECL(unsigned, enif_max_atom_cache_index, (void));
 
+ERL_NIF_API_FUNC_DECL(int,enif_inspect_bigint,(ErlNifEnv* env, ERL_NIF_TERM term, int* sign, unsigned char* buffer, size_t buffer_size));
+ERL_NIF_API_FUNC_DECL(int,enif_get_bigint_binary,(ErlNifEnv* env, ERL_NIF_TERM term, int* sign, ErlNifBinary* bin));
+ERL_NIF_API_FUNC_DECL(ERL_NIF_TERM,enif_make_bigint_binary,(ErlNifEnv* env, int sign, const ErlNifBinary* bin));
+ERL_NIF_API_FUNC_DECL(ERL_NIF_TERM,enif_make_bigint_bytes,(ErlNifEnv* env, int sign, const unsigned char* bytes, size_t num_bytes));
+
 /*
 ** ADD NEW ENTRIES HERE (before this comment) !!!
 */
@@ -425,6 +430,10 @@ ERL_NIF_API_FUNC_DECL(unsigned, enif_max_atom_cache_index, (void));
 #  define enif_term_size ERL_NIF_API_FUNC_MACRO(enif_term_size)
 #  define enif_get_atom_cache_index ERL_NIF_API_FUNC_MACRO(enif_get_atom_cache_index)
 #  define enif_max_atom_cache_index ERL_NIF_API_FUNC_MACRO(enif_max_atom_cache_index)
+#  define enif_inspect_bigint ERL_NIF_API_FUNC_MACRO(enif_inspect_bigint)
+#  define enif_get_bigint_binary ERL_NIF_API_FUNC_MACRO(enif_get_bigint_binary)
+#  define enif_make_bigint_binary ERL_NIF_API_FUNC_MACRO(enif_make_bigint_binary)
+#  define enif_make_bigint_bytes ERL_NIF_API_FUNC_MACRO(enif_make_bigint_bytes)
 /*
 ** ADD NEW ENTRIES HERE (before this comment)
 */

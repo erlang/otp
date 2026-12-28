@@ -395,6 +395,11 @@ Some of the available `configure` options are:
     Default is `yes`, which equates to a number of standard locations. If
     `no`, then no runtime library paths will be used. Anything else should be
     a comma or colon separated list of paths.
+*   `--with-simd-bigint=level` - Enable SIMD optimizations for bigint NIF functions.
+    Default is `auto`, which auto-detects the platform (AVX2 on x86-64, NEON on ARM).
+    Valid values are `avx2` (Intel/AMD with AVX2), `sse2` (older x86), `neon` (ARM),
+    or `none` (disable SIMD, scalar only). SIMD provides 2-4x faster bigint operations
+    on cryptographic algorithms. Requires compiler support for the selected instruction set.
 *   `--with-libatomic_ops=PATH` - Use the `libatomic_ops` library for atomic
     memory accesses. If `configure` should inform you about no native atomic
     implementation available, you typically want to try using the
