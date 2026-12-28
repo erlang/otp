@@ -137,8 +137,9 @@ handle_call({accept, _}, _, #state{close = true} = State) ->
 handle_call({accept, Accepter}, From, #state{active_n = N,
                                              first = true,
 					     accepters = Accepters,
-					     listener = Socket} = State0) ->
-    next_datagram(Socket, N),
+					     listener = Socket,
+                                             transport = TransportInfo} = State0) ->
+    next_datagram(Socket, N, TransportInfo),
     State = State0#state{first = false,
                          accepters = queue:in({Accepter, From}, Accepters)},
     {noreply, State};
@@ -220,8 +221,8 @@ handle_info({Transport, Socket, IP, InPortNo, _} = Msg, #state{listener = Socket
 handle_info({PassiveTag, Socket},
             #state{active_n = N,
                    listener = Socket,
-                   transport = {_, _, _, _, PassiveTag}} = State) ->
-    next_datagram(Socket, N),
+                   transport = {_, _, _, _, PassiveTag} = TransportInfo} = State) ->
+    next_datagram(Socket, N, TransportInfo),
     {noreply, State}; 
 %% UDP socket does not have a connection and should not receive an econnreset
 %% This does however happens on some windows versions. Just ignoring it
@@ -334,8 +335,8 @@ dispatch({Pid, Queue0}, Client, Msg, #state{dtls_msq_queues = MsgQueues} = State
                             kv_update(Client, {Pid, queue:in(Msg, Queue)}, MsgQueues)}
     end.
 
-next_datagram(Socket, N) ->
-    inet:setopts(Socket, [{active, N}]).
+next_datagram(Socket, N, {Transport, _, _, _, _}) ->
+    set_socket_opts(Socket, [{active, N}], Transport).
 
 handle_active_once(Client, Pid, #state{dtls_msq_queues = MsgQueues} = State0) ->
     {Key, Queue0} = case kv_lookup(Client, MsgQueues) of
@@ -360,6 +361,7 @@ setup_new_connection(User, From, Client, Msg, #state{dtls_processes = Processes,
 						     dtls_options = DTLSOpts,
 						     port = Port,
 						     listener = Socket,
+                                                     transport = TransportInfo,
                                                      session_id_tracker = Tracker0,
 						     emulated_options = EmOpts} = State) ->
     Tracker = case erlang:is_process_alive(Tracker0) of
@@ -374,7 +376,7 @@ setup_new_connection(User, From, Client, Msg, #state{dtls_processes = Processes,
 		{DTLSOpts,
                  emulated_opts_list(EmOpts, [mode, active], []),
                  [{session_id_tracker, Tracker}]},
-                User, dtls_socket:default_cb_info()],
+                User, TransportInfo],
     case dtls_connection_sup:start_child(ConnArgs) of
 	{ok, Pid} ->
 	    erlang:monitor(process, Pid),

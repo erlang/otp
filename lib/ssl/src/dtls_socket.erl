@@ -124,6 +124,8 @@ default_ip(SockOpts) ->
 
 close(gen_udp, {_Client, _Socket}) ->
     ok;
+close(_Transport, {Listener, {_Client, _Socket}}) when is_pid(Listener) ->
+    ok;
 close(Transport, {_Client, Socket}) ->
     Transport:close(Socket).
 
@@ -194,6 +196,8 @@ getopts(gen_udp, {_,{{_, _},Socket}}, Options) ->
     inet:getopts(Socket, Options);
 getopts(gen_udp, {_,Socket}, Options) ->
     inet:getopts(Socket, Options);
+getopts(Transport, {Listener, {_Client, Socket}}, Options) when is_pid(Listener) ->
+    Transport:getopts(Socket, Options);
 getopts(Transport, Socket, Options) ->
     Transport:getopts(Socket, Options).
 getstat(gen_udp, Pid, Options) when is_pid(Pid) ->
@@ -204,6 +208,8 @@ getstat(gen_udp, {_, Socket}, Options) ->
     inet:getstat(Socket, Options);
 getstat(gen_udp, Socket, Options) ->
     inet:getstat(Socket, Options);
+getstat(Transport, {Listener, {_Client, Socket}}, Options) when is_pid(Listener) ->
+    Transport:getstat(Socket, Options);
 getstat(Transport, Socket, Options) ->
 	Transport:getstat(Socket, Options).
 
@@ -213,6 +219,8 @@ peername(gen_udp, {_, {Client, _Socket}}) ->
     {ok, Client};
 peername(gen_udp, {Client, _Socket}) ->
     {ok, Client};
+peername(_Transport, {Listener, {Client, _Socket}}) when is_pid(Listener) ->
+    {ok, Client};
 peername(Transport, Socket) ->
     Transport:peername(Socket).
 sockname(gen_udp, {Listener, {_Client, Socket}}) when is_pid(Listener) ->
@@ -221,6 +229,8 @@ sockname(gen_udp, {_Client, Socket}) ->
     inet:sockname(Socket);
 sockname(gen_udp, Socket) ->
     inet:sockname(Socket);
+sockname(Transport, {Listener, {_Client, Socket}}) when is_pid(Listener) ->
+    Transport:sockname(Socket);
 sockname(Transport, Socket) ->
     Transport:sockname(Socket).
 

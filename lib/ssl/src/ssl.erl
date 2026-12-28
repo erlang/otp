@@ -263,7 +263,8 @@ Can be used to customize the transport layer. The tag
 values should be the values used by the underlying transport in its active mode
 messages.
 
-Defaults to `{gen_tcp, tcp, tcp_closed, tcp_error, tcp_passive}` for TLS.
+Defaults to `{gen_tcp, tcp, tcp_closed, tcp_error, tcp_passive}` for TLS and
+`{gen_udp, udp, udp_closed, udp_error, udp_passive}` for DTLS.
 
 > #### Note {: .info }
 For backward compatibility a tuple of size four will be converted to a
@@ -274,7 +275,22 @@ For TLS the callback module must implement a reliable transport
 protocol, behave as `m:gen_tcp`, and have functions corresponding to
 `inet:setopts/2`, `inet:getopts/2`, `inet:peername/1`, `inet:sockname/1`, and
 `inet:port/1`. The callback `m:gen_tcp` is treated specially and calls `m:inet`
-directly. For DTLS this feature is considered experimental.
+directly.
+
+For DTLS the callback module must behave as `m:gen_udp`, and `DataTag` must be
+`udp`. `open/2` is called with the port and the options given to `listen/2` or
+`connect/3`, including options that `ssl` does not recognize, and must return a
+`m:gen_udp` socket. The other functions called on that socket have the names
+and arguments of `gen_udp:send/4`, `inet:setopts/2`, `inet:getopts/2`,
+`inet:getstat/2`, `gen_udp:controlling_process/2`, `gen_udp:close/1`, and
+`inet:sockname/1`. The server connections a DTLS listener starts use the
+callback module too, and the listener sets the active mode of the socket
+through it. So several listeners can share a socket that another process owns
+and reads: each listens on port `0`, gets the socket from its `open/2`, and
+receives the datagrams of its clients as active mode messages, such as
+`{udp, Socket, IP, Port, Data}`, sent to the process its
+`controlling_process/2` was called with. For DTLS this feature is considered
+experimental.
 """.
 -type transport_option()         :: {cb_info, {CallbackModule::atom(), DataTag::atom(),
                                                ClosedTag::atom(), ErrTag::atom()}} |
