@@ -379,6 +379,17 @@ parse_Type(Tokens) ->
 		       Rest31 ->
 			   {Tag,Rest31}
 		   end,
+    case Rest4 of
+	[{'[',_}|_] ->
+	    %% The Type of a TaggedType can itself be a TaggedType
+	    %% (X.680 31.2.1). The outer tag comes first in the list.
+	    {Type,Rest5} = parse_Type(Rest4),
+	    {Type#type{tag=Tag2++Type#type.tag},Rest5};
+	_ ->
+	    parse_Type_1(Rest4, Tag2)
+    end.
+
+parse_Type_1(Rest4, Tag2) ->
     Flist = [fun parse_BuiltinType/1,
 	     fun parse_ReferencedType/1,
 	     fun parse_TypeWithConstraint/1],

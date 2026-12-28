@@ -34,8 +34,23 @@
 
 bool(Rules) ->
     Types = ['Bool','BoolCon','BoolPri','BoolApp',
-	     'BoolExpCon','BoolExpPri','BoolExpApp'],
+	     'BoolExpCon','BoolExpPri','BoolExpApp',
+	     'BoolExpExp','BoolImpImp','BoolExpImp','BoolImpExp',
+	     'BoolConCon','BoolExpExpExp'],
     [roundtrip(T, V) || T <- Types, V <- [true,false]],
+    case Rules of
+	ber ->
+	    %% A tag in front of a tagged type.
+	    <<16#A1,5,16#A2,3,1,1,16#FF>> = roundtrip('BoolExpExp', true),
+	    <<16#81,1,16#FF>> = roundtrip('BoolImpImp', true),
+	    <<16#A1,3,16#82,1,16#FF>> = roundtrip('BoolExpImp', true),
+	    <<16#A1,3,1,1,16#FF>> = roundtrip('BoolImpExp', true),
+	    <<16#81,1,16#FF>> = roundtrip('BoolConCon', true),
+	    <<16#61,7,16#E2,5,16#A3,3,1,1,16#FF>> =
+		roundtrip('BoolExpExpExp', true);
+	_ ->
+	    ok
+    end,
     Tag = case Rules of
               ber -> encode_boolean;
               jer -> {encode,'BOOLEAN'};

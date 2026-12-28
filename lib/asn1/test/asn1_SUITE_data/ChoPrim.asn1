@@ -17,4 +17,14 @@ ChoExp ::=  CHOICE
   enum12 [APPLICATION 12] EXPLICIT ENUMERATED {one(1),two(2),three(3)}
 }
 
+-- [1] is explicit since it tags an untagged CHOICE, and the
+-- implicit [0] replaces it.
+ChoNested ::= [0] [1] CHOICE
+{
+  bool [2] [3] BOOLEAN,
+  int  [4] EXPLICIT [5] INTEGER
+}
+
+ChoNestedRef ::= [0] IMPLICIT [1] ChoCon
+
 END

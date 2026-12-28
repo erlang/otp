@@ -285,7 +285,8 @@ types(Config) ->
 	  {"SET { ... !42 xxx",3,{syntax_error,'xxx'}},
 	  {"SET { ... !42, a INTEGER,",3,{syntax_error,','}},
 	  {"[",4,{syntax_error,'END'}},
-	  {"[42",4,{syntax_error,'END'}}
+	  {"[42",4,{syntax_error,'END'}},
+	  {"[0] [42",4,{syntax_error,'END'}}
 	 ],
     L = [{Head++S++End,Line,E} || {S,Line,E} <- L0],
     run(L, "Types", Config),

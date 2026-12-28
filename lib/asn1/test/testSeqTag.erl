@@ -33,11 +33,12 @@
 -record('SeqTagX',{xnt, ximp, xexp}).
 -record('SeqTagImpX',{xnt, ximp, xexp}).
 -record('SeqTagExpX',{xnt, ximp, xexp}).
+-record('SeqTagNested',{bool, int, nt}).
 -record('NT',{os, bool}).
 -record('Imp',{os, bool}).
 -record('Exp',{os, bool}).
 
-main(_Rules) ->
+main(Rules) ->
     roundtrip('SeqTag', #'SeqTag'{nt=#'NT'{os = <<"kalle">>,bool=true},
 				  imp=#'Imp'{os = <<"kalle">>,bool=true},
 				  exp=#'Exp'{os = <<"kalle">>,bool=true}}),
@@ -56,6 +57,20 @@ main(_Rules) ->
     roundtrip('SeqTagExpX', #'SeqTagExpX'{xnt=#'XSeqNT'{os = <<"kalle">>,bool=true},
 					  ximp=#'XSeqImp'{os = <<"kalle">>,bool=true},
 					  xexp=#'XSeqExp'{os = <<"kalle">>,bool=true}}),
+    NT = #'NT'{os = <<"kalle">>,bool=true},
+    Enc1 = roundtrip('SeqTagNested', #'SeqTagNested'{bool=true,int=5,nt=NT}),
+    Enc2 = roundtrip('SeqTagNested', #'SeqTagNested'{bool=asn1_NOVALUE,
+						      int=asn1_NOVALUE,
+						      nt=NT}),
+    case Rules of
+	ber ->
+	    NTEnc = <<16#30,10,4,5,"kalle",1,1,16#FF>>,
+	    <<16#30,22,16#80,1,16#FF,16#A2,3,16#83,1,5,16#A4,12,NTEnc/binary>> =
+		Enc1,
+	    <<16#30,14,16#A4,12,NTEnc/binary>> = Enc2;
+	_ ->
+	    ok
+    end,
     ok.
 
 roundtrip(T, V) ->
