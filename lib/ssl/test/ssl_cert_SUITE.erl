@@ -144,6 +144,8 @@
          peer_chain_expensive_keys_are_bounded/1,
          peer_chain_budget_has_ceiling/0,
          peer_chain_budget_has_ceiling/1,
+         peer_chain_budget_fits_expensive_keys/0,
+         peer_chain_budget_fits_expensive_keys/1,
          peer_chain_found_path_kept/0,
          peer_chain_found_path_kept/1,
          max_chain_depth_buildup/0,
@@ -293,6 +295,7 @@ rsa_tests() ->
     peer_chain_cross_sign_accepted,
     peer_chain_expensive_keys_are_bounded,
     peer_chain_budget_has_ceiling,
+    peer_chain_budget_fits_expensive_keys,
     peer_chain_found_path_kept,
     max_chain_depth_buildup,
     duplicate_issuer_in_trust_store
@@ -1671,8 +1674,10 @@ peer_chain_expensive_keys_are_bounded(Config) when is_list(Config) ->
                          subjectPublicKey = #'ECPoint'{point = Pub}}
                   end || _ <- lists:seq(1, N)]
          end,
-    %% Default depth 10 gives a budget of 88 units
+    %% Default depth 10 gives a budget of 88 units, or of 11
+    %% verifications if each one costs more than 8 units
     Budget = 88,
+    PathLen = 11,
     Cases =
         [%% Normal RSA keys are tried, which shows that the chain makes
          %% path building verify signatures with these keys at all
@@ -1681,7 +1686,7 @@ peer_chain_expensive_keys_are_bounded(Config) when is_list(Config) ->
          {rsa_3072_huge_exponent, Rsa(3072, fun(Mod) -> Mod - 2 end), 0, 0},
          {rsa_16384, Rsa(16384, fun(_) -> 65537 end), 0, 0},
          %% A secp521r1 verification costs about 13 units
-         {secp521r1, Ec(secp521r1), 1, Budget div 13}] ++
+         {secp521r1, Ec(secp521r1), 1, PathLen}] ++
         [{slh_dsa_shake_256f,
           [#'OTPSubjectPublicKeyInfo'{
               algorithm = #'PublicKeyAlgorithm'{algorithm = ?'id-slh-dsa-shake-256f',
@@ -1690,7 +1695,7 @@ peer_chain_expensive_keys_are_bounded(Config) when is_list(Config) ->
                   #'SLH-DSAPublicKey'{algorithm = slh_dsa_shake_256f,
                                       key = crypto:strong_rand_bytes(64)}}
            || _ <- lists:seq(1, N)],
-          1, Budget div 12}
+          1, PathLen}
          || lists:member(slh_dsa_shake_256f, crypto:supports(public_keys))],
     lists:foreach(
       fun({Name, SPKIs, Min, Max}) ->
@@ -1739,6 +1744,37 @@ peer_chain_budget_has_ceiling(Config) when is_list(Config) ->
                   false -> ct:fail({too_many_verifications, Depth, Count, Max})
               end
       end, [{0, 8}, {10, 88}, {255, 256}]).
+
+%%--------------------------------------------------------------------
+peer_chain_budget_fits_expensive_keys() ->
+    [{doc, "An unordered chain that is no longer than the depth option allows "
+      "must resolve to the same path as the ordered chain, also if its keys "
+      "are of the most expensive kind. With a low depth, the budget was too "
+      "small for the signatures of such a chain."}].
+peer_chain_budget_fits_expensive_keys(Config) when is_list(Config) ->
+    Curves = [Curve || Curve <- [secp256r1, secp521r1, brainpoolP512r1, sect571r1],
+                       lists:member(Curve, crypto:supports(curves))],
+    lists:foreach(
+      fun({Curve, Depth}) ->
+              %% The peer, as many intermediates as the depth allows and
+              %% the root, which has name 0
+              Names = lists:seq(Depth + 1, 0, -1),
+              Keys = #{Name => public_key:generate_key({namedCurve, Curve})
+                       || Name <- Names},
+              [Peer | CAs] =
+                  [peer_chain_cert(Name, Name, Issuer, maps:get(Name, Keys),
+                                   maps:get(Issuer, Keys))
+                   || Name <- Names, Issuer <- [max(Name - 1, 0)]],
+              Expected = [{unknown_ca, lists:reverse([Peer | CAs])}],
+              Unordered = peer_chain_paths([Peer | lists:reverse(CAs)],
+                                           ets:new(foo, []), {extracted, []}, Depth),
+              case Unordered of
+                  Expected ->
+                      ok;
+                  _ ->
+                      ct:fail({unexpected_paths, Curve, Depth, Unordered, Expected})
+              end
+      end, [{Curve, Depth} || Curve <- Curves, Depth <- [1, 2, 3, 10]]).
 
 %%--------------------------------------------------------------------
 peer_chain_found_path_kept() ->

@@ -103,10 +103,11 @@
 %% because the peer chooses the keys and so the cost of each
 %% verification. ?MAX_SIGNATURE_CHECKS caps the budget, so that a high
 %% depth option does not also raise the work an attacker can force.
+%% Verifications with some keys cost more than 8 units. For them the
+%% budget is instead what one path of the accepted depth can cost, so
+%% that a legitimate chain always fits, see signature_check_budget/2.
 %% ?MAX_PEER_CERTS is the separate hard ceiling on the certificate count.
 -define(MAX_SIGNATURE_CHECKS, 256).
--define(SIGNATURE_CHECK_BUDGET(Depth),
-        min(8 * ((Depth) + 1), ?MAX_SIGNATURE_CHECKS)).
 
 %%====================================================================
 %% Internal application API
@@ -752,10 +753,19 @@ unorded_or_extraneous([Peer | ChainCerts], Depth) ->
     Certs = dedup_certs([Peer | ChainCerts]),
     case length(Certs) =< ?MAX_PEER_CERTS of
         true ->
-            unorded_or_extraneous_paths(Certs, ?SIGNATURE_CHECK_BUDGET(Depth));
+            unorded_or_extraneous_paths(Certs, signature_check_budget(Certs, Depth));
         false ->
             []
     end.
+
+%% Budget in cost units, see ?MAX_SIGNATURE_CHECKS. The key of the peer
+%% certificate is not used to verify any other certificate.
+signature_check_budget([_Peer | Issuers], Depth) ->
+    MaxCost = lists:max([1 | [Cost || Cert <- Issuers,
+                                      Cost <- [verify_cost(cert_public_key(Cert))],
+                                      is_integer(Cost)]]),
+    max(min(8 * (Depth + 1), ?MAX_SIGNATURE_CHECKS),
+        MaxCost * (min(Depth, ?MAX_CHAIN) + 1)).
 
 %% Search for paths from the peer certificate through the sent chain,
 %% a depth-first search from the peer that tries the most likely
@@ -831,13 +841,14 @@ check_issuer(#cert{der = Der}, Key, Verified, #{budget := Budget, used := Used} 
 issuer_candidates(#cert{otp = C1}, Path, Certs) ->
     AuthKeyId = authority_key_id(C1),
     Candidates =
-        [{key_id_rank(AuthKeyId, subject_key_id(C2)), Cert2,
-          public_key(TBS#'OTPTBSCertificate'.subjectPublicKeyInfo)}
+        [{key_id_rank(AuthKeyId, subject_key_id(C2)), Cert2, cert_public_key(Cert2)}
          || #cert{otp = C2} = Cert2 <- Certs,
             not lists:member(Cert2, Path),
-            public_key:pkix_is_issuer(C1, C2),
-            TBS <- [C2#'OTPCertificate'.tbsCertificate]],
+            public_key:pkix_is_issuer(C1, C2)],
     [{Cert2, Key} || {_, Cert2, Key} <- lists:keysort(1, Candidates)].
+
+cert_public_key(#cert{otp = #'OTPCertificate'{tbsCertificate = TBS}}) ->
+    public_key(TBS#'OTPTBSCertificate'.subjectPublicKeyInfo).
 
 key_id_rank(KeyId, KeyId) ->
     0;
