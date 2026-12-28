@@ -26,6 +26,7 @@
 -export([octet_string/1]).
 -export([numeric_string/1]).
 -export([other_strings/1]).
+-export([one_char_strings/1]).
 -export([more_strings/1]).
 -export([universal_string/1]).
 -export([bmp_string/1]).
@@ -46,6 +47,9 @@ fragmented(Rules) ->
 fragmented_strings(Lens) ->
     Types = ['Ns','Ps','Ps11','Vis','IA5'],
     [fragmented_strings(Len, Types) || Len <- Lens],
+    [roundtrip('OneCharAny', lists:duplicate(Len, $A)) || Len <- Lens],
+    [roundtrip('OneCharRangeExt', lists:duplicate(Len, $A)) ||
+        Len <- Lens, Len > 0],
     ok.
 
 fragmented_strings(Len, Types) ->
@@ -589,6 +593,45 @@ other_strings(_Rules) ->
 
     ok.
 
+
+%% Strings for which only one character is permitted. In UPER, the
+%% characters occupy no bits; only the length (if any) is encoded.
+one_char_strings(Rules) ->
+    A = fun(N) -> lists:duplicate(N, $A) end,
+
+    roundtrip('OneCharFixed', A(2)),
+    [roundtrip('OneCharFixedExt', A(N)) || N <- [0,1,2,3,200]],
+    [roundtrip('OneCharRange', A(N)) || N <- lists:seq(0, 5)],
+    [roundtrip('OneCharRangeExt', A(N)) || N <- [1,2,3,200]],
+    [roundtrip('OneCharAny', A(N)) || N <- [0,1,2,127,128,200]],
+    roundtrip('OneCharNs', "777"),
+    %% JER does not support BMPString.
+    [roundtrip('OneCharBMP', A(N)) || Rules =/= jer, N <- lists:seq(0, 5)],
+    roundtrip('OneCharSeq', {'OneCharSeq',true,A(2),A(3),5}),
+
+    case Rules of
+	uper ->
+	    one_char_enc('OneCharFixed', A(2), <<0>>),
+	    one_char_enc('OneCharFixedExt', A(2), <<0>>),
+	    one_char_enc('OneCharFixedExt', A(3), <<1:1,3:8,0:7>>),
+	    one_char_enc('OneCharRange', A(5), <<5:3,0:5>>),
+	    one_char_enc('OneCharAny', A(127), <<127>>),
+	    one_char_enc('OneCharAny', A(128), <<2:2,128:14>>),
+	    one_char_enc('OneCharAny', A(16384), <<3:2,1:6,0>>),
+	    one_char_enc('OneCharAny', A(5*16384+1),
+			 <<3:2,4:6,3:2,1:6,1>>),
+	    one_char_enc('OneCharSeq', {'OneCharSeq',true,A(2),A(3),5},
+			 <<1:1,3:8,5:3,0:4>>),
+	    {error,_} = 'PrimStrings':encode('OneCharAny', "AB"),
+	    ok;
+	_ ->
+	    ok
+    end.
+
+one_char_enc(Type, Value, Encoded) ->
+    {ok,Encoded} = 'PrimStrings':encode(Type, Value),
+    {ok,Value} = 'PrimStrings':decode(Type, Encoded),
+    ok.
 
 more_strings(_Rules) ->
     %%==========================================================

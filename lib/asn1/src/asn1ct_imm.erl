@@ -128,10 +128,18 @@ per_dec_named_integer(Constraint, NamedList0, Aligned) ->
 
 per_dec_k_m_string(StringType, Constraint, Aligned) ->
     SzConstr = effective_constraint(bitstring, Constraint),
-    N = string_num_bits(StringType, Constraint, Aligned),
-    Imm = dec_string(SzConstr, N, Aligned, k_m_string),
-    Chars = char_tab(Constraint, StringType, N),
-    convert_string(N, Chars, Imm).
+    case string_num_bits(StringType, Constraint, Aligned) of
+	0 ->
+	    %% Only one character is permitted (UPER only). The
+	    %% characters are not encoded at all, only the length.
+	    {'SingleValue',[Char]} =
+		get_constraint(Constraint, 'PermittedAlphabet'),
+	    repeat_char(Char, dec_zero_width_length(SzConstr, Aligned));
+	N ->
+	    Imm = dec_string(SzConstr, N, Aligned, k_m_string),
+	    Chars = char_tab(Constraint, StringType, N),
+	    convert_string(N, Chars, Imm)
+    end.
 
 per_dec_octet_string(Constraint, Aligned) ->
     dec_string(Constraint, 8, Aligned, 'OCTET STRING').
@@ -538,6 +546,33 @@ dec_string(_, U, Aligned, _T) ->
 	      {test,{get_bits,1,[1]},1,
 	       {value,{call,DecRest,{get_bits,6,[1]}}}}}]}.
 
+%% Decode the length of a string whose characters occupy no bits.
+dec_zero_width_length(Sv, _Aligned) when is_integer(Sv) ->
+    {value,Sv};
+dec_zero_width_length({{Sv,Sv},[]}, Aligned) ->
+    bit_case(dec_zero_width_length(Sv, Aligned),
+	     dec_zero_width_length(no, Aligned));
+dec_zero_width_length({{_,_}=C,[]}, Aligned) ->
+    bit_case(dec_zero_width_length(C, Aligned),
+	     dec_zero_width_length(no, Aligned));
+dec_zero_width_length({Lb,Ub}, Aligned) ->
+    per_dec_constrained(Lb, Ub, Aligned);
+dec_zero_width_length(_, Aligned) ->
+    Al = [{align,Aligned}],
+    DecRest = fun(V, Buf) ->
+		      asn1ct_func:call(per_common,
+				       decode_fragmented_length,
+				       [V,Buf])
+	      end,
+    {'case',[{test,{get_bits,1,[1|Al]},0,
+	      {value,{get_bits,7,[1]}}},
+	     {test,{get_bits,1,[1|Al]},1,
+	      {test,{get_bits,1,[1]},0,
+	       {value,{get_bits,14,[1]}}}},
+	     {test,{get_bits,1,[1|Al]},1,
+	      {test,{get_bits,1,[1]},1,
+	       {value,{call,DecRest,{get_bits,6,[1]}}}}}]}.
+
 per_dec_enumerated_fix_list([{V,_}|T], Tail, N) ->
     [{N,V}|per_dec_enumerated_fix_list(T, Tail, N+1)];
 per_dec_enumerated_fix_list([], Tail, _) -> Tail.
@@ -694,6 +729,13 @@ charbits(NumChars, false) ->
     uper_num_bits(NumChars);
 charbits(NumChars, true) ->
     1 bsl uper_num_bits(uper_num_bits(NumChars)).
+
+repeat_char(Char, LenImm) ->
+    Dec = fun(V, Buf) ->
+		  emit(["{lists:duplicate(",V,com,{asis,Char},")",
+			com,Buf,"}"])
+	  end,
+    {call,Dec,LenImm}.
 
 convert_string(8, notab, Imm) ->
     {convert,binary_to_list,Imm};
@@ -1237,7 +1279,12 @@ per_enc_unsigned(Val, Aligned) ->
 per_enc_length(Bin, Unit, Len, Aligned) ->
     U = unit(1, Aligned),
     PutBits = put_bits_binary(Bin, Unit, Aligned),
-    EncFragmented = {call,per_common,encode_fragmented,[Bin,Unit]},
+    EncFragmented = case Unit of
+			0 ->
+			    {call,per_common,encode_fragmented_length,[Len]};
+			_ ->
+			    {call,per_common,encode_fragmented,[Bin,Unit]}
+		    end,
     Al = case Aligned of
 	     false -> [];
 	     true -> [{put_bits,0,0,[1,align]}]
@@ -1315,6 +1362,9 @@ put_bits_binary(Bin, _Unit, Aligned) when is_binary(Bin) ->
     Sz = byte_size(Bin),
     <<Int:Sz/unit:8>> = Bin,
     {put_bits,Int,8*Sz,unit(1, Aligned)};
+put_bits_binary(Bin, 0, Aligned) ->
+    %% The characters occupy no bits. The binary is always empty.
+    put_bits_binary(Bin, 8, Aligned);
 put_bits_binary(Bin, Unit, Aligned) ->
     {put_bits,Bin,binary,unit(Unit, Aligned)}.
 
@@ -1470,6 +1520,9 @@ enc_mod(true) -> per.
 unit(U, false) -> [U];
 unit(U, true) -> [U,align].
 
+unit(0, _Aligned, _Type, _Lb, _Ub) ->
+    %% The characters occupy no bits. The binary is always empty.
+    [8];
 unit(U, Aligned, Type, Lb, Ub) ->
     case Aligned andalso is_aligned(Type, Lb, Ub) of
 	true -> [U,align];
@@ -1957,6 +2010,8 @@ enc_opt({call,per_common,encode_fragmented,[_,Unit]}=Imm, St) ->
 	    _ -> t_bitlist()
 	end,
     {Imm,St#ost{t=T}};
+enc_opt({call,per_common,encode_fragmented_length,_}=Imm, St) ->
+    {Imm,St#ost{t=t_iolist()}};
 enc_opt({call,per_common,encode_unconstrained_number,_}=Imm, St) ->
     {Imm,St#ost{t=t_iolist()}};
 enc_opt({call,per_common,bitstring_from_positions,_}=Imm, St) ->

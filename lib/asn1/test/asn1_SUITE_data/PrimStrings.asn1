@@ -206,5 +206,21 @@ BS1024 ::= BIT STRING (SIZE (1024))
   
   UTF ::= UTF8String
 
+  -- Only one character is permitted
+  OneCharFixed ::= IA5String (FROM ("A")) (SIZE (2))
+  OneCharFixedExt ::= IA5String (FROM ("A")) (SIZE (2, ...))
+  OneCharRange ::= IA5String (FROM ("A")) (SIZE (0..5))
+  OneCharRangeExt ::= IA5String (FROM ("A")) (SIZE (1..2, ...))
+  OneCharAny ::= IA5String (FROM ("A"))
+  OneCharNs ::= NumericString (FROM ("7")) (SIZE (3))
+  OneCharBMP ::= BMPString (FROM ("A")) (SIZE (0..5))
+
+  OneCharSeq ::= SEQUENCE {
+    b BOOLEAN,  -- Unalign
+    s1 OneCharFixed,
+    s2 OneCharAny,
+    i INTEGER (0..7)
+  }
+
 
 END
