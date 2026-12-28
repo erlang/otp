@@ -173,8 +173,8 @@ enc_match_input(#gen{pack=record}, ValName, CompList) ->
     RecordName = "_",
     emit(["{",lists:join(",", [RecordName|Vars]),"} = ",ValName,com,nl]);
 enc_match_input(#gen{pack=map}, ValName, CompList) ->
-    Len = length(CompList),
-    Vars = [lists:concat(["Cindex",N]) || N <- lists:seq(1, Len)],
+    Vars = [lists:concat(["Cindex",component_order(C, Pos)]) ||
+               {Pos,C} <- lists:enumerate(CompList)],
     M = [[{asis,Name},":=",Var] ||
             #'ComponentType'{prop=mandatory,name=Name} <- CompList &&
                 Var <- Vars],
@@ -328,9 +328,11 @@ dec_external(#gen{pack=map}, _RecordName) ->
           {call,ext,transform_to_EXTERNAL1994_maps,
            ["OldFormat"]}]).
 
-gen_dec_do_pack(#gen{pack=record}, RecordName, _CompList) ->
-    All = asn1ct_name:all(term),
-    L = [{asis,RecordName}|[{var,Var} || Var <- All]],
+gen_dec_do_pack(#gen{pack=record}, RecordName, CompList) ->
+    Terms = lists:zip(CompList, asn1ct_name:all(term)),
+    All = lists:sort([{component_order(C, Pos),Var} ||
+                         {Pos,{C,Var}} <- lists:enumerate(Terms)]),
+    L = [{asis,RecordName}|[{var,Var} || {_,Var} <- All]],
     emit([{curr,res}," = {",lists:join(",", L),"}"]);
 gen_dec_do_pack(#gen{pack=map}, _, CompList) ->
     Zipped = lists:zip(CompList, asn1ct_name:all(term)),
@@ -648,17 +650,12 @@ gen_decode_choice(Erules,Typename,D) when is_record(D,type) ->
 %%
 %%============================================================================
 
-gen_enc_sequence_call(Erules,TopType,[#'ComponentType'{name=Cname,typespec=Type,prop=Prop,textual_order=Order}|Rest],Pos,Ext,EncObj) ->
+gen_enc_sequence_call(Erules,TopType,[#'ComponentType'{name=Cname,typespec=Type,prop=Prop}=Comp|Rest],Pos,Ext,EncObj) ->
     asn1ct_name:new(encBytes),
     asn1ct_name:new(encLen),
     asn1ct_name:new(tmpBytes),
     asn1ct_name:new(tmpLen),
-    CindexPos =
-	case Order of
-	    undefined ->
-		Pos;
-	    _ -> Order % der
-	end,
+    CindexPos = component_order(Comp, Pos),
     Element = 
 	case TopType of
 	    ['EXTERNAL'] ->
@@ -674,6 +671,11 @@ gen_enc_sequence_call(Erules,TopType,[#'ComponentType'{name=Cname,typespec=Type,
 
 gen_enc_sequence_call(_Erules,_TopType,[],_Num,_,_) ->
 	true.
+
+%% The components of a SET are sorted by tag for DER, but the fields
+%% of the record are always in textual order.
+component_order(#'ComponentType'{textual_order=undefined}, Pos) -> Pos;
+component_order(#'ComponentType'{textual_order=Order}, _Pos) -> Order.
 
 %%============================================================================
 %%  Decode SEQUENCE

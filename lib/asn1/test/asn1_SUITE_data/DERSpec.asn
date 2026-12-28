@@ -35,4 +35,13 @@ Seq2 ::= SEQUENCE {
   a INTEGER,
   b BOOLEAN}
 
+-- The components are not in tag order.
+Set3 ::= SET {
+  c [2] INTEGER,
+  a [0] INTEGER,
+  b [1] BOOLEAN OPTIONAL}
+
+Seq3 ::= SEQUENCE {
+  s Set3 DEFAULT {c 1, a 2}}
+
 END

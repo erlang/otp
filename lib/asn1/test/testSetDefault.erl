@@ -53,6 +53,12 @@ main(_Rules) ->
     roundtrip('SetDef3',
 	      #'SetDef3'{bool3=asn1_DEFAULT,set3=asn1_DEFAULT,int3=15},
 	      #'SetDef3'{bool3=true,set3=#'SetIn'{},int3=15}),
+
+    %% The components of SetOrder are not in tag order.
+    roundtrip('SetDef5', {'SetDef5',asn1_DEFAULT},
+	      {'SetDef5',{'SetOrder',42,true}}),
+    roundtrip('SetDef5', {'SetDef5',{'SetOrder',42,true}}),
+    roundtrip('SetDef5', {'SetDef5',{'SetOrder',17,false}}),
     ok.
 
 roundtrip(Type, Value) ->

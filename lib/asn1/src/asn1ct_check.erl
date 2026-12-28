@@ -2275,11 +2275,20 @@ normalized_record(SorS,S,Value,Components,NameList) ->
 	    NoComps = length(ListOfVals),       %Assertion.
             case use_maps(S) of
                 false ->
-                    list_to_tuple([NewName|ListOfVals]);
+                    Vals = textual_order_values(Components, ListOfVals),
+                    list_to_tuple([NewName|Vals]);
                 true ->
                     create_map_value(Components, ListOfVals)
             end
     end.
+
+%% The components of a SET can be sorted by tag, but the fields of the
+%% record are always in textual order.
+textual_order_values([#'ComponentType'{textual_order=undefined}|_], Vals) ->
+    Vals;
+textual_order_values(Components, Vals) ->
+    Orders = [Order || #'ComponentType'{textual_order=Order} <- Components],
+    [V || {_,V} <- lists:keysort(1, lists:zip(Orders, Vals))].
 
 is_record_normalized(S,Name,V = #'Externalvaluereference'{},NumComps) ->
     case get_referenced_type(S,V) of

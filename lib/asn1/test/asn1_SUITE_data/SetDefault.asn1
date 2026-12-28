@@ -41,4 +41,15 @@ SetExt ::= SET
   intIn INTEGER
 }
 
+-- The components of SetOrder are not in tag order.
+SetDef5 ::= SET {
+  set5 SetOrder DEFAULT { intIn 42, boolIn TRUE }
+}
+
+SetOrder ::= SET
+{
+  intIn [1] INTEGER,
+  boolIn [0] BOOLEAN
+}
+
 END

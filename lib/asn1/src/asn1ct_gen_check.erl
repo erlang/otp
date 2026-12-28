@@ -118,7 +118,7 @@ do_gen(Gen, #'SEQUENCE'{components=Cs}, Default) ->
 do_gen(Gen, {'SEQUENCE OF',Type}, Default) ->
     do_sof(Gen, Type, Default);
 do_gen(Gen, #'SET'{components=Cs}, Default) ->
-    do_seq_set(Gen, Cs, Default);
+    do_seq_set(Gen, asn1ct_gen:to_textual_order(Cs), Default);
 do_gen(Gen, {'SET OF',Type}, Default) ->
     do_sof(Gen, Type, Default);
 do_gen(_Gen, Type, Default) ->

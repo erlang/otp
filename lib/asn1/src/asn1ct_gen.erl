@@ -39,6 +39,7 @@
 	 ct_gen_module/1,
 	 index2suffix/1,
 	 get_record_name_prefix/1,
+	 to_textual_order/1,
 	 conform_value/2,
 	 named_bitstring_value/2,
          complist_as_tuple/1]).

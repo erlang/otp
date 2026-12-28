@@ -956,7 +956,9 @@ testDER(Config) ->
     test(Config, fun testDER/3, [ber]).
 testDER(Config, Rule, Opts) ->
     asn1_test_lib:compile("DERSpec", Config, [Rule, der|Opts]),
-    testDER:test().
+    testDER:test(),
+    asn1_test_lib:compile("DERSpec", Config, [Rule, der, maps, no_ok_wrapper|Opts]),
+    testDER:test_maps().
 
 specialized_decodes(Config) ->
     test(Config, fun specialized_decodes/3, [ber]).
