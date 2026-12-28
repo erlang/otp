@@ -92,7 +92,7 @@ SPEC_FILES = \
 COVER_FILE = ssh.cover
 
 EMAKEFILE=Emakefile
-MAKE_EMAKE = $(wildcard $(ERL_TOP)/make/make_emakefile)
+MAKE_EMAKE = $(or $(wildcard $(ERL_TOP)/make/make_emakefile),$(error No make_emakefile found, run configure))
 
 # ----------------------------------------------------
 # Release directory specification
