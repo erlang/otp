@@ -935,6 +935,12 @@ Adds a file to a tar file that has been opened for writing by
 `NameInArchive` is the name under which the file becomes stored in the tar file.
 The file gets this name when it is extracted from the tar file.
 
+`Filename` is the name of the file to add, or a binary with the contents of a
+regular file. It can also be `{symlink,Target}`, which stores a symbolic link
+to `Target`, or `directory`, which stores a directory. Neither of them reads
+the file system. Unless option `mode` is given, a symbolic link is stored with
+mode `8#120777` and a directory with mode `8#40755`.
+
 Options:
 
 - **`dereference`** - By default, symbolic links are stored as symbolic links in
@@ -968,9 +974,15 @@ Options:
 -spec add(TarDescriptor, Filename, NameInArchive, Options) ->
         ok | {error, term()} when
     TarDescriptor :: tar_descriptor(),
-    Filename :: file:filename_all(),
+    Filename :: file:filename_all() | {symlink, string()} | directory,
     NameInArchive :: name_in_archive(),
     Options :: [add_opt()].
+add(Reader, {symlink, Linkname}, NameInArchive, Options)
+  when is_list(Linkname), is_list(NameInArchive), is_list(Options) ->
+    do_add(Reader, {symlink, Linkname}, NameInArchive, Options);
+add(Reader, directory, NameInArchive, Options)
+  when is_list(NameInArchive), is_list(Options) ->
+    do_add(Reader, directory, NameInArchive, Options);
 add(Reader, NameOrBin, NameInArchive, Options)
   when is_list(NameOrBin); is_binary(NameOrBin),
        is_list(NameInArchive), is_list(Options) ->
@@ -979,12 +991,16 @@ add(Reader, NameOrBin, NameInArchive, Options)
 do_add(#reader{access=write}=Reader, Name, NameInArchive, Options)
   when is_list(NameInArchive), is_list(Options) ->
     RF = apply_file_info_opts_fun(Options, read_link_info),
-    Opts = #add_opts{read_info=RF},
+    Opts = #add_opts{read_info=RF,mode=default_mode(Name)},
     add1(Reader, Name, NameInArchive, add_opts(Options, Options, Opts));
 do_add(#reader{access=read},_,_,_) ->
     {error, eacces};
 do_add(Reader,_,_,_) ->
     {error, {badarg, Reader}}.
+
+default_mode({symlink, _}) -> 8#120777;
+default_mode(directory) -> 8#40755;
+default_mode(_) -> 8#100644.
 
 add_opts([dereference|T], AllOptions, Opts) ->
     RF = apply_file_info_opts_fun(AllOptions, read_file_info),
@@ -1070,22 +1086,40 @@ add1(#reader{}=Reader, Name, NameInArchive, #add_opts{read_info=ReadInfo}=Opts)
     end;
 add1(Reader, Bin, NameInArchive, Opts) when is_binary(Bin) ->
     add_verbose(Opts, "a ~ts~n", [NameInArchive]),
-    Now = os:system_time(seconds),
-    Header = #tar_header{
-                name = NameInArchive,
-                size = byte_size(Bin),
-                typeflag = ?TYPE_REGULAR,
-                atime = add_opts_time(Opts#add_opts.atime, Now),
-                mtime = add_opts_time(Opts#add_opts.mtime, Now),
-                ctime = add_opts_time(Opts#add_opts.ctime, Now),
-                uid = Opts#add_opts.uid,
-                gid = Opts#add_opts.gid,
-                mode = Opts#add_opts.mode},
+    Header = opts_to_header(NameInArchive, ?TYPE_REGULAR, byte_size(Bin), Opts),
     {ok, Reader2} = add_header(Reader, Header, Opts),
     Padding = skip_padding(byte_size(Bin)),
     Data = [Bin, <<0:Padding/unit:8>>],
     case do_write(Reader2, Data) of
         {ok, _Reader3} -> ok;
+        {error, Reason} -> {error, {NameInArchive, Reason}}
+    end;
+add1(Reader, {symlink, Linkname}, NameInArchive, Opts) ->
+    add_verbose(Opts, "a ~ts~n", [NameInArchive]),
+    Header = opts_to_header(NameInArchive, ?TYPE_SYMLINK, 0, Opts),
+    Header2 = Header#tar_header{linkname=Linkname},
+    add_header_entry(Reader, Header2, NameInArchive, Opts);
+add1(Reader, directory, NameInArchive, Opts) ->
+    add_verbose(Opts, "a ~ts~n", [NameInArchive]),
+    Header = opts_to_header(NameInArchive ++ "/", ?TYPE_DIR, 0, Opts),
+    add_header_entry(Reader, Header, NameInArchive, Opts).
+
+opts_to_header(NameInArchive, Typeflag, Size, Opts) ->
+    Now = os:system_time(seconds),
+    #tar_header{
+       name = NameInArchive,
+       size = Size,
+       typeflag = Typeflag,
+       atime = add_opts_time(Opts#add_opts.atime, Now),
+       mtime = add_opts_time(Opts#add_opts.mtime, Now),
+       ctime = add_opts_time(Opts#add_opts.ctime, Now),
+       uid = Opts#add_opts.uid,
+       gid = Opts#add_opts.gid,
+       mode = Opts#add_opts.mode}.
+
+add_header_entry(Reader, Header, NameInArchive, Opts) ->
+    case add_header(Reader, Header, Opts) of
+        {ok, _Reader2} -> ok;
         {error, Reason} -> {error, {NameInArchive, Reason}}
     end.
 
