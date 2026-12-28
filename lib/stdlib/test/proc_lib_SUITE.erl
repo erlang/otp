@@ -34,7 +34,8 @@
          sync_start_monitor_link_timeout/1,
          spawn_opt/1, sp1/0, sp1_with_label/0, sp2/0, sp3/1, sp4/2,
          sp5/1, sp6/1, sp7/1, sp8/1, sp9/1, sp10/1,
-         '\x{447}'/0, hibernate/1, stop/1, t_format/1, t_format_arbitrary/1]).
+         '\x{447}'/0, hibernate/1, stop/1, stop_timeout/1,
+         t_format/1, t_format_arbitrary/1]).
 -export([ otp_6345/1, init_dont_hang/1]).
 
 -export([hib_loop/1, awaken/1]).
@@ -69,7 +70,7 @@ suite() -> [{ct_hooks,[ts_install_cth]}].
 
 all() -> 
     [crash, stacktrace, {group, sync_start}, spawn_opt, hibernate,
-     {group, tickets}, stop, t_format, t_format_arbitrary, report_cb].
+     {group, tickets}, stop, stop_timeout, t_format, t_format_arbitrary, report_cb].
 
 groups() -> 
     [{tickets, [], [otp_6345, init_dont_hang]},
@@ -771,6 +772,31 @@ stop(_Config) ->
     %% Remote registered name, but non-existing node
     {exit, {{nodedown, Node}, _}} = ?do_catch(proc_lib:stop({to_stop,Node})),
     ok.
+
+%% Test that proc_lib:stop/3 exits with timeout when the process acknowledges
+%% the terminate request just before the deadline but does not terminate.
+stop_timeout(_Config) ->
+    Proc =
+        fun() ->
+                receive
+                    {system,From,{terminate,_Reason}} ->
+                        busy_wait(erlang:monotonic_time(microsecond) + 500),
+                        gen:reply(From, ok),
+                        receive after infinity -> ok end
+                end
+        end,
+    _ = [begin
+             Pid = spawn(Proc),
+             {exit, timeout} = ?do_catch(proc_lib:stop(Pid, normal, 1)),
+             exit(Pid, kill)
+         end || _ <- lists:seq(1, 200)],
+    ok.
+
+busy_wait(End) ->
+    case erlang:monotonic_time(microsecond) of
+        Now when Now < End -> busy_wait(End);
+        _ -> ok
+    end.
 
 system_terminate(crash,_Parent,_Deb,_State) ->
     error({badmatch,2});

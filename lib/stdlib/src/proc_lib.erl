@@ -1588,7 +1588,11 @@ stop(Process, Reason, Timeout) ->
     T0 = erlang:monotonic_time(millisecond),
 
     StopTimeout = fun(infinity) -> infinity;
-                     (T1) -> T1 - (((erlang:monotonic_time(microsecond) + 999) div 1000) - T0)
+                     (T1) ->
+                          %% T0 is rounded down and the current time is rounded
+                          %% up, so the difference can exceed the timeout.
+                          Now = (erlang:monotonic_time(microsecond) + 999) div 1000,
+                          max(0, T1 - (Now - T0))
                 end,
 
     RemainingTimeout = try
