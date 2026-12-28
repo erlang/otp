@@ -241,6 +241,7 @@ tokenizer(Config) ->
 	  {"'42'B",3,{invalid_binary_number,"42"}},
 	  {"'ZZZ'H",3,{invalid_hex_number,"ZZZ"}},
 	  {"\"abc",3,missing_quote_at_eof},
+	  {"\"abc\ndef",3,missing_quote_at_eof},
 	  {"/*",3,eof_in_comment}
 	 ],
     L = [{Head++S++End,Line,E} || {S,Line,E} <- L0],
@@ -296,7 +297,8 @@ values(Config) ->
 	"BEGIN\n"
 	"  value Type ::= ",
     End = "\nEND\n",
-    L0 = [{"",4,{syntax_error,'END'}}
+    L0 = [{"",4,{syntax_error,'END'}},
+	  {"\"abc\n  def\" 42",4,{syntax_error,42}}
 	 ],
     L = [{Head++S++End,Line,E} || {S,Line,E} <- L0],
     run(L, "Values", Config),
