@@ -1333,6 +1333,9 @@ static int parse_match_opts_list(Eterm l, Eterm bin, Uint *posp, Uint *endp)
 	    }
 	    l = CDR(list_val(l));
 	} while (is_list(l));
+        if (is_not_nil(l)) {
+            goto badarg;
+        }
 	return 0;
     } else {
     badarg:
@@ -1423,6 +1426,9 @@ static int parse_split_opts_list(Eterm l, Eterm bin, Uint *posp, Uint *endp, Uin
 	    }
 	    l = CDR(list_val(l));
 	}
+        if (is_not_nil(l)) {
+            goto badarg;
+        }
 	return 0;
     } else {
     badarg:
