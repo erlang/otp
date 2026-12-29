@@ -219,7 +219,10 @@ bor_bounds(_Config) ->
     {'-inf',15} = beam_bounds:bounds('bor', {'-inf',10}, {3,5}),
     {'-inf',-1} = beam_bounds:bounds('bor', {-20,-10}, {-100,-50}),
 
-    any = beam_bounds:bounds('bor', {-20,-10}, {-2,'+inf'}),
+    {'-inf',-1} = beam_bounds:bounds('bor', {-8,0}, {-8,-8}),
+    {'-inf',-1} = beam_bounds:bounds('bor', {-8,-8}, {-8,0}),
+
+    any =beam_bounds:bounds('bor', {-20,-10}, {-2,'+inf'}),
     any = beam_bounds:bounds('bor', {-20,'+inf'}, {-7,-3}),
 
     {16,'+inf'} = beam_bounds:bounds('bor', {0,8}, {16,'+inf'}),
