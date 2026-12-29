@@ -60,6 +60,10 @@ BEGIN
  RangeValues INTEGER (0..20) ::= {5..10}
  RangeX33 ::= RangeValues
 
+ OctetValues OCTET STRING (SIZE(1)) ::= {'00'H | '01'H}
+ OctetsX0 ::= OCTET STRING (SIZE(1)) ('00'H | '01'H)
+ OctetsX1 ::= OctetValues
+
  Semi00 ::= INTEGER (0..MAX)
  Semi01 ::= INTEGER (0..MAX) (MIN..MAX)
  Semi02 ::= INTEGER ((0..100) UNION (200..MAX) UNION (50..1024))

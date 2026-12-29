@@ -1711,7 +1711,7 @@ check_value(OldS,V) when is_record(V,typedef) ->
     end;
 check_value(S,#valuedef{pos=Pos,name=Name,type=Type,
 			  value={valueset,Constr}}) ->
-    NewType = Type#type{constraint=[Constr]},
+    NewType = Type#type{constraint=Type#type.constraint ++ [Constr]},
     {valueset,
      check_type(S,#typedef{pos=Pos,name=Name,typespec=NewType},NewType)};
 check_value(S, #valuedef{}=V) ->
