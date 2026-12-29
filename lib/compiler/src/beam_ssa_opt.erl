@@ -2194,7 +2194,8 @@ ssa_opt_bsm_shortcut({#opt_st{ssa=Linear0}=St, FuncDb}) ->
             %% No binary matching instructions.
             {St, FuncDb};
         _ ->
-            Linear1 = bsm_shortcut(Linear0, Positions),
+            Preds = beam_ssa:predecessors(maps:from_list(Linear0)),
+            Linear1 = bsm_shortcut(Linear0, Positions, Preds),
             Linear = bsm_tail(Linear1, #{ 0 => any }),
             ssa_opt_live({St#opt_st{ssa=Linear}, FuncDb})
     end.
@@ -2237,7 +2238,7 @@ bsm_update_bits([_,_,_,#b_literal{val=Sz},#b_literal{val=U}], Bits)
     Bits + Sz*U;
 bsm_update_bits(_, Bits) -> Bits.
 
-bsm_shortcut([{L,#b_blk{is=Is,last=Last0}=Blk}|Bs], PosMap0) ->
+bsm_shortcut([{L,#b_blk{is=Is,last=Last0}=Blk}|Bs], PosMap0, Preds) ->
     case {Is,Last0} of
         {[#b_set{op=bs_match,dst=New,args=[_,Old|_]},
           #b_set{op={succeeded,guard},dst=Bool,args=[New]}],
@@ -2245,12 +2246,12 @@ bsm_shortcut([{L,#b_blk{is=Is,last=Last0}=Blk}|Bs], PosMap0) ->
             case PosMap0 of
                 #{Old := Bits,Fail := {TailBits,NextFail}} when Bits > TailBits ->
                     Last = Last0#b_br{fail=NextFail},
-                    [{L,Blk#b_blk{last=Last}}|bsm_shortcut(Bs, PosMap0)];
+                    [{L,Blk#b_blk{last=Last}}|bsm_shortcut(Bs, PosMap0, Preds)];
                 #{} ->
-                    [{L,Blk}|bsm_shortcut(Bs, PosMap0)]
+                    [{L,Blk}|bsm_shortcut(Bs, PosMap0, Preds)]
             end;
         {[#b_set{op=bs_test_tail,dst=Bool,args=[Old,#b_literal{val=TailBits}]}],
-         #b_br{bool=Bool,succ=Succ,fail=Fail}} ->
+         #b_br{bool=Bool,succ=Succ,fail=Fail}} when Succ =/= Fail ->
             case PosMap0 of
                 #{{bs_test_tail,Old,L} := ActualTailBits} ->
                     Last1 = if
@@ -2260,15 +2261,17 @@ bsm_shortcut([{L,#b_blk{is=Is,last=Last0}=Blk}|Bs], PosMap0) ->
                                     Last0#b_br{succ=Fail}
                             end,
                     Last = beam_ssa:normalize(Last1),
-                    [{L,Blk#b_blk{last=Last}}|bsm_shortcut(Bs, PosMap0)];
-                #{} ->
+                    [{L,Blk#b_blk{last=Last}}|bsm_shortcut(Bs, PosMap0, Preds)];
+                #{} when map_get(Succ, Preds) =:= [L] ->
                     PosMap = PosMap0#{{bs_test_tail,Old,Succ} => TailBits},
-                    [{L,Blk}|bsm_shortcut(Bs, PosMap)]
+                    [{L,Blk}|bsm_shortcut(Bs, PosMap, Preds)];
+                #{} ->
+                    [{L,Blk}|bsm_shortcut(Bs, PosMap0, Preds)]
             end;
         {_,_} ->
-            [{L,Blk}|bsm_shortcut(Bs, PosMap0)]
+            [{L,Blk}|bsm_shortcut(Bs, PosMap0, Preds)]
     end;
-bsm_shortcut([], _PosMap) -> [].
+bsm_shortcut([], _PosMap, _Preds) -> [].
 
 %% Remove `bs_test_tail` instructions that are known to always
 %% succeed, such as in the following example:

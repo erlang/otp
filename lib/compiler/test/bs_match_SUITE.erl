@@ -59,7 +59,7 @@
          binary_aliases/1,gh_6923/1,
          bs_test_tail/1,
          otp_19019/1,
-         gh_10878/1,
+         gh_10878/1, gh_12327/1,
          repeated_native_match/1]).
 
 -export([coverage_id/1,coverage_external_ignore/2]).
@@ -107,7 +107,7 @@ groups() ->
        gh_6923,
        bs_test_tail,
        otp_19019,
-       gh_10878,
+       gh_10878, gh_12327,
        repeated_native_match]}].
 
 init_per_suite(Config) ->
@@ -2797,6 +2797,32 @@ do_gh_6410(X) ->
         [] ->
             X
     end).
+
+gh_12327(_Config) ->
+    empty = do_gh_12327(id(<<>>)),
+    ok = do_gh_12327(id(<<"ok">>)),
+    fin = do_gh_12327(id(<<"fin">>)),
+    unknown = do_gh_12327(id(<<"x">>)),
+    ok.
+
+do_gh_12327(Bin) ->
+    Known = case Bin of
+                <<>> -> true;
+                <<"ok">> -> true;
+                <<"fin">> -> true;
+                _ -> false
+            end,
+    case Known of
+        true ->
+            case Bin of
+                <<>> -> empty;
+                <<"ok">> -> ok;
+                <<"fin">> -> fin;
+                _ -> impossible
+            end;
+        false ->
+            unknown
+    end.
 
 bs_match(_Config) ->
     <<1,0>> = do_bs_match_1(whatever, <<1,0>>),
