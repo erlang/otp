@@ -36,7 +36,8 @@
          cover_maps_functions/1,min_max_mixed_types/1,
          not_equal/1,infer_relops/1,binary_unit/1,premature_concretization/1,
          funs/1,will_succeed/1,float_confusion/1,
-         cover_convert_ext/1, catch_setelement/1,gh_11368/1,gh_11413/1]).
+         cover_convert_ext/1, catch_setelement/1,gh_11368/1,gh_11413/1,
+         gh_12205/1]).
 
 %% Force id/1 to return 'any'.
 -export([id/1]).
@@ -87,7 +88,8 @@ groups() ->
        cover_convert_ext,
        catch_setelement,
        gh_11368,
-       gh_11413
+       gh_11413,
+       gh_12205
       ]}].
 
 init_per_suite(Config) ->
@@ -142,6 +144,9 @@ integers(_Config) ->
     ?assertError({badmatch,0}, do_integers_13(-1)),
     ?assertError({badmatch,-1}, do_integers_13(0)),
     ?assertError({badmatch,-18}, do_integers_13(17)),
+
+    {0} = do_integers_14(id(15), id(<<16#ff>>)),
+    {7} = do_integers_14(id(15), id(<<16#0e>>)),
 
     ok.
 
@@ -254,6 +259,12 @@ do_integers_13_2(X) when is_integer(X), -64 < X, X < 64 ->
 do_integers_13_3(X) when is_integer(X), -64 < X, X < 64 ->
     X = bnot X,
     X + 1.
+
+do_integers_14(N, <<K:4, X:3, _:1>>) when is_integer(N), N >= 15 ->
+    do_integers_14_1(X band (N - K)).
+
+do_integers_14_1(Y) ->
+    {Y}.
 
 numbers(_Config) ->
     Int = id(42),
@@ -1692,6 +1703,27 @@ gh_11413(_Config) ->
 
 gh_11413_1() ->
     {_, _} = lists:keyfind(0, 16777216, lists:zip([], []) ).
+
+gh_12205(_Config) ->
+    [] = gh_12205_1(id(<<>>), []),
+    [] = gh_12205_1(id(<<2>>), []),
+    0 = gh_12205_1(id(<<0>>), []),
+    1 = gh_12205_1(id(<<1,2>>), []),
+    -1 = gh_12205_2([10,-1], 0),
+    ok.
+
+gh_12205_1(<<X:8, R/binary>>, Acc) ->
+    case X =:= 1 rem (X + 1) of
+        true -> gh_12205_1(R, X);
+        false -> Acc
+    end;
+gh_12205_1(_, Acc) ->
+    Acc.
+
+gh_12205_2([], Acc) ->
+    Acc;
+gh_12205_2([X|Xs], _) ->
+    gh_12205_2(Xs, X rem (X - 3)).
 
 %%%
 %%% Common utilities.
