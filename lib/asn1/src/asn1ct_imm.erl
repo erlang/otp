@@ -494,10 +494,11 @@ is_aligned(T, Lb, Ub) when T =:= 'OCTET STRING'; T =:= 'BIT STRING' ->
     %% OCTET STRINGs and BIT STRINGs are aligned to a byte boundary
     %% unless the size is fixed and less than or equal to 16 bits.
     Lb =/= Ub orelse Lb > 16;
+is_aligned(k_m_string, Bits, Bits) ->
+    %% Fixed size, X.691 (02/2021) 30.5.6.
+    Bits > 16;
 is_aligned(k_m_string, _Lb, Ub) ->
-    %% X.691 (07/2002) 27.5.7 says if the upper bound times the number
-    %% of bits is greater than or equal to 16, then the bit field should
-    %% be aligned.
+    %% Variable size, X.691 (02/2021) 30.5.7.
     Ub >= 16.
 
 %%%

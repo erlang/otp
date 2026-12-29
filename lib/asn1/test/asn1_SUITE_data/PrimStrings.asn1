@@ -169,6 +169,11 @@ BS1024 ::= BIT STRING (SIZE (1024))
   Ns ::= NumericString
   NsCon ::= [70] NumericString
   NsExpCon ::= [71] EXPLICIT NumericString
+  NsAlignment ::= SEQUENCE {
+    b BOOLEAN,
+    fixed NumericString (SIZE (4)),
+    variable NumericString (SIZE (1..4))
+  }
 
   Ps ::= PrintableString
   Ps11 ::= PrintableString (FROM ("0123456789*"))
