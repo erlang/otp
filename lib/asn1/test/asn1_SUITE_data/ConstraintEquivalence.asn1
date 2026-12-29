@@ -1,3 +1,11 @@
+-- %CopyrightBegin%
+--
+-- SPDX-License-Identifier: Apache-2.0
+--
+-- Copyright Ericsson AB 2012-2023. All Rights Reserved.
+--
+-- %CopyrightEnd%
+
 ConstraintEquivalence DEFINITIONS AUTOMATIC TAGS ::=
 BEGIN
  SingleValueX42 ::= INTEGER (42)
@@ -90,6 +98,14 @@ BEGIN
 
  ConstrainedStringX00 ::= IA5String (SIZE (0..5))
  ConstrainedStringX01 ::= IA5String (SIZE (0|1|2|3|4|5))
+
+ AlphabetRangeX00 ::= IA5String (FROM ("bcd")) (SIZE (1))
+ AlphabetRangeX01 ::= IA5String (FROM ("a"<.."d")) (SIZE (1))
+ AlphabetRangeX02 ::= IA5String (FROM ("b"..<"e")) (SIZE (1))
+ AlphabetRangeX03 ::= IA5String (FROM ("a"<..<"e")) (SIZE (1))
+ AlphabetRangeX04 ::= IA5String (FROM (lower<..<upper)) (SIZE (1))
+ lower IA5String ::= "a"
+ upper IA5String ::= "e"
 
  StringExtFromX00 ::= IA5String (FROM ("AB", ..., "CD"))(SIZE (1..10, ..., 15..20))
  StringExtFromX01 ::= IA5String (FROM ("AB", ..., "CD"))(SIZE (1..10, ..., 15..20))

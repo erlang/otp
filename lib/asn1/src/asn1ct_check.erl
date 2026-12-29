@@ -3221,8 +3221,46 @@ check_constraints(S, HostType0, [_|_]=Cs0) ->
     Cs1 = top_level_intersections(Cs0),
     Cs2 = [coalesce_constraints(C) || C <- Cs1],
     {_,Cs3} = filter_extensions(Cs2),
-    Cs = simplify_element_sets(S, HostType, Cs3),
+    Cs4 = normalize_open_range(S, HostType, Cs3),
+    Cs = simplify_element_sets(S, HostType, Cs4),
     finish_constraints(Cs).
+
+%% IA5String has consecutive character codes. Only normalize a single
+%% FROM, since further alphabet constraints can introduce gaps.
+normalize_open_range(S, #type{def='IA5String'}, Cs) ->
+    maybe
+        [{element_set,{'PermittedAlphabet',Set}=From,none}] ?=
+            [C || C <- Cs, not is_size_constraint(C)],
+        {element_set,{'ValueRange',{Lb,Ub}},none} ?= Set,
+        {Low,Inc} = case Lb of {gt,L} -> {L,1}; _ -> {Lb,0} end,
+        {High,Dec} = case Ub of {lt,U} -> {U,1}; _ -> {Ub,0} end,
+        true ?= Inc + Dec > 0,
+        {ok,A} ?= ia5_char(S, Low),
+        {ok,B} ?= ia5_char(S, High),
+        Range = {'ValueRange',{A+Inc,B-Dec}},
+        New = {'PermittedAlphabet',{element_set,Range,none}},
+        lists:keyreplace(From, 2, Cs, {element_set,New,none})
+    else
+        _ -> Cs
+    end;
+normalize_open_range(_, _, Cs) ->
+    Cs.
+
+is_size_constraint({element_set,{'SizeConstraint',_},_}) -> true;
+is_size_constraint({'SizeConstraint',_}) -> true;
+is_size_constraint(_) -> false.
+
+ia5_char(S, #'Externalvaluereference'{}=Ref) ->
+    case get_referenced_type(S, Ref) of
+        {_,#valuedef{type=#type{def='IA5String'},value=[C]}} ->
+            ia5_char(S, [C]);
+        _ ->
+            error
+    end;
+ia5_char(_, [C]) when is_integer(C), 0 =< C, C < 128 ->
+    {ok,C};
+ia5_char(_, _) ->
+    error.
 
 get_real_host_type(HostType, Cs) ->
     case lists:keyfind(ocft, 1, Cs) of
@@ -3664,6 +3702,8 @@ resolve_value(S, HostType, Val) ->
     Id = match_parameter(S, Val),
     resolve_value1(S, HostType, Id).
 
+resolve_value1(_, _, {value_list,Value}) ->
+    Value;
 resolve_value1(S, HostType, #'Externalvaluereference'{value=Name}=ERef) ->
     case resolve_namednumber(S, HostType, Name) of
 	V when is_integer(V) ->

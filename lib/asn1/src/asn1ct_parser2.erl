@@ -2209,13 +2209,19 @@ parse_UpperEndpoint(Tokens) ->
 
 parse_UpperEndpoint(Lt,Tokens) ->
     Flist = [fun parse_MAX/1,
-	     fun parse_Value/1],
+             fun parse_EndpointValue/1],
     case parse_or(Tokens, Flist) of
 	{Value,Rest2} when Lt =:= lt ->
 	    {{lt,Value},Rest2};
 	{Value,Rest2} ->
 	    {Value,Rest2}
     end.
+
+%% Keep {101} distinct from "e" when checking a character range.
+parse_EndpointValue([{'{',_},{number,_,N},{'}',_}|Rest]) ->
+    {{value_list,[N]},Rest};
+parse_EndpointValue(Tokens) ->
+    parse_Value(Tokens).
 
 parse_MIN([{'MIN',_}|T]) ->
     {'MIN',T};
