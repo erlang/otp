@@ -133,6 +133,7 @@
          hash_equals/1,
          sign_verify/0,
          sign_verify/1,
+         mlkem_key_derivation/1,
          mldsa_key_derivation/1,
          sign_verify_oqs/1,
          context_string_combinations/0,
@@ -253,6 +254,7 @@ all() ->
      node_supports_cache,
      mod_pow,
      encapsulate,
+     mlkem_key_derivation,
      mldsa_key_derivation,
      sign_verify_oqs,
      context_string_combinations,
@@ -1440,6 +1442,75 @@ encap_decap(Alg) ->
     {Secret, Encap} = crypto:encapsulate_key(Alg, Pub),
     Secret2 = crypto:decapsulate_key(Alg, Priv, Encap),
     {Secret2,Secret} = {Secret,Secret2},
+    ok.
+
+%%--------------------------------------------------------------------
+mlkem_key_derivation(_Config) ->
+    %% NIST ACVP ML-KEM keyGen FIPS203 vectors, tcIds 1, 26, and 51:
+    %% https://github.com/usnistgov/ACVP-Server/blob/975de31eb83d87039ec88934fdc47d8c312b892d/gen-val/json-files/ML-KEM-keyGen-FIPS203/internalProjection.json
+    %% The seed is d || z. Hashing the keys keeps the test compact while
+    %% checking their complete contents.
+    Vectors =
+        [{mlkem512, 800, 1632,
+          "47B893474672BA92E4B12EE44FB32953AF8E8503B5FB471D1614FB8A021A660A"
+          "1F8CB39E9E30BC458A0DC5408884B1187FB217018DF760FA57317703B844A0A9",
+          "7E4A2B716A684C1AD33C43C808782DA9E1A72F14CCDA82723F712D49F53A9F28",
+          "C725C25CA8636D75653A07E7A9CCF0B3C2B927617E8F99F0F05AB1F9CB7E046D"},
+         {mlkem768, 1184, 2400,
+          "E582B7D75E6C80B05AE392A1FC9F7153B12390FD99930368CC67A768BAEBC8A0"
+          "1CDACB8740C0B87C4A379575F187B367CBFA3B300BF591B109F79816E9CBE8F0",
+          "4158F6AFB5E516C99F1DA07DA8C651348422B17C1F4E9A08AD73FB1F91249B3E",
+          "7AAB35839207F72B310ABE36E2DAA1CC7FF6F7FA8941E439967CD47D9B437079"},
+         {mlkem1024, 1568, 3168,
+          "F3A706FAF090C03DB506863AB0B20BD8A1627956318E88C67EB875E8E7266009"
+          "35D2BC43DD1CC879F765BF2A0C5E297889DDE910E57E2BB0EAE417B90AB7A275",
+          "B78619E4FCEEEB86DEE3FEDB945ECA6DA61DAE312771EF8FA871951D391BD7B6",
+          "925ED6F1CF0379EDE29D8209432D6E08C73ED0423883FEBF85416343F4FA1F86"}],
+    Supported = crypto:supports(kems),
+    Available = [Vector || {Alg, _, _, _, _, _} = Vector <- Vectors,
+                           lists:member(Alg, Supported)],
+    case Available of
+        [_ | _] ->
+            [mlkem_key_derivation_do(Alg, PublicSize, ExpandedSize,
+                                     hexstr2bin(SeedHex),
+                                     hexstr2bin(PublicHashHex),
+                                     hexstr2bin(ExpandedHashHex))
+             || {Alg, PublicSize, ExpandedSize, SeedHex, PublicHashHex,
+                 ExpandedHashHex} <- Available],
+            ok;
+        [] ->
+            {skip, mlkem_not_supported_by_crypto}
+    end.
+
+mlkem_key_derivation_do(Alg, PublicSize, ExpandedSize, Seed, PublicHash,
+                        ExpandedHash) ->
+    io:format("Alg = ~p\n", [Alg]),
+    64 = byte_size(Seed),
+
+    {SeedPublic, SeedExpandedKey} =
+        crypto:generate_key(Alg, [], {seed, Seed}),
+    PublicSize = byte_size(SeedPublic),
+    PublicHash = crypto:hash(sha256, SeedPublic),
+    ExpandedSize = byte_size(SeedExpandedKey),
+    ExpandedHash = crypto:hash(sha256, SeedExpandedKey),
+    {SeedPublic, SeedExpandedKey} =
+        crypto:generate_key(Alg, [], SeedExpandedKey),
+
+    {Secret, Encap} = crypto:encapsulate_key(Alg, SeedPublic),
+    Secret = crypto:decapsulate_key(Alg, SeedExpandedKey, Encap),
+
+    {error, _, _} =
+        try crypto:generate_key(Alg, [], {seed, binary:part(Seed, 0, 63)})
+        catch error:ShortSeedReason -> ShortSeedReason
+        end,
+    {badarg, _, _} =
+        try crypto:generate_key(Alg, [], {seed, not_a_binary})
+        catch error:BadSeedReason -> BadSeedReason
+        end,
+    {badarg, _, _} =
+        try crypto:generate_key(Alg, [], {expandedkey, SeedExpandedKey})
+        catch error:BadTagReason -> BadTagReason
+        end,
     ok.
 
 %%--------------------------------------------------------------------

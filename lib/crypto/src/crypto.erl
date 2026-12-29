@@ -362,6 +362,8 @@ end
 -doc "Key encapsulation mechanisms.".
 -doc(#{group => <<"Key Encapsulation Mechanism">>}).
 -type kem() :: mlkem512 | mlkem768 | mlkem1024.
+-type mlkem_expanded_key() :: binary().
+-type mlkem_keygen_private() :: mlkem_expanded_key() | {seed, binary()}.
 
 %%% Keys
 -doc(#{group => <<"Public/Private Keys">>,equiv => rsa_params()}).
@@ -3657,7 +3659,7 @@ pkey_crypt_nif(_Algorithm, _In, _Key, _Options, _IsPrivate, _IsEncrypt) -> ?nif_
                  -> {PublicKey, PrivKeyOut}
                         when Type :: dh | ecdh | eddh | eddsa | rsa | mldsa() | mlkem512 | mlkem768 | mlkem1024 | slh_dsa() | srp,
                              PublicKey :: dh_public() | ecdh_public() | rsa_public() | mldsa_public() | srp_public(),
-                             PrivKeyOut :: dh_private() | ecdh_private() | rsa_private() | mldsa_expanded_key() | {srp_public(),srp_private()},
+                             PrivKeyOut :: dh_private() | ecdh_private() | rsa_private() | mldsa_expanded_key() | mlkem_expanded_key() | {srp_public(),srp_private()},
                              Params :: dh_params() | ecdh_params() | eddsa_params() | rsa_params() | srp_gen_params() | [].
 generate_key(Type, Params) ->
     generate_key(Type, Params, undefined).
@@ -3682,6 +3684,25 @@ Uses the [3-tuple style](`m:crypto#error_3tup`) for error handling.
 > then the optional key length parameter must be at least 224, 256, 302, 352 and
 > 400 for group sizes of 2048, 3072, 4096, 6144 and 8192, respectively.
 
+## ML-DSA and ML-KEM Keys from a Seed
+
+For `mldsa44`, `mldsa65`, `mldsa87`, `mlkem512`, `mlkem768` and `mlkem1024`,
+`PrivKeyIn` is one of:
+
+- `undefined` - a new random key pair is generated.
+- `{seed, Seed}` - the key pair is derived from `Seed`, so the same seed always
+  gives the same key pair. For ML-DSA, `Seed` is the 32-byte value `𝜉` defined
+  in FIPS 204. For ML-KEM, `Seed` is the 64-byte seed `(𝑑, 𝑧)` defined in
+  FIPS 203, given as the 32 bytes of `𝑑` followed by the 32 bytes of `𝑧`.
+- an expanded private key, that is a `PrivKeyOut` binary from an earlier call.
+  The same key pair is returned again.
+
+`PrivKeyOut` is always the expanded private key. The seed cannot be recovered
+from it, so keep the seed if the key must later be stored or exported in seed
+form. A seed is secret key material and must be protected like the private
+key.
+
+This requires an OpenSSL version with ML-DSA and ML-KEM support (3.5 or later).
 
 ## Examples
 
@@ -3700,8 +3721,8 @@ Uses the [3-tuple style](`m:crypto#error_3tup`) for error handling.
                  -> {PublicKey, PrivKeyOut}
                         when Type :: dh | ecdh | eddh | eddsa | rsa | mldsa() | mlkem512 | mlkem768 | mlkem1024 | srp | slh_dsa(),
                              PublicKey :: dh_public() | ecdh_public() | rsa_public() | mldsa_public() | srp_public(),
-                             PrivKeyIn :: undefined | dh_private() | ecdh_private() | rsa_private() | mldsa_keygen_private() | {srp_public(),srp_private()},
-                             PrivKeyOut :: dh_private() | ecdh_private() | rsa_private() | mldsa_expanded_key() | {srp_public(),srp_private()},
+                             PrivKeyIn :: undefined | dh_private() | ecdh_private() | rsa_private() | mldsa_keygen_private() | mlkem_keygen_private() | {srp_public(),srp_private()},
+                             PrivKeyOut :: dh_private() | ecdh_private() | rsa_private() | mldsa_expanded_key() | mlkem_expanded_key() | {srp_public(),srp_private()},
                              Params :: dh_params() | ecdh_params() | eddsa_params() | rsa_params() | srp_comp_params() | []
                                        .
 
