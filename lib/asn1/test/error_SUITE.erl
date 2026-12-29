@@ -238,10 +238,13 @@ constraints(Config) ->
            "  Letters ::= IA5String (FROM (\"abcde\"))\n"
            "  BadAlias ::= Letters (\"a\"<..\"d\")\n"
            "  BadNested ::= IA5String (SIZE (FROM (\"a\"<..\"d\")))\n"
-           "  digits SEQUENCE OF INTEGER ::= {97}\n"
-           "  BadRef ::= IA5String (FROM (digits<..\"d\"))\n"
-           "  BadList ::= IA5String (FROM (\"b\"..<{101}))\n"
            "  BadNumeric ::= NumericString (FROM (\"!\"<..\"3\"))\n"
+           "  BadLowerList ::= IA5String (FROM (({97}<..\"d\")))\n"
+           "  BadUpperList ::= IA5String (FROM (\"b\"..<{101}))\n"
+           "  upper IA5String ::= {101}\n"
+           "  bad IA5String (FROM (\"b\"..<upper)) ::= \"b\"\n"
+           "  Range {IA5String (SIZE (5..2)): l} ::= IA5String (FROM (l..<\"e\"))\n"
+           "  BadArgument ::= Range {\"b\"}\n"
 
 	   "  HOLDER ::= CLASS {\n"
 	   "    &obj HOLDER OPTIONAL\n"
@@ -263,9 +266,11 @@ constraints(Config) ->
       {structured_error,{M,10},asn1ct_check,illegal_integer_value},
       {structured_error,{M,12},asn1ct_check,illegal_integer_value},
       {structured_error,{M,13},asn1ct_check,illegal_integer_value},
+      {structured_error,{M,14},asn1ct_check,illegal_integer_value},
       {structured_error,{M,15},asn1ct_check,illegal_integer_value},
       {structured_error,{M,16},asn1ct_check,illegal_integer_value},
-      {structured_error,{M,17},asn1ct_check,illegal_integer_value}
+      {structured_error,{M,18},asn1ct_check,illegal_integer_value},
+      {structured_error,{M,20},asn1ct_check,reversed_range}
      ]} = run(P, Config),
     ok.
 

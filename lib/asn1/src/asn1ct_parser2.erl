@@ -2178,7 +2178,7 @@ parse_SubtypeElements([{'PATTERN',_}|Tokens]) ->
     {{pattern,Value},Rest};
 parse_SubtypeElements(Tokens) ->
     Flist = [fun parse_ContainedSubtype/1,
-	     fun parse_Value/1, 
+             fun parse_EndpointValue/1,
 	     fun parse_MIN/1,
 	     fun parse_Type/1],
     case parse_or(Tokens, Flist) of
@@ -2192,6 +2192,8 @@ parse_SubtypeElements(Tokens) ->
 	    {{'ValueRange',{{gt,Lower},Upper}},Rest2};
 	{Res={'ContainedSubtype',_Type},Rest} ->
 	    {Res,Rest};
+        {{char,C},Rest} ->
+            {{'SingleValue',[C]},Rest};
 	{Value,Rest} ->
 	    {{'SingleValue',Value},Rest}
     end.
@@ -2217,9 +2219,9 @@ parse_UpperEndpoint(Lt,Tokens) ->
 	    {Value,Rest2}
     end.
 
-%% Keep {101} distinct from "e" when checking a character range.
-parse_EndpointValue([{'{',_},{number,_,N},{'}',_}|Rest]) ->
-    {{value_list,[N]},Rest};
+%% Keep quoted endpoints distinct from lists such as {97}.
+parse_EndpointValue([{cstring,_,[C]}|Rest]) ->
+    {{char,C},Rest};
 parse_EndpointValue(Tokens) ->
     parse_Value(Tokens).
 
