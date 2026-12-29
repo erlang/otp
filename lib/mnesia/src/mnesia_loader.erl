@@ -301,7 +301,7 @@ init_receiver(Node, Tab,Storage,Cs,Reason) ->
 		fatal("Cannot create table ~tp: ~tp~n",
 		      [[Tab, Storage], Result]);
             {atomic, ok} ->
-                mnesia_controller:i_have_tab(Tab, Cs),
+                ?eval_debug_fun({?MODULE, before_announce}, Tab),
                 ok;
 	    {atomic, Result} ->
                 Result;

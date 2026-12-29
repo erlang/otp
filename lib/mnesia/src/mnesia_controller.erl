@@ -2235,8 +2235,11 @@ load_table_fun(#net_load{cstruct=Cs, table=Tab, reason=Reason, opt_reply_to=Repl
 		    Res = mnesia_loader:net_load_table(Tab, Reason, Active, Cs),
 		    case Res of
 			{loaded, ok} ->
-			    Done#loader_done{needs_sync = true,
-					     reply = Res};
+                            %% The sender's registration can be lost on a peer restart.
+                            %% add_table_copy handles its own announcement.
+                            Done#loader_done{needs_announce = not AddTableCopy,
+                                             needs_sync = true,
+                                             reply = Res};
 			{not_loaded, _} ->
 			    Done#loader_done{is_loaded = false,
 					     reply = Res}
@@ -2262,7 +2265,7 @@ load_table_fun(#disc_load{table=Tab, reason=Reason, opt_reply_to=ReplyTo}) ->
 	    fun() ->
 		    case mnesia_loader:net_load_table(Tab, Reason, Active, Cs) of
 			{loaded, ok} ->
-			    Done#loader_done{needs_sync = true};
+                            Done#loader_done{needs_announce = true, needs_sync = true};
 			{not_loaded, storage_unknown} ->
 			    Done#loader_done{is_loaded = false};
 			{not_loaded, ErrReason} ->
