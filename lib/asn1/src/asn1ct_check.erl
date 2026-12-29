@@ -2568,6 +2568,9 @@ check_type(S=#state{recordtopname=TopName},Type,Ts) when is_record(Ts,type) ->
 		    case get_referenced_type(S, Ext) of
 			{undefined,TmpTDef} -> %% A parameter
 			    {get(top_module),TmpTDef,true};
+                        {TmpRefMod, #valuedef{value = {valueset, _}, pos = VSPos, name = Name} = TmpVDef} ->
+                            {valueset, VSet} = check_value(S, TmpVDef),
+                            {TmpRefMod, #typedef{checked = true, pos = VSPos, name = Name, typespec = VSet}, false};
 			{TmpRefMod,TmpRefDef} ->
 			    {TmpRefMod,TmpRefDef,false}
 		    end,
