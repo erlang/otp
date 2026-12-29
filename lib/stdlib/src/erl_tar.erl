@@ -105,6 +105,7 @@ opens a tar file on a remote machine using an SFTP channel.
          create/2, create/3,
          extract/1, extract/2,
          table/1, table/2, t/1, tt/1,
+         foldl/4,
          open/2, close/1,
          add/3, add/4,
          format_error/1]).
@@ -600,6 +601,81 @@ typeflag(?TYPE_BLOCK) -> block;
 typeflag(?TYPE_DIR) -> directory;
 typeflag(?TYPE_FIFO) -> fifo;
 typeflag(_) -> unknown.
+
+-type entry_type() :: regular | link | symlink |
+                      char | block | directory | fifo |
+                      sparse | contiguous | global_header | unknown.
+
+-doc """
+Folds `Fun` over the entries of the tar file `Name`. `Fun` gets the header
+fields of each entry and not its data.
+
+`Fun` is called as `Fun(Entry, AccIn)` for each entry, in the order the entries
+are stored in the tar file, where `Entry` is `{EntryName, Type, Size, Mode}`
+as given by the header of the entry. If `Fun` returns `{ok, AccOut}`, the
+data of the entry is skipped and `AccOut` is passed to the next call. If `Fun` returns
+`{error, Reason}`, no more of the tar file is read and `foldl/4` returns
+`{error, Reason}`. `foldl/4` returns `{ok, Acc}` with the result of the last
+call when `Fun` has been called for all entries.
+
+`Type` is `regular`, `link`, `symlink`, `char`, `block`, `directory`, `fifo`,
+`sparse` (a GNU sparse file), `contiguous`, `global_header` (a PAX global
+extended header), or `unknown`.
+
+For example, to count the entries of a tar file and stop if there are more
+than 1000:
+
+```erlang
+Fun = fun(_Entry, N) when N < 1000 -> {ok, N + 1};
+         (_Entry, _N) -> {error, too_many_entries}
+      end,
+erl_tar:foldl("archive.tar", Fun, 0, [])
+```
+
+Options:
+
+- **`compressed`** - The tar file is decompressed while it is read.
+
+- **`cooked`** - Opens the tar file without option `raw`. See `extract/2`.
+
+- **`{max_size,Size}`** - When the tar file is a compressed binary, fails with
+  `{error, too_big}` if the decompressed binary is larger than `Size` bytes.
+  Defaults to `infinity` (no limit).
+""".
+-doc(#{since => <<"OTP 30.0">>}).
+-spec foldl(Open, Fun, Acc, Opts) -> {ok, Acc} | {error, term()} when
+      Open :: open_type() | tar_descriptor(),
+      Fun :: fun((Entry, Acc) -> {ok, Acc} | {error, term()}),
+      Entry :: {Name :: name_in_archive(),
+                Type :: entry_type(),
+                Size :: non_neg_integer(),
+                Mode :: mode()},
+      Opts :: [compressed | cooked | {max_size, pos_integer() | infinity}].
+foldl(Name, Fun, Acc, Opts) when is_function(Fun, 2), is_list(Opts) ->
+    case maybe_inflate_with_limit(Name, foldl_opts(Opts)) of
+        {error, _} = Err ->
+            Err;
+        {ok, Handle, Opts2} ->
+            case foldl_read(Handle, fun foldl1/4, {Fun, Acc}, Opts2) of
+                {error, {foldl_stop, Reason}} -> {error, Reason};
+                Result -> Result
+            end
+    end.
+
+foldl1(eof, Reader, _, {_Fun, Acc}) ->
+    {ok, {ok, Acc}, Reader};
+foldl1(#tar_header{name=Name,typeflag=Typeflag,size=Size,mode=Mode}, Reader, _, {Fun, Acc}) ->
+    case Fun({Name, entry_type(Typeflag), Size, Mode}, Acc) of
+        {ok, Acc2} ->
+            {ok, {Fun, Acc2}, skip_file(Reader)};
+        {error, Reason} ->
+            throw({error, {foldl_stop, Reason}})
+    end.
+
+entry_type(?TYPE_GNU_SPARSE) -> sparse;
+entry_type(?TYPE_CONT) -> contiguous;
+entry_type(?TYPE_X_GLOBAL_HEADER) -> global_header;
+entry_type(Typeflag) -> typeflag(Typeflag).
 
 %%%================================================================
 %% Comments for printing the contents of a tape archive,
@@ -2442,6 +2518,16 @@ extract_opts(List) ->
 
 table_opts(List) ->
     read_opts(List, default_options()).
+
+foldl_opts(List) ->
+    foldl_opts(List, default_options()).
+
+foldl_opts([{max_size,N}|Rest], Opts) ->
+    foldl_opts(Rest, Opts#read_opts{max_size=N});
+foldl_opts([Other|Rest], Opts) ->
+    foldl_opts(Rest, read_opts([Other], Opts));
+foldl_opts([], Opts) ->
+    Opts.
 
 default_options() ->
     {ok, Cwd} = file:get_cwd(),

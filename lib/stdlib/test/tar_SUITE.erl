@@ -35,7 +35,7 @@
          sparse_hole/1,
          streamed_extract/1, symlink_parent_dir/1,
          streamed_extract/1, max_size/1, pax_record_length/1,
-         ustar_prefix_length/1]).
+         ustar_prefix_length/1, foldl/1, foldl_entry_types/1]).
 
 -include_lib("common_test/include/ct.hrl").
 -include_lib("kernel/include/file.hrl").
@@ -53,7 +53,8 @@ all() ->
      apply_file_info_opts,incompatible_options, table_absolute_names,
      sparse_hole,
      streamed_extract, symlink_parent_dir,
-     max_size, pax_record_length, ustar_prefix_length].
+     max_size, pax_record_length, ustar_prefix_length,
+     foldl, foldl_entry_types].
 
 groups() -> 
     [].
@@ -1577,3 +1578,114 @@ uid_config(Config) ->
 
 long_uid(Config) ->
     proplists:get_value(longuid, Config).
+
+%% Test folding over the entries of a tar file.
+foldl(Config) when is_list(Config) ->
+    PrivDir = proplists:get_value(priv_dir, Config),
+    Dir = filename:join(PrivDir, "foldl_dir"),
+    ok = file:make_dir(Dir),
+    TarName = filename:join(Dir, "foldl.tar"),
+
+    {ok, Tar} = erl_tar:open(TarName, [write]),
+    ok = erl_tar:add(Tar, <<"one">>, "a", [{mode, 8#644}]),
+    ok = erl_tar:add(Tar, <<"three">>, "dir/b", [{mode, 8#755}]),
+    ok = erl_tar:add(Tar, <<>>, "c", [{mode, 8#600}]),
+    ok = erl_tar:close(Tar),
+
+    Collect = fun(Entry, Acc) -> {ok, [Entry|Acc]} end,
+    Entries = [{"c", regular, 0, 8#600},
+               {"dir/b", regular, 5, 8#755},
+               {"a", regular, 3, 8#644}],
+    {ok, Entries} = erl_tar:foldl(TarName, Collect, [], []),
+    {ok, Entries} = erl_tar:foldl(TarName, Collect, [], [cooked]),
+
+    %% An open tar file and a binary.
+    {ok, Reader} = erl_tar:open(TarName, [read]),
+    {ok, Entries} = erl_tar:foldl(Reader, Collect, [], []),
+    ok = erl_tar:close(Reader),
+    {ok, Bin} = file:read_file(TarName),
+    {ok, Entries} = erl_tar:foldl({binary, Bin}, Collect, [], []),
+
+    %% The fun is not called again after it has returned an error.
+    Stop = fun({Name, _, _, _}, Acc) ->
+                   self() ! {entry, Name},
+                   case Name of
+                       "dir/b" -> {error, {stopped, Name, Acc}};
+                       _ -> {ok, [Name|Acc]}
+                   end
+           end,
+    {error, {stopped, "dir/b", ["a"]}} = erl_tar:foldl(TarName, Stop, [], []),
+    ["a", "dir/b"] = foldl_calls(),
+
+    %% Compressed tar files.
+    Gz = zlib:gzip(Bin),
+    GzName = filename:join(Dir, "foldl.tar.gz"),
+    ok = file:write_file(GzName, Gz),
+    {ok, Entries} = erl_tar:foldl(GzName, Collect, [], [compressed]),
+    {ok, Entries} = erl_tar:foldl({binary, Gz}, Collect, [], [compressed]),
+    {ok, Entries} = erl_tar:foldl({binary, Gz}, Collect, [],
+                                  [compressed, {max_size, byte_size(Bin)}]),
+    {error, too_big} = erl_tar:foldl({binary, Gz}, Collect, [],
+                                     [compressed, {max_size, byte_size(Bin) - 1}]),
+
+    {error, {read_mode_expected, write}} =
+        begin
+            {ok, Writer} = erl_tar:open(filename:join(Dir, "w.tar"), [write]),
+            try erl_tar:foldl(Writer, Collect, [], [])
+            after ok = erl_tar:close(Writer)
+            end
+        end,
+    {error, {_, enoent}} =
+        erl_tar:foldl(filename:join(Dir, "missing.tar"), Collect, [], []),
+
+    verify_ports(Config).
+
+foldl_calls() ->
+    receive
+        {entry, Name} -> [Name|foldl_calls()]
+    after 0 -> []
+    end.
+
+%% Test the entry types foldl/4 gives to the fun.
+foldl_entry_types(Config) when is_list(Config) ->
+    DataDir = proplists:get_value(data_dir, Config),
+    PrivDir = proplists:get_value(priv_dir, Config),
+    Dir = filename:join(PrivDir, ?FUNCTION_NAME),
+    ok = file:make_dir(Dir),
+    Types = fun({_Name, Type, _Size, _Mode}, Acc) -> {ok, [Type|Acc]} end,
+
+    TarName = filename:join(Dir, "types.tar"),
+    SubDir = filename:join(Dir, "empty"),
+    ok = file:make_dir(SubDir),
+    {ok, Tar} = erl_tar:open(TarName, [write]),
+    ok = erl_tar:add(Tar, <<"data">>, "file", []),
+    ok = erl_tar:add(Tar, SubDir, "dir", []),
+    ok = erl_tar:close(Tar),
+    {ok, [directory, regular]} = erl_tar:foldl(TarName, Types, [], []),
+
+    {ok, [sparse]} =
+        erl_tar:foldl(filename:join(DataDir, "sparse01.tar"), Types, [], []),
+    {ok, [regular]} =
+        erl_tar:foldl({binary, foldl_header($0)}, Types, [], []),
+    {ok, [contiguous]} =
+        erl_tar:foldl({binary, foldl_header($7)}, Types, [], []),
+    {ok, [global_header]} =
+        erl_tar:foldl({binary, foldl_header($g)}, Types, [], []),
+    {ok, [symlink]} =
+        erl_tar:foldl({binary, foldl_header($2)}, Types, [], []),
+    {ok, [unknown]} =
+        erl_tar:foldl({binary, foldl_header($Z)}, Types, [], []),
+
+    verify_ports(Config).
+
+%% A tar file with one entry of size 0 and the given type.
+foldl_header(Typeflag) ->
+    H = <<"file", 0:(96*8),                         % name
+          "0000644", 0, "0000000", 0, "0000000", 0, % mode, uid, gid
+          (octal(0))/binary, (octal(0))/binary,     % size, mtime
+          "        ", Typeflag,                     % checksum placeholder, type
+          0:(100*8), "ustar", 0, "00", 0:(247*8)>>, % linkname, magic, version
+    <<Pre:148/binary, _:8/binary, Post/binary>> = H,
+    Sum = lists:sum(binary_to_list(H)),
+    <<Pre/binary, (io_lib:bformat("~6.8.0b", [Sum]))/binary, 0, " ",
+      Post/binary, 0:(1024*8)>>.
