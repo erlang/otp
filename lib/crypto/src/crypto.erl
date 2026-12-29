@@ -3684,6 +3684,25 @@ Uses the [3-tuple style](`m:crypto#error_3tup`) for error handling.
 > then the optional key length parameter must be at least 224, 256, 302, 352 and
 > 400 for group sizes of 2048, 3072, 4096, 6144 and 8192, respectively.
 
+## ML-DSA and ML-KEM Keys from a Seed
+
+For `mldsa44`, `mldsa65`, `mldsa87`, `mlkem512`, `mlkem768` and `mlkem1024`,
+`PrivKeyIn` is one of:
+
+- `undefined` - a new random key pair is generated.
+- `{seed, Seed}` - the key pair is derived from `Seed`, so the same seed always
+  gives the same key pair. For ML-DSA, `Seed` is the 32-byte value `𝜉` defined
+  in FIPS 204. For ML-KEM, `Seed` is the 64-byte seed `(𝑑, 𝑧)` defined in
+  FIPS 203, given as the 32 bytes of `𝑑` followed by the 32 bytes of `𝑧`.
+- an expanded private key, that is a `PrivKeyOut` binary from an earlier call.
+  The same key pair is returned again.
+
+`PrivKeyOut` is always the expanded private key. The seed cannot be recovered
+from it, so keep the seed if the key must later be stored or exported in seed
+form. A seed is secret key material and must be protected like the private
+key.
+
+This requires an OpenSSL version with ML-DSA and ML-KEM support (3.5 or later).
 
 ## Examples
 
