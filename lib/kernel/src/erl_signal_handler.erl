@@ -31,7 +31,13 @@
 
 start() ->
     %% add signal handler
-    gen_event:add_handler(erl_signal_server, erl_signal_handler, []).
+    ok = gen_event:add_handler(erl_signal_server, erl_signal_handler, []),
+    %% The runtime system holds a SIGTERM received during boot until
+    %% it is told that the handler is in place
+    case os:type() of
+        {unix, _} -> os:set_signal(sigterm, handle);
+        _ -> ok
+    end.
 
 init(_Args) ->
     {ok, #state{}}.

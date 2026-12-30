@@ -38,8 +38,8 @@ start(_, []) ->
     ok = os:internal_init_cmd_shell(),
     case supervisor:start_link({local, kernel_sup}, kernel, []) of
 	{ok, Pid} ->
-            ok = erl_signal_handler:start(),
             ok = logger:add_handlers(kernel),
+            ok = erl_signal_handler:start(),
             {ok, Pid, []};
 	Error -> Error
     end.
