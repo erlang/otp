@@ -62,6 +62,7 @@ struct ranges {
     erts_atomic_t mid;     /* Cached search start point */
 };
 static struct ranges r[ERTS_NUM_CODE_IX];
+ERTS_TOOL_EXPORT const struct ranges *const etp_ranges = r;
 static erts_atomic_t mem_used;
 static Range* write_ptr;
 
