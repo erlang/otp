@@ -66,6 +66,8 @@
 	 get_remote_cstructs/0,  % new function
 	 get_cstructs/0,         % old function
 	 sync_and_block_table_whereabouts/4,
+         sync_missing_replicas/2,
+         replica_status/1,
 	 sync_del_table_copy_whereabouts/2,
 	 block_table/1,
 	 unblock_table/1,
@@ -817,14 +819,27 @@ handle_call({unblock_table, Tab}, _Dummy, State) ->
     end,
     {reply, ok, State};
 
-handle_call({block_table, [Tab], From}, _Dummy, State) ->
-    case lists:member(node(From), val({current, db_nodes})) of
-	true ->
-	    block_table(Tab);
-	false ->
-	    ignore
+handle_call({register_replicas, Tab, Ready}, _From, State) ->
+    case ?catch_val({Tab, cstruct}) of
+        #cstruct{access_mode = read_write} = Cs ->
+            Nodes = mnesia_lib:intersect(Ready, val({current, db_nodes})),
+            [add_active_replica(Tab, N, Cs) || N <- Nodes,
+                mnesia_lib:cs_to_storage_type(N, Cs) =/= unknown];
+        _ ->
+            ignore
     end,
     {reply, ok, State};
+
+handle_call({block_table, [Tab], From}, _Dummy, State) ->
+    %% A sender from a previous Mnesia instance may still be running.
+    case {lists:member(node(From), val({current, db_nodes})),
+          ?catch_val({Tab, copy_receiver})} of
+        {true, {_, From}} ->
+            block_table(Tab),
+            {reply, ok, State};
+        _ ->
+            {reply, stale, State}
+    end;
 
 handle_call({check_w2r, _Node, Tab}, _From, State) ->
     {reply, val({Tab, where_to_read}), State};
@@ -1855,15 +1870,69 @@ i_have_tab(Tab, Cs) ->
 
 sync_and_block_table_whereabouts(Tab, ToNode, RemoteS, AccessMode) when Tab /= schema ->
     Current = val({current, db_nodes}),
+    ?eval_debug_fun({?MODULE, before_block}, {Tab, ToNode}),
     Ns =
 	case lists:member(ToNode, Current) of
 	    true -> Current -- [ToNode];
 	    false -> Current
 	end,
-    _ = remote_call(ToNode, block_table, [Tab]),
-    [remote_call(Node, add_active_replica, [Tab, ToNode, RemoteS, AccessMode]) ||
-	Node <- [ToNode | Ns]],
-    ok.
+    case remote_call(ToNode, block_table, [Tab]) of
+        stale -> stale;
+        _ ->
+            [remote_call(Node, add_active_replica, [Tab, ToNode, RemoteS, AccessMode]) ||
+                Node <- [ToNode | Ns]],
+            ok
+    end.
+
+%% The receiver has drained the event stream, but local writes are still
+%% blocked. Both sides can reach this point without waiting on a loader.
+sync_missing_replicas(Tab, Cs) ->
+    Missing = mnesia_lib:cs_to_nodes(Cs) -- [node() | val({Tab, active_replicas})],
+    case mnesia_lib:intersect(Missing, val({current, db_nodes})) of
+        [] -> ok;
+        Peers -> sync_replicas(Tab, Peers)
+    end.
+
+sync_replicas(Tab, Peers) ->
+    %% Older peers lack replica_status/1 and use the regular announcements.
+    Replies = erpc:multicall(Peers, ?MODULE, replica_status, [Tab]),
+    case [Pid || {ok, {receiving, Pid}} <- Replies] of
+        [Pid | _] ->
+            %% The receiver can also exit after rolling back the copy.
+            Ref = monitor(process, Pid),
+            receive
+                {'DOWN', Ref, process, Pid, _} -> sync_replicas(Tab, Peers)
+            end;
+        [] ->
+            case [N || {N, {ok, active}} <- lists:zip(Peers, Replies)] of
+                [] -> ok;
+                Ready ->
+                    %% call/1 would unlink the loader from its controller.
+                    gen_server:call(?SERVER_NAME, {register_replicas, Tab, Ready}, infinity)
+            end
+    end.
+
+replica_status(Tab) ->
+    case ?catch_val({Tab, copy_receiver}) of
+        {Pid, _} when is_pid(Pid) ->
+            case is_process_alive(Pid) of
+                true ->
+                    ?eval_debug_fun({?MODULE, waiting_for_replica}, Tab),
+                    {receiving, Pid};
+                false ->
+                    %% A successful receiver clears the marker before exiting.
+                    case ?catch_val({Tab, copy_receiver}) of
+                        {Pid, _} -> inactive;
+                        _ -> replica_status(Tab)
+                    end
+            end;
+        _ ->
+            Targets = ?catch_val({Tab, active_replicas}),
+            case is_list(Targets) andalso lists:member(node(), Targets) of
+                true -> active;
+                false -> inactive
+            end
+    end.
 
 sync_del_table_copy_whereabouts(Tab, ToNode) when Tab /= schema ->
     Current = val({current, db_nodes}),
@@ -2251,8 +2320,11 @@ load_table_fun(#net_load{cstruct=Cs, table=Tab, reason=Reason, opt_reply_to=Repl
 		    Res = mnesia_loader:net_load_table(Tab, Reason, Active, Cs),
 		    case Res of
 			{loaded, ok} ->
-			    Done#loader_done{needs_sync = true,
-					     reply = Res};
+                            %% The sender's registration can be lost on a peer restart.
+                            %% add_table_copy handles its own announcement.
+                            Done#loader_done{needs_announce = not AddTableCopy,
+                                             needs_sync = true,
+                                             reply = Res};
 			{not_loaded, _} ->
 			    Done#loader_done{is_loaded = false,
 					     reply = Res}
@@ -2278,7 +2350,7 @@ load_table_fun(#disc_load{table=Tab, reason=Reason, opt_reply_to=ReplyTo}) ->
 	    fun() ->
 		    case mnesia_loader:net_load_table(Tab, Reason, Active, Cs) of
 			{loaded, ok} ->
-			    Done#loader_done{needs_sync = true};
+                            Done#loader_done{needs_announce = true, needs_sync = true};
 			{not_loaded, storage_unknown} ->
 			    Done#loader_done{is_loaded = false};
 			{not_loaded, ErrReason} ->

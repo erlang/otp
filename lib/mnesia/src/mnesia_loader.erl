@@ -285,7 +285,12 @@ init_receiver(Node, Tab,Storage,Cs,Reason) ->
                         TabSize,DetsData],
 			Pid = spawn_link(?MODULE, spawned_receiver, Args),
 			put(mnesia_real_loader, Pid),
-			wait_on_load_complete(Pid)
+                        case wait_on_load_complete(Pid) of
+                            ok ->
+                                mnesia_controller:sync_missing_replicas(Tab, Cs),
+                                activate_copy(Tab, Storage);
+                            Error -> Error
+                        end
 		end
 	end,
     Res =
@@ -305,7 +310,7 @@ init_receiver(Node, Tab,Storage,Cs,Reason) ->
 		fatal("Cannot create table ~tp: ~tp~n",
 		      [[Tab, Storage], Result]);
             {atomic, ok} ->
-                mnesia_controller:i_have_tab(Tab, Cs),
+                ?eval_debug_fun({?MODULE, before_announce}, Tab),
                 ok;
 	    {atomic, Result} ->
                 Result;
@@ -408,7 +413,12 @@ do_init_table(Tab,Storage,Cs,SenderPid,
 	    Node = node(SenderPid),
 	    put(mnesia_table_receiver, {Tab, Node, SenderPid}),
 	    mnesia_tm:block_tab(Tab),
-	    case init_table(Tab,Storage,Init,DetsInfo,SenderPid) of
+            Receiver = case OrigTabRec == self() of
+                           true -> undefined;
+                           false -> self()
+                       end,
+            set({Tab, copy_receiver}, {Receiver, SenderPid}),
+            try init_table(Tab,Storage,Init,DetsInfo,SenderPid) of
 		ok ->
 		    tab_receiver(Node,Tab,Storage,Cs,OrigTabRec);
 		Reason ->
@@ -416,7 +426,9 @@ do_init_table(Tab,Storage,Cs,SenderPid,
 		    verbose("~ts: ~tp: ~tp~n", [Msg, Tab, Reason]),
                     SenderPid ! {copier_done, node()},
 		    down(Tab, Storage)
-	    end;
+            after
+                mnesia_lib:unset({Tab, copy_receiver})
+            end;
 	Error ->
             SenderPid ! {copier_done, node()},
 	    Error
@@ -640,19 +652,26 @@ finish_copy(Storage,Tab,Cs,SenderPid,DatBin,OrigTabRec) ->
             subscr_postprocess(TabRef, Cs#cstruct.record_name),
 	    %% OrigTabRec must not be the spawned tab-receiver
 	    %% due to old protocol.
+            ?eval_debug_fun({?MODULE, before_ack}, Tab),
 	    SenderPid ! {OrigTabRec, no_more},
             Ref = monitor(process, SenderPid),
             %% and all remaining events
             subscr_receiver(TabRef, Cs#cstruct.record_name, Ref),
-	    mnesia_index:init_index(Tab, Storage),
-	    snmpify(Tab, Storage),
-	    mnesia_tm:unblock_tab(Tab),
-	    ok;
+            %% A schema operation has no separate loader to finish the copy.
+            case OrigTabRec == self() of
+                true -> activate_copy(Tab, Storage);
+                false -> ok
+            end;
 	{error, Reason} ->
 	    Msg = "Failed to handle last",
 	    verbose("~ts: ~tp: ~tp~n", [Msg, Tab, Reason]),
 	    down(Tab, Storage)
     end.
+
+activate_copy(Tab, Storage) ->
+    mnesia_index:init_index(Tab, Storage),
+    snmpify(Tab, Storage),
+    mnesia_tm:unblock_tab(Tab).
 
 subscr_postprocess(TabRef, RecName) ->
     % process events received during table copying
@@ -1081,7 +1100,6 @@ send_packet(_N, _Pid, _Chunk, DataState) ->
     DataState.
 
 finish_copy(Pid, Tab, Storage, RemoteS, NeedLock) ->
-    RecNode = node(Pid),
     Node = node(Pid),
     Trans =
 	fun() ->
@@ -1092,24 +1110,34 @@ finish_copy(Pid, Tab, Storage, RemoteS, NeedLock) ->
                         receiver_died
                 after 0 ->
                         A = val({Tab, access_mode}),
-                        mnesia_controller:sync_and_block_table_whereabouts(Tab, RecNode, RemoteS, A),
-                        mnesia_checkpoint:tm_add_copy(Tab, RecNode),
-                        DatBin = dat2bin(Tab, ?catch_val({Tab, storage_type}), RemoteS),
-                        Pid ! {self(), {no_more, DatBin}},
-                        receive
-                            {Pid, no_more} -> % Dont bother about the spurious 'more' message
-                                %% Sync mnesia_tm (before unsubscribing)
-                                mnesia_tm:sync(),
-                                cleanup_tab_copier(Pid, Storage, Tab),
-                                no_more;
-                            {copier_done, Node} ->
-                                verbose("Tab receiver ~tp crashed (more): ~p~n", [Tab, Node]),
+                        case mnesia_controller:sync_and_block_table_whereabouts(Tab, Node, RemoteS, A) of
+                            ok ->
+                                send_last(Pid, Tab, Storage, RemoteS);
+                            stale ->
+                                Pid ! {copier_done, node()},
                                 cleanup_tab_copier(Pid, Storage, Tab),
                                 receiver_died
                         end
                 end
 	end,
     mnesia:transaction(Trans).
+
+send_last(Pid, Tab, Storage, RemoteS) ->
+    Node = node(Pid),
+    mnesia_checkpoint:tm_add_copy(Tab, Node),
+    DatBin = dat2bin(Tab, ?catch_val({Tab, storage_type}), RemoteS),
+    Pid ! {self(), {no_more, DatBin}},
+    Result = receive
+                 {Pid, no_more} ->
+                     %% Sync mnesia_tm before unsubscribing.
+                     mnesia_tm:sync(),
+                     no_more;
+                 {copier_done, Node} ->
+                     verbose("Tab receiver ~tp crashed (more): ~p~n", [Tab, Node]),
+                     receiver_died
+             end,
+    cleanup_tab_copier(Pid, Storage, Tab),
+    Result.
 
 cleanup_tab_copier(Pid, Storage, Tab) ->
     mnesia_subscr:unsubscribe(Pid, {table, Tab}),
