@@ -2038,6 +2038,51 @@ bad_decode_2(Config) when is_list(Config) ->
     {error,formerr} =
         inet_dns:decode(<< Start_NAPTR/binary, 255, Tail_NAPTR/binary >>),
 
+    %% RR types that decode_type/1 maps to atoms but that have
+    %% no specific data decoding should return the raw data
+    %% instead of crashing with function_clause,
+    %% and it should be possible to encode them again
+    Header =
+        << ID:16,
+           QR:1, OPCODE:4, 0:1, 0:1, RD:1,
+           0:1, 0:3, RCODE:4,
+           0:16, 1:16, 0:16, 0:16 >>,
+    RData = <<1,2,3,4>>,
+    RawTypes =
+        [{in, 1, TypeNum, Type}
+         || {TypeNum, Type} <-
+                [{100, uinfo}, {101, uid}, {102, gid}, {103, unspec},
+                 {251, ixfr}, {252, axfr}, {253, mailb}, {254, maila},
+                 {255, any}]]
+        ++
+        %% The address types have a data format only in class IN
+        [{Class, ClassNum, TypeNum, Type}
+         || {ClassNum, Class} <- [{3, chaos}, {4, hs}],
+            {TypeNum, Type} <- [{1, a}, {11, wks}, {28, aaaa}]],
+    _ = [begin
+             Msg = << Header/binary,
+                      0, TypeNum:16, ClassNum:16, 0:32,
+                      (byte_size(RData)):16, RData/binary >>,
+             {ok, #dns_rec{
+                     anlist =
+                         [#dns_rr{ type = Type, class = Class,
+                                   data = RData }] } = Rec} =
+                 inet_dns:decode(Msg),
+             Msg = inet_dns:encode(Rec)
+         end || {Class, ClassNum, TypeNum, Type} <- RawTypes],
+
+    %% In class IN the address types have a data format,
+    %% so raw data should not be possible to encode
+    _ = [try inet_dns:encode(
+                #dns_rec{
+                   header = #dns_header{},
+                   anlist = [#dns_rr{ type = Type, class = in,
+                                      data = RData }] }) of
+             Encoded -> ct:fail({encoded, Type, Encoded})
+         catch
+             error:{badmatch, RData} -> ok
+         end || Type <- [a, wks, aaaa]],
+
     ok.
 
 %% %%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%
