@@ -39,6 +39,7 @@
          t_load_race/1,
          t_call_nif_early/1,
          load_traced_nif/1,
+         load_lock_count_rejected/1, load_lock_count_purged/1,
          select/1, select_scheduler/1,
          select_steal/1, select_error/1,
          monitor_process_a/1,
@@ -233,6 +234,7 @@ all() ->
      t_load_race,
      t_call_nif_early,
      load_traced_nif,
+     load_lock_count_rejected, load_lock_count_purged,
      binaries, get_string, get_string_length,
      get_atom, get_atom_length, make_new_atoms, make_existing_atoms,
      maps, api_macros, from_array,
@@ -308,6 +310,18 @@ init_per_testcase(nif_whereis_threaded, Config) ->
         true -> Config;
         false -> {skip, "No thread support"}
     end;
+init_per_testcase(Case, Config) when Case =:= load_lock_count_rejected;
+                                    Case =:= load_lock_count_purged ->
+    case erlang:system_info(lock_counting) of
+        true ->
+            OldMask = erts_debug:lcnt_control(mask),
+            OldCopySave = erts_debug:lcnt_control(copy_save),
+            ok = erts_debug:lcnt_control(copy_save, false),
+            ok = erts_debug:lcnt_control(mask, [generic]),
+            [{lock_count_options, {OldMask, OldCopySave}} | Config];
+        false ->
+            {skip, "Lock counting is not enabled"}
+    end;
 init_per_testcase(Select, Config) when Select =:= select;
                                        Select =:= select_steal;
                                        Select =:= select_scheduler ->
@@ -325,6 +339,12 @@ init_per_testcase(_Case, Config) ->
 
 end_per_testcase(t_on_load, _Config) ->
     ets:delete(nif_SUITE),
+    testcase_cleanup();
+end_per_testcase(Case, Config) when Case =:= load_lock_count_rejected;
+                                   Case =:= load_lock_count_purged ->
+    {OldMask, OldCopySave} = ?config(lock_count_options, Config),
+    ok = erts_debug:lcnt_control(mask, OldMask),
+    ok = erts_debug:lcnt_control(copy_save, OldCopySave),
     testcase_cleanup();
 end_per_testcase(_Func, _Config) ->
     testcase_cleanup().
@@ -3256,6 +3276,46 @@ neg(Config) when is_list(Config) ->
     {error,{bad_lib,"Duplicate NIF entry for"++_}} = nif_mod:load_nif_lib(Config, 5),
     verify_tmpmem(TmpMem),
     ok.
+
+%% A NIF load callback that rejects the load must leave no nif_load lock.
+load_lock_count_rejected(Config) when is_list(Config) ->
+    load_lock_count_module(Config),
+    Before = nif_load_lock_count(),
+    {error, {load, _}} = nif_mod:load_nif_lib(Config, 1, [{return, 1}]),
+    wait_for_nif_load_locks(Before, 100).
+
+%% Purging a loaded NIF must remove its nif_load lock from the counters.
+load_lock_count_purged(Config) when is_list(Config) ->
+    load_lock_count_module(Config),
+    Before = nif_load_lock_count(),
+    ok = nif_mod:load_nif_lib(Config, 1),
+    1 = nif_mod:lib_version(),
+    ?assertEqual(Before + 1, nif_load_lock_count()),
+    true = erlang:delete_module(nif_mod),
+    true = erlang:purge_module(nif_mod),
+    receive unloaded -> ok after 5000 -> ct:fail(unload_timeout) end,
+    wait_for_nif_load_locks(Before, 100).
+
+load_lock_count_module(Config) ->
+    File = filename:join(?config(data_dir, Config), "nif_mod"),
+    {ok, nif_mod, Bin} = compile:file(File, [binary, return_errors]),
+    {module, nif_mod} = erlang:load_module(nif_mod, Bin).
+
+nif_load_lock_count() ->
+    [{duration, _}, {locks, Locks}] = erts_debug:lcnt_collect(),
+    length([Lock || {nif_load, _, _, _} = Lock <- Locks]).
+
+wait_for_nif_load_locks(Expected, 0) ->
+    ?assertEqual(Expected, nif_load_lock_count());
+wait_for_nif_load_locks(Expected, Attempts) ->
+    %% Lock-counter removal is deferred until a thread progress cleanup.
+    case nif_load_lock_count() of
+        Expected ->
+            ok;
+        _ ->
+            timer:sleep(50),
+            wait_for_nif_load_locks(Expected, Attempts - 1)
+    end.
 
 %% Test all enif_is functions
 is_checks(Config) when is_list(Config) ->
