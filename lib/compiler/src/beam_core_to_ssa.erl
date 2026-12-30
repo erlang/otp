@@ -1615,18 +1615,26 @@ match_fun(Val) ->
 reorder_bin_ints([_]=Cs) ->
     Cs;
 reorder_bin_ints(Cs0) ->
-    %% It is safe to reorder clauses that match binaries if all
-    %% of the followings conditions are true:
+    %% It is safe to move clauses whose pattern ends earlier before
+    %% clauses that continue matching, when the following conditions
+    %% are true:
     %%
-    %% * The first segments for all of them match the same number of
-    %%   bits (guaranteed by caller).
+    %% * The first segments for all of them match the same value and
+    %%   the same number of bits (guaranteed by caller).
     %%
-    %% * All segments have fixed sizes.
+    %% * All segments have fixed sizes, and none of them matches '_'.
     %%
     %% * The patterns that follow are also safe to re-order.
+    %%
+    %% If 2 patterns can match the same binary, it is unsafe to
+    %% reorder them. Therefore the original order needs to have precedence
+    %% over term-order. For example:
+    %%    g(<<97,18:8>>) -> first;
+    %%    g(<<97,1:4,2:4>>) -> second.
     try
-        Cs = sort([{reorder_bin_int_sort_key(C),C} || C <- Cs0]),
-        [C || {_,C} <:- Cs]
+        Cs = sort([{reorder_bin_int_sort_key(C),I,C} ||
+                      {I,C} <- lists:enumerate(Cs0)]),
+        [C || {_,_,C} <:- Cs]
     catch
         throw:not_possible ->
             Cs0
@@ -1646,11 +1654,15 @@ reorder_bin_int_sort_key(#iclause{pats=[Pat|More],guard=#c_literal{val=true}}) -
             throw(not_possible)
     end,
 
-    %% Ensure that the remaining segments have fixed sizes. For example, the following
+    %% Ensure that the remaining segments have fixed sizes and that
+    %% none of them matches '_'. For example, the following
     %% clauses are not safe to re-order:
     %%    f(<<"dd",_/binary>>) -> dd;
     %%    f(<<"d",_/binary>>) -> d.
-    ensure_fixed_size(Pat#cg_bin_int.next),
+    %%
+    %%    f(<<97,_:8,1:8>>) -> first;
+    %%    f(<<97,5:8,_:8>>) -> second.
+    ensure_lit_segments(Pat#cg_bin_int.next),
 
     case Pat of
         #cg_bin_int{val=Val,next=#cg_bin_end{}} ->
@@ -1663,14 +1675,14 @@ reorder_bin_int_sort_key(#iclause{pats=[Pat|More],guard=#c_literal{val=true}}) -
 reorder_bin_int_sort_key(#iclause{}) ->
     throw(not_possible).
 
-ensure_fixed_size(#cg_bin_seg{size=Size,next=Next}) ->
-    case Size of
-        #b_literal{val=Sz} when is_integer(Sz) ->
-            ensure_fixed_size(Next);
+ensure_lit_segments(#cg_bin_seg{size=Size,seg=Seg,next=Next}) ->
+    case {Size, Seg} of
+        {#b_literal{val=Sz}, #b_literal{}} when is_integer(Sz) ->
+            ensure_lit_segments(Next);
         _ ->
             throw(not_possible)
     end;
-ensure_fixed_size(#cg_bin_end{}) ->
+ensure_lit_segments(#cg_bin_end{}) ->
     ok.
 
 %% match_value([Var], Con, [Clause], Default, State) -> {SelectExpr,State}.
