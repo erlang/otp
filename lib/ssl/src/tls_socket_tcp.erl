@@ -93,6 +93,8 @@ peername(Socket) ->
     case socket:peername(Socket) of
         {ok, #{addr := Addr, port := Port}} ->
             {ok, {Addr, Port}};
+        {ok, #{family := local, path := Path}} ->
+            {ok, {local, Path}};
         Err ->
             Err
     end.
@@ -101,6 +103,8 @@ sockname(Socket) ->
     case socket:sockname(Socket) of
         {ok, #{addr := Addr, port := Port}} ->
             {ok, {Addr, Port}};
+        {ok, #{family := local, path := Path}} ->
+            {ok, {local, Path}};
         Err ->
             Err
     end.
