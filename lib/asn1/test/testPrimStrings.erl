@@ -506,6 +506,11 @@ numeric_string(Rules) ->
 						<<16#32,128,18,3,16#4A,16#6F,
 						 16#6E,18,2,16#65,16#73,0,0>>),
 	    ok;
+        per ->
+            %% At 16 bits only the variable-size string is octet-aligned.
+            Value = {'NsAlignment',true,"1234","5678"},
+            <<1:1,16#2345:16,3:2,0:5,16#6789:16>> =
+                roundtrip('NsAlignment', Value);
 	_ ->
 	    ok
     end,
