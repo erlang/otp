@@ -60,7 +60,8 @@
          bs_test_tail/1,
          otp_19019/1,
          gh_10878/1,
-         repeated_native_match/1]).
+         repeated_native_match/1,
+         gh_12256/1]).
 
 -export([coverage_id/1,coverage_external_ignore/2]).
 
@@ -108,7 +109,8 @@ groups() ->
        bs_test_tail,
        otp_19019,
        gh_10878,
-       repeated_native_match]}].
+       repeated_native_match,
+       gh_12256]}].
 
 init_per_suite(Config) ->
     test_lib:recompile(?MODULE),
@@ -3404,6 +3406,19 @@ count_newlines(<<_:1/unit:8,B/binary>>, Count) ->
     count_newlines(B, Count);
 count_newlines(<<>>, Count) ->
     Count.
+
+gh_12256(_Config) ->
+    first = gh_12256_1(id(<<97,5,1>>)),
+    second = gh_12256_1(id(<<97,5,2>>)),
+
+    first = gh_12256_2(id(<<97,18:8>>)),
+    first = gh_12256_2(id(<<97,1:4,2:4>>)),
+
+    ok.
+
+gh_12256_1(<<97,_:8,1:8>>) -> first; gh_12256_1(<<97,5:8,_:8>>) -> second.
+
+gh_12256_2(<<97,18:8>>) -> first; gh_12256_2(<<97,1:4,2:4>>) -> second.
 
 %%% Utilities.
 
