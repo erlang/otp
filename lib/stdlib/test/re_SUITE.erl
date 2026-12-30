@@ -983,10 +983,10 @@ match_limit(Config) when is_list(Config) ->
     Subject = lists:duplicate(30, $a) ++ "b",
     {match,[{0,0}]} = re:run(Subject,"|(a|aa)+$",[report_errors]),
     {error,match_limit} = re:run(Subject,"|(a|aa)+$",[{match_limit,3000},
-						      report_errors,global]),
+                                                      report_errors,global]),
     {error,match_limit_recursion} =
-	re:run(Subject,"|(a|aa)+$",[{match_limit_recursion,5},
-				    report_errors,global]),
+        re:run(Subject,"|(a|aa)+$",[{match_limit_recursion,5},
+                                    report_errors,global]),
     ["aaaaaaaaaaaaaz"] = re:split("aaaaaaaaaaaaaz","(a+)*zz",
 				  [{match_limit_recursion,10},{return,list}]),
     ["aaaaaaaaaaaaaz"] = re:split("aaaaaaaaaaaaaz","(a+)*zz",
