@@ -768,7 +768,8 @@ decode_data(Data, ?S_CAA, _) ->
 %%
 %% sofar unknown or non standard, including types that decode_type/1
 %% maps to an atom but that have no specific data format here
-%% (uinfo, uid, gid, unspec, ixfr, axfr, mailb, maila, any)
+%% (uinfo, uid, gid, unspec, ixfr, axfr, mailb, maila, any),
+%% and a, aaaa and wks in other classes than IN
 decode_data(Data, _Type, _) ->
     Data.
 
@@ -916,6 +917,12 @@ encode_data(Comp, Pos, Type, Class, Data) ->
     end.
 %%
 %%
+%% Raw data, as decoded for these types in other classes than IN
+encode_data(Comp, _, Type, Data)
+  when is_binary(Data),
+       (Type =:= ?S_A orelse Type =:= ?S_AAAA orelse Type =:= ?S_WKS) ->
+    encode_data(Comp, Data);
+%%
 %% Standard RRs (any class)
 encode_data(Comp, _, ?S_A, Addr) ->
     {A,B,C,D} = Addr,
@@ -1017,8 +1024,9 @@ encode_data(Comp, _, ?S_TSIG, Data)->
 	     OtherLen:16, OtherData:OtherLen/binary>>,
     {DataB,Comp};
 %%
-%% sofar unknown or non standard
-encode_data(Comp, _Pos, Type, Data) when is_integer(Type) ->
+%% sofar unknown or non standard, including the types that
+%% decode_data/3 returns the raw data for
+encode_data(Comp, _Pos, _Type, Data) ->
     encode_data(Comp, Data).
 %%
 %% Passthrough
