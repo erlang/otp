@@ -511,6 +511,11 @@ open_output_file(Name) ->
         {error, enoent} ->
             ok = make_dirs(Name, file),
             file:open(Name, [write, raw, binary]);
+        {error, eacces} = Err ->
+            case file:delete(Name) of
+                ok -> file:open(Name, [write, raw, binary]);
+                {error, _} -> Err
+            end;
         {error, _} = Err ->
             Err
     end.
