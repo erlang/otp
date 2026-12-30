@@ -394,6 +394,51 @@ t_epp_dodger(Config) when is_list(Config) ->
     PrivDir   = ?config(priv_dir, Config),
     Filenames = test_files(),
     ok = test_epp_dodger(Filenames,DataDir,PrivDir),
+
+    %% A guard sequence is not a single expression. Keep the body as text.
+    File = filename:join(PrivDir, "guards.erl"),
+    ok = file:write_file(File, "-define(GUARD(), false; true).\n"
+                               "-define(MACRO(Arg), false; true).\n"
+                               "-define(GUARD(X,Y), X; ?OTHER(Y#rec.value, ?N())).\n"
+                               "-define('? fn'(X), X; true).\n"
+                               "-define(BLOCKS(X), X; ?N(fun() -> maybe X end end)).\n"
+                               "-define(RETRY(X), X or true.\n"),
+    {ok, [Empty, Single, Guard, Quoted, Blocks, Retry]} = epp_dodger:parse_file(File),
+    [EmptyHead, _] = erl_syntax:attribute_arguments(Empty),
+    [] = erl_syntax:application_arguments(EmptyHead),
+    [SingleHead, SingleBody] = erl_syntax:attribute_arguments(Single),
+    {call, _, {var, _, 'MACRO'}, [{var, _, 'Arg'}]} = erl_syntax:revert(SingleHead),
+    "false ; true " = erl_syntax:text_string(SingleBody),
+    [Head, Body] = erl_syntax:attribute_arguments(Guard),
+    {call, _, {var, _, 'GUARD'}, [{var, _, 'X'}, {var, _, 'Y'}]} =
+        erl_syntax:revert(Head),
+    {ok, Tokens, _} = erl_scan:string("X; ?OTHER(Y#rec.value, ?N())"),
+    {ok, Tokens, _} = erl_scan:string(erl_syntax:text_string(Body)),
+    [QuotedHead, _] = erl_syntax:attribute_arguments(Quoted),
+    '? fn' = erl_syntax:atom_value(erl_syntax:application_operator(QuotedHead)),
+    [_, BlockBody] = erl_syntax:attribute_arguments(Blocks),
+    {ok, BlockTokens, _} = erl_scan:string("X; ?N(fun() -> maybe X end end)"),
+    {ok, BlockTokens, _} = erl_scan:string(erl_syntax:text_string(BlockBody)),
+    %% A missing ')' can still be repaired if the result parses normally.
+    [_, RetryBody] = erl_syntax:attribute_arguments(Retry),
+    infix_expr = erl_syntax:type(RetryBody),
+
+    %% Keep parser diagnostics for malformed definitions and unsupported sigils.
+    ok = file:write_file(File, "-define(not(X), false; true).\n"
+                               "-define(M(42), false; true).\n"
+                               "-define(M(X+Y), false; true).\n"
+                               "-define(M(X,X), false; true).\n"
+                               "-define(M(X), X =:= ~\"ok\"; false).\n"
+                               "-define(M(X), ?N(X).\n"
+                               "-define(M(X), ?N(X,)).\n"
+                               "-define(M(X), ?N(?G(,X))).\n"
+                               "-define(M(X), ?N(fun() -> X)).\n"
+                               "-define(M(X), ?N(maybe X)).\n"
+                               "-define(M(X), false; true.\n"
+                               "-define(M(), .\n"),
+    {ok, Errors} = epp_dodger:parse_file(File),
+    [1,2,3,4,5,6,7,8,9,10,11,12] =
+        lists:map(fun({error, {Line, erl_parse, _}}) -> Line end, Errors),
     ok.
 
 t_epp_dodger_clever(Config) when is_list(Config) ->

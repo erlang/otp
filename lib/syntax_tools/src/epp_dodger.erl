@@ -529,7 +529,11 @@ filter_form(T) ->
 normal_parser(Ts0, Opt) ->
     case scan_form(Ts0, Opt) of
 	Ts when is_list(Ts) ->
-	    rewrite_form(parse_tokens(Ts));
+            try parse_tokens(Ts) of
+                Form -> rewrite_form(Form)
+            catch
+                throw:{parse_error, _}=Error -> fix_define_with_args(Ts0, Error)
+            end;
 	Node ->
 	    Node
     end.
@@ -777,11 +781,79 @@ fix_define([{atom, Anno, ?pp_form}, {'(', _}, {')', _}, {'->', _},
 	    {atom, AnnoA, define}, {'(', _}, N, {',', _} | Ts]) ->
     [{dot, _}, {')', _} | Ts1] = lists:reverse(Ts),
     S = tokens_to_string(lists:reverse(Ts1)),
-    A = erl_syntax:set_pos(erl_syntax:atom(define), AnnoA),
-    Txt = erl_syntax:set_pos(erl_syntax:text(S), AnnoA),
-    {form, erl_syntax:set_pos(erl_syntax:attribute(A, [N, Txt]), Anno)};
+    {form, define_form(Anno, AnnoA, N, S)};
 fix_define(_Ts) ->
     error.
+
+%% A guard sequence cannot be parsed as a single expression. Parse the
+%% head separately and keep the body as text, before macro rewriting.
+fix_define_with_args([{'-', _}, {atom, Anno, define}, {'(', _},
+                      {Kind, Pos, _}=Name | [{'(', _} | _]=Ts], Error)
+  when Kind =:= atom; Kind =:= var ->
+    maybe
+        %% The first ')' must end a list of distinct variables.
+        {Params, [Close, {',', _} | Rest]} ?=
+            lists:splitwith(fun(T) -> erl_scan:category(T) =/= ')' end, Ts),
+        [{dot, _}=Dot, {')', _} | Rev] ?= lists:reverse(Rest),
+        {ok, [{call, _, Name, Args}]} ?=
+            erl_parse:parse_exprs([Name | Params] ++ [Close, Dot]),
+        Arity = length(Args),
+        Arity ?= length(lists:usort([V || {var, _, V} <- Args])),
+        Body = lists:reverse(Rev),
+        true ?= valid_define_body(mark_define_blocks(Body)),
+        Head = erl_syntax:set_pos(erl_syntax:application(Name, Args), Pos),
+        Text = lists:append([define_token(T) || T <- Body]),
+        define_form(Anno, Anno, Head, Text)
+    else
+        _ -> throw(Error)
+    end;
+fix_define_with_args(_, Error) ->
+    throw(Error).
+
+%% tokens_to_string/1 cannot represent sigils. Check nested calls after
+%% removing the final ')', allowing () but no leading or trailing comma.
+valid_define_body([{sigil_prefix, _, _} | _]) -> false;
+valid_define_body([{'?', _}, {'?', _} | Ts]) -> valid_define_body(Ts);
+valid_define_body([{'?', _}, {Kind, _, _} | [{'(', _} | _]=Ts])
+  when Kind =:= atom; Kind =:= var ->
+    try skip_macro_args(Ts) of
+        {[_, {',', _} | _], _} -> false;
+        {Args, _} ->
+            case lists:reverse(Args) of
+                [_, {',', _} | _] -> false;
+                _ -> valid_define_body(Ts)
+            end
+    catch
+        throw:{error, macro_args} -> false
+    end;
+valid_define_body([_ | Ts]) -> valid_define_body(Ts);
+valid_define_body([]) -> true.
+
+%% For validation only, let skip_macro_args/1 balance maybe and fun
+%% clauses like begin/end. Fun types and references need no end.
+mark_define_blocks([{'maybe', A} | Ts]) ->
+    [{'begin', A} | mark_define_blocks(Ts)];
+mark_define_blocks([{'fun', A} | [{var, _, _}, {'(', _} | _]=Ts]) ->
+    [{'begin', A} | mark_define_blocks(Ts)];
+mark_define_blocks([{'fun', A}=Fun | [{'(', _} | _]=Ts]) ->
+    Token = try skip_macro_args(Ts) of
+                {_, [{K, _} | _]} when K =:= '->'; K =:= 'when' -> {'begin', A};
+                _ -> Fun
+            catch
+                throw:{error, macro_args} -> Fun
+            end,
+    [Token | mark_define_blocks(Ts)];
+mark_define_blocks([T | Ts]) -> [T | mark_define_blocks(Ts)];
+mark_define_blocks([]) -> [].
+
+%% Whitespace after a record field dot would terminate the form.
+define_token({'.', _}) -> ".";
+define_token(T) -> tokens_to_string([T]).
+
+define_form(Anno, AnnoA, Head, Text) ->
+    A = erl_syntax:set_pos(erl_syntax:atom(define), AnnoA),
+    Txt = erl_syntax:set_pos(erl_syntax:text(Text), AnnoA),
+    erl_syntax:set_pos(erl_syntax:attribute(A, [Head, Txt]), Anno).
 
 -doc """
 Generates a string corresponding to the given token sequence.
