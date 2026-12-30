@@ -41,6 +41,9 @@ on:
       build-c-code:
         description: "'true' if C code must be rebuilt"
         value: ${{ jobs.pack.outputs.build-c-code }}
+      update-preloaded:
+        description: "'true' if preloaded modules have source changes"
+        value: ${{ jobs.pack.outputs.update-preloaded }}
       # this echo below is due to a limitation where github erases the outsputs from other jobs.
       base_branch:
         value: ${{ inputs.base_branch }}
@@ -57,9 +60,10 @@ jobs:
       actions: write   # actions/upload-artifact
     if: github.repository == 'erlang/otp' || github.event_name != 'schedule' || inputs.bypass_erlang_repo
     outputs:
-      changes:      ${{ steps.changes.outputs.changes }}
-      build-c-code: ${{ steps.build-c-code.outputs.value }}
-      all:          ${{ steps.apps.outputs.all }}
+      changes:          ${{ steps.changes.outputs.changes }}
+      build-c-code:     ${{ steps.build-c-code.outputs.value }}
+      update-preloaded: ${{ steps.cache.outputs.preloaded }}
+      all:              ${{ steps.apps.outputs.all }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -157,6 +161,8 @@ jobs:
                 - deleted: '**'
             bootstrap:
                 - 'bootstrap/**'
+            preloaded:
+                - 'erts/preloaded/src/**'
             configure:
                 - '**.ac'
                 - '**.in'

@@ -286,6 +286,8 @@ error
 
 -define(ON_LOAD_HANDLER, init__boot__on_load_handler).
 
+%% Each prepared module holds loader memory until finish_loading/1.
+-define(MAX_LOAD_BATCH, 500).
 
 debug(false, _) -> ok;
 debug(_, T)     -> erlang:display(T).
@@ -1355,11 +1357,26 @@ ensure_modules_loaded(Mods, Loaded) ->
     end.
 
 do_load_modules(Mods) ->
-    {ok,{Prep0,[]}} = erl_prim_loader:get_modules(Mods, prepare_loading_fun()),
-    Prep = [Code || {_,{prepared,Code,_}} <- Prep0],
-    ok = erlang:finish_loading(Prep),
+    Prep0 = load_batches(Mods),
     _ = [do_load_module(Mod, Beam) || {Mod,{on_load, Beam, _Full}} <- Prep0],
     [{Mod,Full} || {Mod,{_,_,Full}} <- Prep0].
+
+%% Batches load in order; on_load functions run after the last one.
+load_batches([]) ->
+    [];
+load_batches(Mods) ->
+    {Batch,Rest} = split_batch(Mods, ?MAX_LOAD_BATCH, []),
+    {ok,{Prep0,[]}} = erl_prim_loader:get_modules(Batch, prepare_loading_fun()),
+    Prep = [Code || {_,{prepared,Code,_}} <- Prep0],
+    ok = erlang:finish_loading(Prep),
+    Prep0 ++ load_batches(Rest).
+
+split_batch([], _N, Acc) ->
+    {reverse(Acc),[]};
+split_batch(Mods, 0, Acc) ->
+    {reverse(Acc),Mods};
+split_batch([M|Ms], N, Acc) ->
+    split_batch(Ms, N - 1, [M|Acc]).
 
 has_small_memory() ->
     %% Heuristic for small memory. If true, we'll try to preserve
