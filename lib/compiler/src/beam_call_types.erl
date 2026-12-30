@@ -1195,7 +1195,15 @@ types(maps, with, [Keys, Map0]) ->
               end,
     sub_unsafe(RetType, [proper_list(), #t_map{}]);
 types(maps, without, [Keys, Map]) ->
-    RetType = maps_remove_type(erlang_hd_type(Keys), Map),
+    KeyType = case meet(Keys, proper_list()) of
+                  #t_cons{type=Type} ->
+                      Type;
+                  _ ->
+                      %% The list may be empty, in which case no keys are
+                      %% removed.
+                      any
+              end,
+    RetType = maps_remove_type(KeyType, Map),
     sub_unsafe(RetType, [proper_list(), #t_map{}]);
 
 %% Catch-all clause for unknown functions.

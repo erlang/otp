@@ -1437,6 +1437,13 @@ cover_maps_functions(_Config) ->
     ?assertError(_, maps:with([], not_a_map)),
     ?assertError(_, maps:with([foobar], not_a_map)),
 
+    #{ a := 1 } = AlwaysA = maps:without([a || _ <- id([])], #{ a => 1 }),
+    true = maps:is_key(a, AlwaysA),
+    NeverA = maps:without([a || _ <- id([1])], #{ a => 1 }),
+    false = maps:is_key(a, NeverA),
+    NoA = maps:without([a], #{ a => 1, id(b) => 2 }),
+    false = maps:is_key(a, NoA),
+
     ?assertError(_, maps:without(not_a_list, #{})),
     ?assertError(_, maps:without([], not_a_map)),
 
