@@ -1337,7 +1337,14 @@ premaster_secret(#client_psk_identity{identity = PSKIdentity}, PSKLookup) ->
 premaster_secret({psk, PSKIdentity}, PSKLookup) ->
     psk_secret(PSKIdentity, PSKLookup);
 premaster_secret(#'ECPoint'{} = ECPoint, #'ECPrivateKey'{} = ECDHKeys) ->
-    public_key:compute_key(ECPoint, ECDHKeys);
+    try public_key:compute_key(ECPoint, ECDHKeys)
+    catch
+        error:Reason ->
+            %% Only the reason is logged, the stacktrace arguments contain
+            %% our own ephemeral private key.
+            ?SSL_LOG(debug, crypto_error, [{reason, Reason}]),
+            throw(?ALERT_REC(?FATAL, ?ILLEGAL_PARAMETER))
+    end;
 premaster_secret(EncSecret, #'RSAPrivateKey'{} = RSAPrivateKey) ->
     try public_key:decrypt_private(EncSecret, RSAPrivateKey,
 				   [{rsa_pad, rsa_pkcs1_padding}])
