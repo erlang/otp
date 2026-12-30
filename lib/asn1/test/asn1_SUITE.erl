@@ -354,6 +354,7 @@ testPrimStrings_cases(Rule, Opts) ->
     testPrimStrings:octet_string(Rule),
     testPrimStrings:numeric_string(Rule),
     testPrimStrings:other_strings(Rule),
+    testPrimStrings:one_char_strings(Rule),
     case Rule of
         jer ->
             ok;

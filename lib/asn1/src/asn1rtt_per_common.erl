@@ -24,7 +24,7 @@
 
 -include("asn1_records.hrl").
 
--export([decode_fragmented/3,
+-export([decode_fragmented/3,decode_fragmented_length/2,
 	 decode_compact_bit_string/1,
 	 decode_legacy_bit_string/1,
 	 decode_named_bit_string/2,
@@ -35,7 +35,7 @@
 	 encode_chars/2,encode_chars/3,
 	 encode_chars_compact_map/3,
 	 encode_chars_16bit/1,encode_big_chars/1,
-	 encode_fragmented/2,
+	 encode_fragmented/2,encode_fragmented_length/1,
 	 encode_oid/1,encode_relative_oid/1,
 	 encode_unconstrained_number/1,
 	 bitstring_from_positions/1,bitstring_from_positions/2,
@@ -66,6 +66,18 @@ decode_fragmented_1(<<1:1,1:1,SegSz0:6,Buf0/bitstring>>, Unit, Res0) ->
     <<Frag:SegSz/bitstring,Buf/bitstring>> = Buf0,
     Res = <<Res0/bitstring,Frag/bitstring>>,
     decode_fragmented_1(Buf, Unit, Res).
+
+%% Decode the total length of a fragmented string whose characters
+%% occupy no bits.
+decode_fragmented_length(SegSz, Buf) ->
+    decode_fragmented_length_1(Buf, SegSz * ?'16K').
+
+decode_fragmented_length_1(<<0:1,N:7,Buf/bitstring>>, Len) ->
+    {Len+N,Buf};
+decode_fragmented_length_1(<<1:1,0:1,N:14,Buf/bitstring>>, Len) ->
+    {Len+N,Buf};
+decode_fragmented_length_1(<<1:1,1:1,SegSz:6,Buf/bitstring>>, Len) ->
+    decode_fragmented_length_1(Buf, Len + SegSz * ?'16K').
 
 decode_named_bit_string(Val, NNL) ->
     Bits = [B || <<B:1>> <= Val],
@@ -131,6 +143,15 @@ encode_big_chars(Val) ->
 
 encode_fragmented(Bin, Unit) ->
     encode_fragmented_1(Bin, Unit, 4).
+
+%% Encode the length of a string whose characters occupy no bits.
+encode_fragmented_length(Len) when Len < 128 ->
+    [Len];
+encode_fragmented_length(Len) when Len < ?'16K' ->
+    [<<2:2,Len:14>>];
+encode_fragmented_length(Len) ->
+    N = min(Len div ?'16K', 4),
+    [<<3:2,N:6>>|encode_fragmented_length(Len - N * ?'16K')].
 
 encode_oid(Val) when is_tuple(Val) ->
     encode_oid(tuple_to_list(Val));
