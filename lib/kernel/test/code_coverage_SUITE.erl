@@ -24,6 +24,7 @@
 -export([all/0, suite/0, init_per_suite/1, end_per_suite/1]).
 -export([toggle_modes/1,
          get_coverage/1,
+         same_line/1,
          error_info/1]).
 
 -include_lib("common_test/include/ct.hrl").
@@ -44,7 +45,7 @@ end_per_suite(Config) ->
     Config.
 
 all() ->
-    [toggle_modes,get_coverage,error_info].
+    [toggle_modes,get_coverage,same_line,error_info].
 
 toggle_modes(_Config) ->
     none = code:get_coverage_mode(?MODULE),
@@ -252,6 +253,63 @@ do_ensure_no_line_coverage(M, Beam) ->
     none = code:get_coverage_mode(M),
     {'EXIT',{badarg,_}} = catch code:get_coverage(function, M),
     {'EXIT',{badarg,_}} = catch code:get_coverage(line, M),
+
+    unload(M),
+
+    ok.
+
+%% Test that executable_line instructions with different cover ids get
+%% their own counters even when they are on the same line.
+same_line(Config) ->
+    PrivDir = proplists:get_value(priv_dir, Config),
+    OldMode = code:get_coverage_mode(),
+
+    try
+        do_same_line(PrivDir)
+    after
+        code:set_coverage_mode(OldMode)
+    end.
+
+do_same_line(PrivDir) ->
+    M = same_line_test,
+    S = ~"""
+        -module(same_line_test).
+        -export([clauses/1,branches/1,fixup/1]).
+
+        clauses(a) -> one(); clauses(b) -> two().   %4
+
+        branches(X) ->
+            case X of                               %7
+                a -> one(); b -> two()              %8
+            end.
+
+        fixup(X) ->
+            case X of                               %12
+                b -> two();                         %13
+                a -> one() end, ok.                 %14
+
+        one() -> 1.                                 %16
+        two() -> 2.                                 %17
+        """,
+
+    ErlFile = filename:join(PrivDir, atom_to_list(M) ++ ".erl"),
+    ok = file:write_file(ErlFile, S),
+    {ok,M,Beam} = compile:file(ErlFile, [report,binary,line_coverage]),
+
+    _ = code:set_coverage_mode(line_counters),
+    {module,M} = code:load_binary(M, "", Beam),
+    line_counters = code:set_coverage_mode(none),
+
+    _ = [M:F(a) || F <- [clauses,branches,fixup], _ <- [1,2,3]],
+    _ = [M:F(b) || F <- [clauses,branches,fixup]],
+
+    %% Cover id 9 bumps line 14 at the end of the first clause of the
+    %% case in fixup/1 (see OTP-8188 in sys_coverage).
+    [{1,3},{2,1},                               %clauses/1
+     {3,4},{4,3},{5,1},                         %branches/1
+     {6,4},{7,1},{8,3},{9,1},                   %fixup/1
+     {10,9},{11,3}] =                           %one/0, two/0
+        lists:sort(code:get_coverage(cover_id_line, M)),
 
     unload(M),
 

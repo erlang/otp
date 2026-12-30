@@ -683,11 +683,22 @@ int beam_load_emit_op(LoaderState *stp, BeamOp *tmp_op) {
         }
         break;
     case op_executable_line_II: {
+        unsigned cover_id = tmp_op->a[1].val;
         byte coverage_size = 0;
+        int insert_duplicates = 0;
 
         /* We'll save some memory by not inserting a line entry that
-         * is equal to the previous one. */
-        if (add_line_entry(stp, tmp_op->a[0].val, 0)) {
+         * is equal to the previous one, except when the previous entry
+         * already counts another cover id, as each cover id must have
+         * a counter of its own. */
+        if (stp->loc_index_to_cover_id && stp->current_li > 0) {
+            unsigned prev_index = stp->current_li - 1;
+
+            insert_duplicates =
+                    stp->line_coverage_valid[prev_index] &&
+                    stp->loc_index_to_cover_id[prev_index] != cover_id;
+        }
+        if (add_line_entry(stp, tmp_op->a[0].val, insert_duplicates)) {
             goto load_error;
         }
         if (stp->load_hdr->coverage_mode == ERTS_COV_LINE) {
@@ -697,7 +708,6 @@ int beam_load_emit_op(LoaderState *stp, BeamOp *tmp_op) {
         }
         if (coverage_size) {
             unsigned loc_index = stp->current_li - 1;
-            unsigned cover_id = tmp_op->a[1].val;
 
             ASSERT(stp->beam.lines.item_count > 0);
             stp->line_coverage_valid[loc_index] = 1;

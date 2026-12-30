@@ -35,7 +35,7 @@ all() ->
                    analyse_no_beam, line_0, compile_beam_no_file,
                    compile_beam_missing_backend,
                    otp_13277, otp_13289, guard_in_lc, gh_4796,
-                   eep49, gh_8159, gh_8867],
+                   eep49, gh_8159, gh_8867, same_line_clauses],
     StartStop = [start, compile, analyse, misc, stop,
                  distribution, distribution_export, reconnect, die_and_reconnect,
                  dont_reconnect_after_stop, stop_node_after_disconnect,
@@ -2049,6 +2049,45 @@ gh_8867(Config) ->
          {{gh_8867,9},1}]} = cover:analyse(M, calls, line),
 
     cover:reset(),
+    ok = file:delete(File),
+
+    ok.
+
+%% Clauses that start on the same line as code in the previous clause
+%% must have counters of their own.
+same_line_clauses(Config) ->
+    ok = file:set_cwd(proplists:get_value(priv_dir, Config)),
+
+    M = ?FUNCTION_NAME,
+    File = atom_to_list(M) ++ ".erl",
+    Test = ~"""
+            -module(same_line_clauses).
+            -export([clauses/1, fixup/1]).
+            clauses(a) -> one(); clauses(b) -> two().
+            fixup(X) when is_atom(X) ->
+                case X of
+                    b -> two();
+                    a -> one() end, ok; fixup(_) -> error.
+            one() -> 1.
+            two() -> 2.
+            """,
+    ok = file:write_file(File, Test),
+    {ok, M} = cover:compile(File),
+
+    _ = [M:F(a) || F <- [clauses, fixup], _ <- [1, 2, 3]],
+    _ = [M:F(b) || F <- [clauses, fixup]],
+    error = M:fixup(1),
+
+    %% The first clause of fixup/1 bumps line 7 at the end of
+    %% the `b` clause of the case (see OTP-8188 in sys_coverage).
+    {ok,[{{M,clauses,1,1},3},
+         {{M,clauses,1,2},1},
+         {{M,fixup,1,1},4},
+         {{M,fixup,1,2},1},
+         {{M,one,0,1},6},
+         {{M,two,0,1},2}]} = cover:analyse(M, calls, clause),
+
+    cover:reset(M),
     ok = file:delete(File),
 
     ok.
