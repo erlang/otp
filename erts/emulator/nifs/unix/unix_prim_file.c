@@ -730,7 +730,7 @@ static void build_file_info(struct stat *data, efile_fileinfo_t *result) {
     result->major_device = data->st_dev;
     result->minor_device = data->st_rdev;
     result->links = data->st_nlink;
-    result->inode = data->st_ino;
+    result->inode = (Uint64)data->st_ino;
     result->mode = data->st_mode;
     result->uid = data->st_uid;
     result->gid = data->st_gid;

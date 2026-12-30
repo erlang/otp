@@ -1010,7 +1010,7 @@ static ERL_NIF_TERM build_file_info(ErlNifEnv *env, efile_fileinfo_t *info) {
         enif_make_uint(env, info->links),
         enif_make_uint(env, info->major_device),
         enif_make_uint(env, info->minor_device),
-        enif_make_uint(env, info->inode),
+        enif_make_uint64(env, info->inode),
         enif_make_uint(env, info->uid),
         enif_make_uint(env, info->gid)
     );
