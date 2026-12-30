@@ -1857,6 +1857,8 @@ loopexec(Subject,RE,X,Y,Unicode,CRLF,Options, First) ->
                         {match,M} =
                             case re:internal_run(Subject,RE,[{offset,X},notempty_atstart,
                                                                         anchored]++Options,false) of
+                             {error, Err} ->
+                                 throw({error,Err});
                              nomatch ->
                                  {match,[]};
                             {match,Matches} ->
