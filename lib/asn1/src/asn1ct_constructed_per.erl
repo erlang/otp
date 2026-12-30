@@ -237,10 +237,9 @@ gen_encode_extaddgroup(#gen{pack=map}, Cs0) ->
 
 gen_encode_eag_map([#'ComponentType'{name=Group,typespec=Type}|Cs]) ->
     case Type of
-        #type{def=#'SEQUENCE'{extaddgroup=G,components=GCs0}}
+        #type{def=#'SEQUENCE'{extaddgroup=G,components=GCs}}
           when is_integer(G) ->
-            Ns = [N || #'ComponentType'{name=N,prop=mandatory} <- GCs0],
-            test_for_mandatory(Ns, Group),
+            test_for_group(group_presence_keys(GCs), Group),
             gen_encode_eag_map(Cs);
         _ ->
             gen_encode_eag_map(Cs)
@@ -248,14 +247,26 @@ gen_encode_eag_map([#'ComponentType'{name=Group,typespec=Type}|Cs]) ->
 gen_encode_eag_map([]) ->
     ok.
 
-test_for_mandatory([Mand|_], Group) ->
+group_presence_keys(Cs) ->
+    case lists:keyfind(mandatory, #'ComponentType'.prop, Cs) of
+        #'ComponentType'{name=N} ->
+            [N];
+        false ->
+            %% Any OPTIONAL component indicates presence. DEFAULT keys
+            %% can be added by the decoder even when the group is absent.
+            [N || #'ComponentType'{name=N,prop='OPTIONAL'} <- Cs]
+    end.
+
+test_for_group([_|_]=Names, Group) ->
+    Clauses = [["#{",quote_atom(N),":=_} -> ",
+                {curr,val},"#{",{asis,Group},"=>",{curr,val},"};",nl] ||
+                  N <- Names],
     emit([{next,val}," = case ",{curr,val}," of",nl,
-	  "#{",quote_atom(Mand),":=_} -> ",
-          {curr,val},"#{",{asis,Group},"=>",{curr,val},"};",nl,
+          Clauses,
           "#{} -> ",{curr,val},nl,
-	  "end,",nl]),
+          "end,",nl]),
     asn1ct_name:new(val);
-test_for_mandatory([], _) ->
+test_for_group([], _) ->
     ok.
 
 gen_encode_eag_record({ActualPos,VirtualPos,Len}) ->
