@@ -1048,12 +1048,12 @@ op_switch_to_flush(Config) ->
                     HConfig#{config =>
                                  DLHConfig#{sync_mode_qlen => 2,
                                             %% disable drop mode
-                                            drop_mode_qlen => 300,
-                                            flush_qlen => 300,
+                                            drop_mode_qlen => 50,
+                                            flush_qlen => 50,
                                             burst_limit_enable => false}},    
                 ok = logger:update_handler_config(?MODULE, NewHConfig),
-                NumOfReqs = 10000,
-                Procs = 10,
+                NumOfReqs = 1000,
+                Procs = 100,
                 Bursts = 10,
                 %% It sometimes happens that the handler either gets
                 %% the requests in a slow enough pace so that flushing
