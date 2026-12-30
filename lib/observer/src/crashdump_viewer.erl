@@ -2863,9 +2863,11 @@ parse_heap_term([$l|Line0], Addr, DecodeOpts, D0) ->	%Cons cell.
     Term = [H|T],
     D = gb_trees:insert(Addr, Term, D2),
     {Term,Line,D};
-parse_heap_term([$t|Line0], Addr, DecodeOpts, D) ->	%Tuple
-    {N,":"++Line} = get_hex(Line0),
-    parse_tuple(N, Line, Addr, DecodeOpts, D, []);
+parse_heap_term([$t|Line0], Addr, DecodeOpts, D0) ->	%Tuple
+    {N,":"++Line1} = get_hex(Line0),
+    {Term, Line, D1} = parse_tuple(N, Line1, DecodeOpts, D0),
+    D = gb_trees:insert(Addr, Term, D1),
+    {Term,Line,D};
 parse_heap_term([$F|Line0], Addr, _DecodeOpts, D0) ->	%Float
     {N,":"++Line1} = get_hex(Line0),
     {Chars,Line} = get_chars(N, Line1),
@@ -2935,10 +2937,10 @@ parse_heap_term("Mf"++Line0, Addr, DecodeOpts, D0) -> %Flatmap.
     {Size,":"++Line1} = get_hex(Line0),
     case parse_term(Line1, DecodeOpts, D0) of
         {Keys,":"++Line2,D1} when is_tuple(Keys) ->
-            {Values,Line,D2} = parse_tuple(Size, Line2, Addr,DecodeOpts, D1, []),
+            {Values,Line,D2} = parse_tuple(Size, Line2, DecodeOpts, D1),
             Pairs = zip_tuples(tuple_size(Keys), Keys, Values, []),
             Map = maps:from_list(Pairs),
-            D = gb_trees:update(Addr, Map, D2),
+            D = gb_trees:insert(Addr, Map, D2),
             {Map,Line,D};
         {Incomplete,_Line,D1} ->
             D = gb_trees:insert(Addr, Incomplete, D1),
@@ -2947,31 +2949,60 @@ parse_heap_term("Mf"++Line0, Addr, DecodeOpts, D0) -> %Flatmap.
 parse_heap_term("Mh"++Line0, Addr, DecodeOpts, D0) -> %Head node in a hashmap.
     {MapSize,":"++Line1} = get_hex(Line0),
     {N,":"++Line2} = get_hex(Line1),
-    {Nodes,Line,D1} = parse_tuple(N, Line2, Addr, DecodeOpts, D0, []),
+    {Nodes,Line,D1} = parse_tuple(N, Line2, DecodeOpts, D0),
     Map = maps:from_list(flatten_hashmap_nodes(Nodes)),
     MapSize = maps:size(Map),                   %Assertion.
-    D = gb_trees:update(Addr, Map, D1),
+    D = gb_trees:insert(Addr, Map, D1),
     {Map,Line,D};
-parse_heap_term("Mn"++Line0, Addr, DecodeOpts, D) -> %Interior node in a hashmap.
-    {N,":"++Line} = get_hex(Line0),
-    parse_tuple(N, Line, Addr, DecodeOpts, D, []);
+parse_heap_term("Mn"++Line0, Addr, DecodeOpts, D0) -> %Interior node in a hashmap.
+    {N,":"++Line1} = get_hex(Line0),
+    {Term, Line, D1} = parse_tuple(N, Line1, DecodeOpts, D0),
+    D = gb_trees:insert(Addr, Term, D1),
+    {Term, Line, D};
 parse_heap_term("Rf"++Line0, Addr, _DecodeOpts, D0) -> %Fun reference
     {N,[]} = get_hex(Line0),
     Term = {'#CDVFRef', N},
     D = gb_trees:insert(Addr, Term, D0),
-    {Term,[],D}.
+    {Term,[],D};
+parse_heap_term("Rn"++Line0, Addr, DecodeOpts, D0) -> % Native record
+    {Size,":"++Line1} = get_hex(Line0),
+    case parse_term(Line1, DecodeOpts, D0) of
+        {RecDef,":"++Line2,D1} when is_tuple(RecDef) ->
+            %% ErtsRecordDefinition tuple
+            [FieldOrder, _Hash, Module, Name, Exported | Keys] = tuple_to_list(RecDef),
 
-parse_tuple(0, Line, Addr, _, D0, Acc) ->
-    Tuple = list_to_tuple(lists:reverse(Acc)),
-    D = gb_trees:insert(Addr, Tuple, D0),
-    {Tuple,Line,D};
-parse_tuple(N, Line0, Addr, DecodeOpts, D0, Acc) ->
-    case parse_term(Line0, DecodeOpts, D0) of
-	{Term,[$,|Line],D} when N > 1 ->
-	    parse_tuple(N-1, Line, Addr, DecodeOpts, D, [Term|Acc]);
-	{Term,Line,D}->
-	    parse_tuple(N-1, Line, Addr, DecodeOpts, D, [Term|Acc])
+            {Values,[],D2} = parse_values(Size, Line2, DecodeOpts, D1, []),
+
+            Term = case FieldOrder of
+                       _ when is_tuple(FieldOrder) ->
+
+                           Fields = list_to_tuple([{Key, Value} || Key <- Keys && Value <- Values]),
+                           OrderedFields = [element(N+1,Fields) || N <- tuple_to_list(FieldOrder)],
+                           records:create(Module, Name, OrderedFields, #{ is_exported => Exported });
+
+                       Incomplete ->
+                           Incomplete
+                   end,
+            D = gb_trees:insert(Addr, Term, D2),
+            {Term, [], D};
+
+        {Incomplete,_Line,D1} ->
+            D = gb_trees:insert(Addr, Incomplete, D1),
+            {Incomplete,"",D}
     end.
+
+parse_tuple(N, Line0, DecodeOpts, D0) ->
+    {Values, Line, D} = parse_values(N, Line0, DecodeOpts, D0, []),
+    {list_to_tuple(Values), Line, D}.
+
+parse_values(0, Line, _DecodeOpts, D, []) ->
+    {[], Line, D};
+parse_values(1, Line0, DecodeOpts, D0, Acc) ->
+    {Term, Line, D} = parse_term(Line0, DecodeOpts, D0),
+    {lists:reverse([Term | Acc]), Line, D};
+parse_values(N, Line0, DecodeOpts, D0, Acc) when N > 1 ->
+    {Term, [$,|Line], D} = parse_term(Line0, DecodeOpts, D0),
+    parse_values(N - 1, Line, DecodeOpts, D, [Term | Acc]).
 
 zip_tuples(0, _T1, _T2, Acc) ->
     Acc;
@@ -3008,6 +3039,8 @@ parse_term([$P|Line0], _, D) ->			%Pid.
 parse_term([$p|Line0], _, D) ->			%Port.
     {Port,Line} = get_id(Line0),
     {['#CDVPort'|Port],Line,D};
+parse_term([$U|Line], _, D) ->			%Undefined record default value
+    {"Undefined",Line,D};
 parse_term([$S|Str0], _, D) ->			%Information string.
     Str1 = byte_list_to_string(Str0),
     Str = lists:reverse(skip_blanks(lists:reverse(Str1))),
