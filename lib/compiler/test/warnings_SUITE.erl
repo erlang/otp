@@ -41,7 +41,7 @@
 
 -export([pattern/1,pattern2/1,pattern3/1,pattern4/1,
 	 guard/1,bad_arith/1,bool_cases/1,bad_apply/1,
-         files/1,effect/1,bin_opt_info/1,bin_construction/1,
+         files/1,anno_file/1,effect/1,bin_opt_info/1,bin_construction/1,
 	 comprehensions/1,maps/1,maps_bin_opt_info/1,
          redundant_boolean_clauses/1,
 	 underscore/1,no_warnings/1,
@@ -65,7 +65,7 @@ all() ->
 groups() -> 
     [{p,test_lib:parallel(),
       [pattern,pattern2,pattern3,pattern4,guard,
-       bad_arith,bool_cases,bad_apply,files,effect,
+       bad_arith,bool_cases,bad_apply,files,anno_file,effect,
        bin_opt_info,bin_construction,comprehensions,maps,
        maps_bin_opt_info,
        redundant_boolean_clauses,
@@ -395,6 +395,40 @@ files(Config) when is_list(Config) ->
                                  badarith}}}]}]}}],
 
     [] = run(Config, Ts),
+    ok.
+
+%% Expressions whose annotation has a file, such as code that a
+%% compiler for another language copied from another file, get their
+%% warnings and their line entries in that file.
+anno_file(Config) when is_list(Config) ->
+    Other = erl_anno:set_file("other.erl", erl_anno:new(5)),
+    Forms = [{attribute,1,file,{"main.erl",1}},
+             {attribute,1,module,anno_file},
+             {attribute,2,export,[{div_zero,0},{map,0}]},
+             {function,3,div_zero,0,
+              [{clause,3,[],[],
+                [{op,Other,'/',{integer,Other,1},{integer,Other,0}}]}]},
+             {function,4,map,0,
+              [{clause,4,[],[],
+                [{map,Other,
+                  [{map_field_assoc,Other,{atom,Other,a},{integer,Other,1}},
+                   {map_field_assoc,Other,{atom,Other,a},{integer,Other,2}}]}]}]}],
+    {ok,anno_file,Bin,Ws} = compile:forms(Forms, [binary,return]),
+    [{"other.erl",sys_core_fold},{"other.erl",v3_core}] =
+        lists:sort([{File,Mod} || {File,FileWs} <- Ws, {_,Mod,_} <- FileWs]),
+
+    {module,anno_file} = code:load_binary(anno_file, "main.erl", Bin),
+    try anno_file:div_zero() of
+        _ -> ct:fail(should_fail)
+    catch
+        error:badarith:Stk ->
+            {anno_file,div_zero,0,Info} = lists:keyfind(anno_file, 1, Stk),
+            "other.erl" = proplists:get_value(file, Info),
+            5 = proplists:get_value(line, Info)
+    after
+        _ = code:delete(anno_file),
+        _ = code:purge(anno_file)
+    end,
     ok.
 
 %% Test warnings for term construction and BIF calls in effect context.
