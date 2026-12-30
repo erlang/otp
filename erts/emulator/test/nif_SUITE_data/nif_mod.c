@@ -52,6 +52,7 @@ static ERL_NIF_TERM am_resource_type;
 static ERL_NIF_TERM am_resource_dtor_A;
 static ERL_NIF_TERM am_resource_dtor_B;
 static ERL_NIF_TERM am_resource_down_D;
+static ERL_NIF_TERM am_resource_stop;
 static ERL_NIF_TERM am_resource_dyncall;
 static ERL_NIF_TERM am_return;
 static ERL_NIF_TERM am_unloaded;
@@ -70,6 +71,7 @@ static void init(ErlNifEnv* env)
     am_resource_dtor_A = enif_make_atom(env, "resource_dtor_A");
     am_resource_dtor_B = enif_make_atom(env, "resource_dtor_B");
     am_resource_down_D = enif_make_atom(env, "resource_down_D");
+    am_resource_stop = enif_make_atom(env, "resource_stop");
     am_resource_dyncall = enif_make_atom(env, "resource_dyncall");
     am_return = enif_make_atom(env, "return");
     am_unloaded = enif_make_atom(env, "unloaded");
@@ -132,6 +134,12 @@ static void resource_down_D(ErlNifEnv* env, void* a, ErlNifPid* pid, ErlNifMonit
     add_call_with_arg(env, priv_data(env), down_name, (const char*)a,
 		      enif_sizeof_resource(a));
 }
+
+static void resource_stop(ErlNifEnv* env, void* obj, ErlNifEvent event,
+                          int is_direct_call)
+{
+    CHECK(0);
+}
 #endif
 
 #ifdef HAVE_ENIF_DYNAMIC_RESOURCE_CALL
@@ -150,7 +158,7 @@ static void resource_dyncall(ErlNifEnv* env, void* obj, void* call_data)
     "TypeName",
     dtor(A|B|null),
     ErlNifResourceFlags out
-    [, down(D|null)]}
+    [, down(D|null)|stop|dyncall]}
 */
 static void open_resource_type(ErlNifEnv* env, int arity, const ERL_NIF_TERM* arr)
 {
@@ -199,6 +207,9 @@ static void open_resource_type(ErlNifEnv* env, int arity, const ERL_NIF_TERM* ar
 	    if (enif_is_identical(arr[6], am_resource_down_D)) {
 		init.down = resource_down_D;
 	    }
+            else if (enif_is_identical(arr[6], am_resource_stop)) {
+                init.stop = resource_stop;
+            }
 	    else {
 		CHECK(enif_is_identical(arr[6], am_null));
 	    }

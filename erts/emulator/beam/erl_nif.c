@@ -2659,19 +2659,29 @@ static void resource_down_during_takeover(ErlNifEnv* env, void* obj,
     ErlNifResourceType* rt = resource->type;
 
     erts_rwmtx_rlock(&erts_nif_call_tab_lock);
-    ASSERT(rt->fn_real.down);
-    rt->fn_real.down(env, obj, pid, mon);
+    if (rt->fn_real.down)
+        rt->fn_real.down(env, obj, pid, mon);
     erts_rwmtx_runlock(&erts_nif_call_tab_lock);
 }
+
+struct resource_dyncall
+{
+    void* call_data;
+    int result;
+};
+
 static void resource_dyncall_during_takeover(ErlNifEnv* env, void* obj,
-                                             void* call_data)
+                                             void* arg)
 {
     ErtsResource* resource = DATA_TO_RESOURCE(obj);
     ErlNifResourceType* rt = resource->type;
+    struct resource_dyncall* call = arg;
 
     erts_rwmtx_rlock(&erts_nif_call_tab_lock);
-    ASSERT(rt->fn_real.dyncall);
-    rt->fn_real.dyncall(env, obj, call_data);
+    if (rt->fn_real.dyncall) {
+        rt->fn_real.dyncall(env, obj, call->call_data);
+        call->result = 0;
+    }
     erts_rwmtx_runlock(&erts_nif_call_tab_lock);
 }
 
@@ -2732,6 +2742,11 @@ ErlNifResourceType* open_resource_type(ErlNifEnv* env,
     }
     else {
 	if (flags & ERL_NIF_RT_TAKEOVER) {
+            /* Events selected before the takeover still need a stop callback. */
+            if (type->fn_real.stop && (init_members < 2 || !init->stop)) {
+                type = NULL;
+                goto done;
+            }
 	    op = ERL_NIF_RT_TAKEOVER;
 	}
 	else {
@@ -2829,8 +2844,10 @@ static void prepare_opened_rt(struct erl_module_nif* lib)
              */
             type->fn.dtor = resource_dtor_during_takeover;
             type->fn.stop = resource_stop_during_takeover;
-            type->fn.down = resource_down_during_takeover;
-            type->fn.dyncall = resource_dyncall_during_takeover;
+            if (type->fn_real.down)
+                type->fn.down = resource_down_during_takeover;
+            if (type->fn_real.dyncall)
+                type->fn.dyncall = resource_dyncall_during_takeover;
 	}
         type->owner = lib;
 
@@ -2853,7 +2870,13 @@ static void commit_opened_rt(void)
 
     while (ort) {
         if (ort->op == ERL_NIF_RT_TAKEOVER) {
-            ort->type->fn_real = ort->new_callbacks;
+            ErlNifResourceType* type = ort->type;
+
+            type->fn_real = ort->new_callbacks;
+            type->fn.down = type->fn_real.down
+                ? resource_down_during_takeover : NULL;
+            type->fn.dyncall = type->fn_real.dyncall
+                ? resource_dyncall_during_takeover : NULL;
         }
         ort = ort->next;
     }
@@ -2984,7 +3007,6 @@ static void run_resource_dtor(void* vbin)
         ErtsMonitor *root;
         Uint refc;
 
-        ASSERT(type->fn.down);
         erts_mtx_lock(&rm->lock);
         ASSERT(erts_refc_read(&bin->intern.refc, 0) == 0);
         kill = !rmon_is_dying(rm);
@@ -3046,7 +3068,6 @@ void erts_nif_demonitored(ErtsResource* resource)
     int free_me;
 
     ASSERT(rmp);
-    ASSERT(resource->type->fn.down);
 
     erts_mtx_lock(&rmp->lock);
     free_me = ((rmon_refc_dec_read(rmp) == 0) && !!rmon_is_dying(rmp));
@@ -3080,7 +3101,6 @@ void erts_fire_nif_monitor(ErtsMonitor *tmon)
     omon = &mdp->origin;
 
     ASSERT(rmp);
-    ASSERT(resource->type->fn.down);
 
     erts_mtx_lock(&rmp->lock);
 
@@ -3104,12 +3124,16 @@ void erts_fire_nif_monitor(ErtsMonitor *tmon)
     }
     else {
         if (brefc > 0) {
-            ASSERT(is_internal_pid(omon->other.item));
-            erts_ref_to_driver_monitor(mdp->ref, &nif_monitor);
-            nif_pid.pid = omon->other.item;
-            pre_nif_noproc(&msg_env, resource->type->owner, NULL);
-            resource->type->fn.down(&msg_env.env, resource->data, &nif_pid, &nif_monitor);
-            post_nif_noproc(&msg_env);
+            ErlNifResourceDown* down = resource->type->fn.down;
+
+            if (down) {
+                ASSERT(is_internal_pid(omon->other.item));
+                erts_ref_to_driver_monitor(mdp->ref, &nif_monitor);
+                nif_pid.pid = omon->other.item;
+                pre_nif_noproc(&msg_env, resource->type->owner, NULL);
+                down(&msg_env.env, resource->data, &nif_pid, &nif_monitor);
+                post_nif_noproc(&msg_env);
+            }
 
             erts_bin_release(&bin->binary);
         }
@@ -3124,8 +3148,9 @@ void* enif_alloc_resource(ErlNifResourceType* type, size_t data_sz)
     Binary* bin;
     ErtsResource* resource;
     size_t monitors_offs;
+    int has_down = type->fn.down != NULL;
 
-    if (type->fn.down) {
+    if (has_down) {
         /* Put ErtsResourceMonitors after user data and properly aligned */
         monitors_offs = ((data_sz + ERTS_ALLOC_ALIGN_BYTES - 1)
                          & ~((size_t)ERTS_ALLOC_ALIGN_BYTES - 1));
@@ -3147,7 +3172,7 @@ void* enif_alloc_resource(ErlNifResourceType* type, size_t data_sz)
     erts_refc_init(&resource->nif_refc, 1);
 #endif
     erts_refc_inc(&resource->type->refc, 2);
-    if (type->fn.down) {
+    if (has_down) {
         resource->monitors = (ErtsResourceMonitors*) (resource->data + monitors_offs);
         erts_mtx_init(&resource->monitors->lock, "resource_monitors", NIL,
             ERTS_LOCK_FLAGS_CATEGORY_GENERIC);
@@ -3282,6 +3307,7 @@ int enif_dynamic_resource_call(ErlNifEnv* caller_env,
     Binary* mbin;
     ErtsResource* resource;
     ErlNifResourceType* rt;
+    ErlNifResourceDynCall* dyncall;
 
     if (!is_internal_magic_ref(resource_term))
         return 1;
@@ -3292,12 +3318,20 @@ int enif_dynamic_resource_call(ErlNifEnv* caller_env,
         return 1;
     rt = resource->type;
     ASSERT(rt->owner);
+    dyncall = rt->fn.dyncall;
     if (rt->module != rt_module_atom || rt->name != rt_name_atom
-        || !rt->fn.dyncall) {
+        || !dyncall) {
         return 1;
     }
 
-    rt->fn.dyncall(caller_env, &resource->data, call_data);
+    if (dyncall == resource_dyncall_during_takeover) {
+        /* The callback may have been removed before the wrapper takes the lock. */
+        struct resource_dyncall call = {call_data, 1};
+        dyncall(caller_env, resource->data, &call);
+        return call.result;
+    }
+
+    dyncall(caller_env, resource->data, call_data);
     return 0;
 }
 
@@ -3942,14 +3976,10 @@ int enif_monitor_process(ErlNifEnv* env, void* obj, const ErlNifPid* target_pid,
     ASSERT(ERTS_MAGIC_BIN_FROM_UNALIGNED_DATA(rsrc)->magic_binary.destructor
            == NIF_RESOURCE_DTOR);
     ASSERT(erts_refc_read(&ERTS_MAGIC_BIN_FROM_UNALIGNED_DATA(rsrc)->binary.intern.refc, 0) != 0);
-    ASSERT(!rsrc->monitors == !rsrc->type->fn.down);
 
     rm = rsrc->monitors;
-    if (!rm) {
-        ASSERT(!rsrc->type->fn.down);
+    if (!rm || !rsrc->type->fn.down)
         return -1;
-    }
-    ASSERT(rsrc->type->fn.down);
 
     if (target_pid->pid == am_undefined)
         return 1;
@@ -4009,9 +4039,12 @@ int enif_demonitor_process(ErlNifEnv* env, void* obj, const ErlNifMonitor* monit
     ASSERT(bin->magic_binary.destructor == NIF_RESOURCE_DTOR);
     ASSERT(erts_refc_read(&bin->binary.intern.refc, 0) != 0);
 
+    rm = rsrc->monitors;
+    if (!rm)
+        return 1;
+
     ref = erts_driver_monitor_to_ref(ref_heap, monitor);
 
-    rm = rsrc->monitors;
     erts_mtx_lock(&rm->lock);
     ASSERT(!rmon_is_dying(rm));
     mon = erts_monitor_tree_lookup(rm->root, ref);
