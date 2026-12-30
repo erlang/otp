@@ -3692,6 +3692,9 @@ typedef struct {
     void* trap_state;
     erts_ycf_continue_fun_t ycf_continue;
     erts_ycf_destroy_trap_state_fun_t ycf_destroy_trap_state;
+    /* Original first argument, for the stack trace on error. Safe to
+       keep here since GC is disabled while trapping. */
+    Eterm bif_arg0;
 } erts_ycf_trap_driver_state_holder;
 
 static int erts_ycf_trap_driver_dtor(Binary* bin)
@@ -3762,6 +3765,11 @@ BIF_RETTYPE erts_ycf_trap_driver(Process* p,
 #endif
             BUMP_REDS(p, (init_reds - nr_of_reductions) / iterations_per_red);
             if (state_holder->trap_state == NULL) {
+                if (is_non_value(ret)) {
+                    /* Restore the original first argument for the stack trace */
+                    Eterm* reg = erts_proc_sched_data(p)->registers->x_reg_array.d;
+                    reg[0] = state_holder->bif_arg0;
+                }
                 return ret;
             } else {
                 erts_set_gc_state(p, 0);
@@ -3808,6 +3816,7 @@ BIF_RETTYPE erts_ycf_trap_driver(Process* p,
             holder->ycf_continue = ycf_continue_fun;
             holder->ycf_destroy_trap_state = ycf_destroy_fun;
             holder->trap_state = trap_state;
+            holder->bif_arg0 = bif_args[0];
             erts_set_gc_state(p, 0);
             return erts_ycf_trap_driver_trap_helper(p,
                                                     bif_args,
