@@ -305,6 +305,52 @@ rwmutex_freqread_rdrs_add(ethr_rwmutex *rwmtx,
     }
 }
 
+/*
+ * When a reader takes or releases the lock, its count update must be ordered
+ * before the following read of the lock flags. On x86 the _mb versions are
+ * single locked instructions. On AArch64 a load-acquire (LDAR, not LDAPR) is
+ * ordered after an earlier store-release, also the store of a release
+ * read-modify-write op, so no barrier is needed. Elsewhere, a barrier after it.
+ */
+#if defined(__i386__) || defined(__x86_64__) || defined(_M_IX86) || defined(_M_AMD64)
+#  define ETHR_RWMTX_RDRS_INC__(A) ethr_atomic32_inc_mb((A))
+#  define ETHR_RWMTX_RDRS_SET__(A, V) ethr_atomic32_set_mb((A), (V))
+#  define ETHR_RWMTX_RDRS_SET_RELB__(A, V) ethr_atomic32_set_mb((A), (V))
+#  define ETHR_RWMTX_RDRS_DEC_READ_RELB__(A) ethr_atomic32_dec_read_mb((A))
+#  define ETHR_RWMTX_RDRS_BARRIER__ do { } while (0)
+#  define ETHR_RWMTX_RDRS_FLGS_READ_ACQB__(M) ethr_atomic32_read_acqb(&(M)->mtxb.flgs)
+#  define ETHR_RWMTX_RDRS_FLGS_READ__(M) ethr_atomic32_read(&(M)->mtxb.flgs)
+#elif defined(__aarch64__) && defined(__GNUC__)			\
+    && defined(ETHR_HAVE_ETHR_NATIVE_ATOMIC32_SET_RELB)		\
+    && defined(ETHR_HAVE_ETHR_NATIVE_ATOMIC32_ADD_RETURN_RELB)
+/* Native relb versions are release instructions, built ones aren't */
+static ETHR_INLINE ethr_sint32_t
+rwmutex_flgs_read_ldar(ethr_rwmutex *rwmtx)
+{
+    ethr_sint32_t act;
+    __asm__ __volatile__("ldar %w0, %1"
+                         : "=r" (act)
+                         : "Q" (*ethr_atomic32_addr(&rwmtx->mtxb.flgs))
+                         : "memory");
+    return act;
+}
+#  define ETHR_RWMTX_RDRS_INC__(A) ethr_atomic32_inc_relb((A))
+#  define ETHR_RWMTX_RDRS_SET__(A, V) ethr_atomic32_set_relb((A), (V))
+#  define ETHR_RWMTX_RDRS_SET_RELB__(A, V) ethr_atomic32_set_relb((A), (V))
+#  define ETHR_RWMTX_RDRS_DEC_READ_RELB__(A) ethr_atomic32_dec_read_relb((A))
+#  define ETHR_RWMTX_RDRS_BARRIER__ do { } while (0)
+#  define ETHR_RWMTX_RDRS_FLGS_READ_ACQB__(M) rwmutex_flgs_read_ldar((M))
+#  define ETHR_RWMTX_RDRS_FLGS_READ__(M) rwmutex_flgs_read_ldar((M))
+#else
+#  define ETHR_RWMTX_RDRS_INC__(A) ethr_atomic32_inc((A))
+#  define ETHR_RWMTX_RDRS_SET__(A, V) ethr_atomic32_set((A), (V))
+#  define ETHR_RWMTX_RDRS_SET_RELB__(A, V) ethr_atomic32_set_relb((A), (V))
+#  define ETHR_RWMTX_RDRS_DEC_READ_RELB__(A) ethr_atomic32_dec_read_relb((A))
+#  define ETHR_RWMTX_RDRS_BARRIER__ ETHR_MEMORY_BARRIER
+#  define ETHR_RWMTX_RDRS_FLGS_READ_ACQB__(M) ethr_atomic32_read_acqb(&(M)->mtxb.flgs)
+#  define ETHR_RWMTX_RDRS_FLGS_READ__(M) ethr_atomic32_read(&(M)->mtxb.flgs)
+#endif
+
 static ETHR_INLINE void
 rwmutex_freqread_rdrs_inc(ethr_rwmutex *rwmtx, ethr_ts_event *tse)
 {
@@ -312,7 +358,7 @@ rwmutex_freqread_rdrs_inc(ethr_rwmutex *rwmtx, ethr_ts_event *tse)
     if (rwmtx->type == ETHR_RWMUTEX_TYPE_FREQUENT_READ) {
 	ix = tse->rgix;
     atomic_inc:
-	ethr_atomic32_inc(&rwmtx->tdata.ra[ix].data.readers);
+        ETHR_RWMTX_RDRS_INC__(&rwmtx->tdata.ra[ix].data.readers);
     }
     else {
 	ix = tse->mtix;
@@ -320,7 +366,7 @@ rwmutex_freqread_rdrs_inc(ethr_rwmutex *rwmtx, ethr_ts_event *tse)
 	    goto atomic_inc;
 	ETHR_ASSERT(rwmtx->type == ETHR_RWMUTEX_TYPE_EXTREMELY_FREQUENT_READ);
 	ETHR_ASSERT(ethr_atomic32_read(&rwmtx->tdata.ra[ix].data.readers) == 0);
-	ethr_atomic32_set(&rwmtx->tdata.ra[ix].data.readers, (ethr_sint32_t) 1);
+        ETHR_RWMTX_RDRS_SET__(&rwmtx->tdata.ra[ix].data.readers, (ethr_sint32_t) 1);
     }
 }
 
@@ -374,7 +420,7 @@ rwmutex_freqread_rdrs_dec_read_relb(ethr_rwmutex *rwmtx, ethr_ts_event *tse)
     if (rwmtx->type == ETHR_RWMUTEX_TYPE_FREQUENT_READ) {
 	ix = tse->rgix;
     atomic_dec_read:
-	return ethr_atomic32_dec_read_relb(&rwmtx->tdata.ra[ix].data.readers);
+        return ETHR_RWMTX_RDRS_DEC_READ_RELB__(&rwmtx->tdata.ra[ix].data.readers);
     }
     else {
 	ix = tse->mtix;
@@ -382,8 +428,8 @@ rwmutex_freqread_rdrs_dec_read_relb(ethr_rwmutex *rwmtx, ethr_ts_event *tse)
 	    goto atomic_dec_read;
 	ETHR_ASSERT(rwmtx->type == ETHR_RWMUTEX_TYPE_EXTREMELY_FREQUENT_READ);
 	ETHR_ASSERT(ethr_atomic32_read(&rwmtx->tdata.ra[ix].data.readers) == 1);
-	ethr_atomic32_set_relb(&rwmtx->tdata.ra[ix].data.readers,
-			     (ethr_sint32_t) 0);
+        ETHR_RWMTX_RDRS_SET_RELB__(&rwmtx->tdata.ra[ix].data.readers,
+                                   (ethr_sint32_t) 0);
 	return (ethr_sint32_t) 0;
     }
 }
@@ -2204,9 +2250,9 @@ rwmutex_freqread_rlock(ethr_rwmutex *rwmtx, ethr_ts_event *tse, int trylock)
 
     rwmutex_freqread_rdrs_inc(rwmtx, tse);
 
-    ETHR_MEMORY_BARRIER;
+    ETHR_RWMTX_RDRS_BARRIER__;
 
-    act = ethr_atomic32_read_acqb(&rwmtx->mtxb.flgs);
+    act = ETHR_RWMTX_RDRS_FLGS_READ_ACQB__(rwmtx);
 
     if (act != ETHR_RWMTX_R_FLG__) {
 	int wake_other_readers;
@@ -2938,10 +2984,10 @@ ethr_rwmutex_runlock(ethr_rwmutex *rwmtx)
 
 	ETHR_ASSERT(act >= 0);
 
-	ETHR_MEMORY_BARRIER;
+        ETHR_RWMTX_RDRS_BARRIER__;
 
 	if (act == 0) {
-	    act = ethr_atomic32_read(&rwmtx->mtxb.flgs);
+            act = ETHR_RWMTX_RDRS_FLGS_READ__(rwmtx);
 	    if (act != ETHR_RWMTX_R_FLG__)
 		rwmutex_freqread_rdrs_dec_chk_wakeup(rwmtx, tse, act);
 	}
