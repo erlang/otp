@@ -912,16 +912,14 @@ encode_data(Comp, Pos, Type, Class, Data) ->
     if
         is_integer(Class) ->
             encode_data(Comp, Data);
+        Class =/= in, is_binary(Data),
+        (Type =:= ?S_A orelse Type =:= ?S_AAAA orelse Type =:= ?S_WKS) ->
+            %% Raw data, as decoded for these types in other classes than IN
+            encode_data(Comp, Data);
         is_atom(Class) -> % Known Class
             encode_data(Comp, Pos, Type, Data)
     end.
 %%
-%%
-%% Raw data, as decoded for these types in other classes than IN
-encode_data(Comp, _, Type, Data)
-  when is_binary(Data),
-       (Type =:= ?S_A orelse Type =:= ?S_AAAA orelse Type =:= ?S_WKS) ->
-    encode_data(Comp, Data);
 %%
 %% Standard RRs (any class)
 encode_data(Comp, _, ?S_A, Addr) ->

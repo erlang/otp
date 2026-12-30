@@ -2071,6 +2071,18 @@ bad_decode_2(Config) when is_list(Config) ->
              Msg = inet_dns:encode(Rec)
          end || {Class, ClassNum, TypeNum, Type} <- RawTypes],
 
+    %% In class IN the address types have a data format,
+    %% so raw data should not be possible to encode
+    _ = [try inet_dns:encode(
+                #dns_rec{
+                   header = #dns_header{},
+                   anlist = [#dns_rr{ type = Type, class = in,
+                                      data = RData }] }) of
+             Encoded -> ct:fail({encoded, Type, Encoded})
+         catch
+             error:{badmatch, RData} -> ok
+         end || Type <- [a, wks, aaaa]],
+
     ok.
 
 %% %%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%
