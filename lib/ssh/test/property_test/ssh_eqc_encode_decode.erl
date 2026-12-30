@@ -100,7 +100,24 @@ ssh_msg(<<"mlkem768x25519">>) ->
               [msg_code('SSH_MSG_KEX_HYBRID_REPLY'),gen_pubkey_string(rsa),gen_mlkem_reply_string(),gen_signature_string(rsa)] % 31
              | rest_ssh_msgs()
              ]),
-	 list_to_binary(M)).
+         list_to_binary(M));
+
+%% Pure ML-KEM (draft-harrison-sshm-mlkem): exact FIPS 203 sizes per prefix
+ssh_msg(KexFam) when KexFam == <<"mlkem512">>;
+                     KexFam == <<"mlkem768">>;
+                     KexFam == <<"mlkem1024">> ->
+    {PubKeySize, CiphertextSize} = kem_sizes(KexFam),
+    ?LET(M,oneof(
+             [
+              [msg_code('SSH_MSG_KEX_KEM_INIT'),gen_string(gen_byte(PubKeySize))],  % 30
+              [msg_code('SSH_MSG_KEX_KEM_REPLY'),gen_pubkey_string(rsa),gen_string(gen_byte(CiphertextSize)),gen_signature_string(rsa)] % 31
+             | rest_ssh_msgs()
+             ]),
+         list_to_binary(M)).
+
+kem_sizes(<<"mlkem512">>) -> {800, 768};
+kem_sizes(<<"mlkem768">>) -> {1184, 1088};
+kem_sizes(<<"mlkem1024">>) -> {1568, 1568}.
 
 
 rest_ssh_msgs() -> 
@@ -158,7 +175,8 @@ rest_ssh_msgs() ->
      [msg_code('SSH_MSG_USERAUTH_SUCCESS')]
     ].
 
-kex_family() -> oneof([<<"dh">>, <<"dh_gex">>, <<"ecdh">>, <<"mlkem768x25519">>]).
+kex_family() -> oneof([<<"dh">>, <<"dh_gex">>, <<"ecdh">>, <<"mlkem768x25519">>,
+                       <<"mlkem512">>, <<"mlkem768">>, <<"mlkem1024">>]).
 
 gen_boolean() -> choose(0,1).
 
@@ -275,7 +293,9 @@ gen_ext_info() ->
 ?MSG_CODE('SSH_MSG_KEX_ECDH_INIT', 30);
 ?MSG_CODE('SSH_MSG_KEX_ECDH_REPLY', 31);
 ?MSG_CODE('SSH_MSG_KEX_HYBRID_INIT', 30);
-?MSG_CODE('SSH_MSG_KEX_HYBRID_REPLY', 31).
+?MSG_CODE('SSH_MSG_KEX_HYBRID_REPLY', 31);
+?MSG_CODE('SSH_MSG_KEX_KEM_INIT', 30);
+?MSG_CODE('SSH_MSG_KEX_KEM_REPLY', 31).
 
 %%%====================================================
 %%%=== WARNING: Knowledge of the test object ahead! ===
@@ -304,6 +324,7 @@ fix_asym(#ssh_msg_kex_hybrid_init{c_init = C} = M) when is_binary(C) ->
     <<C_pk2:?MLKEM768_PUBLICKEY_SIZE/binary, C_pk1:?X25519_PUBLICKEY_SIZE/binary>> = C,
     M#ssh_msg_kex_hybrid_init{c_init = {C_pk2, C_pk1}};
 ?fix_asym_Xdh_reply(ssh_msg_kex_hybrid_reply);
+?fix_asym_Xdh_reply(ssh_msg_kex_kem_reply);
 fix_asym(M) -> M.
 
 

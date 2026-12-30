@@ -167,6 +167,11 @@ Supported algorithms are (in the default order):
 - mlkem768nistp256-sha256
 - mlkem1024nistp384-sha384
 
+The experimental `mlkem512-sha256`, `mlkem768-sha256`, and
+`mlkem1024-sha384` key exchange algorithms are supported when the corresponding
+ML-KEM parameter set is available from `crypto`. They are not enabled by
+default; select them with `preferred_algorithms` or `modify_algorithms`.
+
 The following unsecure `SHA1` algorithms are now disabled by default:
 
 - (diffie-hellman-group14-sha1)
@@ -434,6 +439,13 @@ The following RFCs are supported:
   Comment: Implements ssh-mldsa-44, ssh-mldsa-65, and ssh-mldsa-87 as specified
   in revision -08, when the corresponding ML-DSA parameter set is available
   from `crypto`. The algorithms are disabled by default.
+
+- [draft-harrison-sshm-mlkem-03](https://datatracker.ietf.org/doc/html/draft-harrison-sshm-mlkem-03),
+  Module-Lattice Key Exchange in SSH.
+
+  Comment: Implements mlkem512-sha256, mlkem768-sha256, and mlkem1024-sha384
+  as specified in revision -03, when the corresponding ML-KEM parameter set is
+  available from `crypto`. The algorithms are disabled by default.
 
 ## See Also
 
