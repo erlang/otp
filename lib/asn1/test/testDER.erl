@@ -22,7 +22,7 @@
 %%
 -module(testDER).
 
--export([test/0]).
+-export([test/0,test_maps/0]).
 
 -include_lib("common_test/include/ct.hrl").
 
@@ -39,7 +39,26 @@ test() ->
 		    114,105,110,116,97,98,108,101,83,116,114,105,110,103>>),
 
     ValSO = [{'Seq2',1,true},{'Seq2',120000,false},{'Seq2',3,true}],
-    roundtrip('SO', ValSO).
+    roundtrip('SO', ValSO),
+
+    %% The components of a SET are sorted by tag, but not the fields
+    %% of the record.
+    roundtrip_enc('Set3', {'Set3',1,2,true},
+                  <<49,15,160,3,2,1,2,161,3,1,1,255,162,3,2,1,1>>),
+    roundtrip_enc('Set3', {'Set3',1,2,asn1_NOVALUE},
+                  <<49,10,160,3,2,1,2,162,3,2,1,1>>),
+    roundtrip_enc('Seq3', {'Seq3',{'Set3',1,2,asn1_NOVALUE}}, <<48,0>>),
+    roundtrip_enc('Seq3', {'Seq3',{'Set3',2,1,asn1_NOVALUE}},
+                  <<48,12,49,10,160,3,2,1,1,162,3,2,1,2>>).
+
+test_maps() ->
+    roundtrip_enc('Set3', #{c => 1, a => 2, b => true},
+                  <<49,15,160,3,2,1,2,161,3,1,1,255,162,3,2,1,1>>),
+    roundtrip_enc('Set3', #{c => 1, a => 2},
+                  <<49,10,160,3,2,1,2,162,3,2,1,1>>),
+    roundtrip_enc('Seq3', #{s => #{c => 1, a => 2}}, <<48,0>>),
+    roundtrip_enc('Seq3', #{s => #{c => 2, a => 1}},
+                  <<48,12,49,10,160,3,2,1,1,162,3,2,1,2>>).
 
 roundtrip(T, V) ->
     asn1_test_lib:roundtrip('DERSpec', T, V).
