@@ -449,6 +449,9 @@ decode_supportedPublicKey(#'SubjectPublicKeyInfo'{algorithm=PA,
               'ML-DSAPublicKey' ->
                   #'ML-DSAPublicKey'{algorithm = oid_to_ml_dsa_algo(Algo),
                                      key = SPK0};
+              'ML-KEMPublicKey' ->
+                  #'ML-KEMPublicKey'{algorithm = oid_to_ml_kem_algo(Algo),
+                                     key = SPK0};
               'SLH-DSAPublicKey' ->
                   #'SLH-DSAPublicKey'{algorithm = oid_to_slh_dsa_algo(Algo),
                                       key = SPK0};
@@ -473,6 +476,9 @@ encode_supportedPublicKey(#'OTPSubjectPublicKeyInfo'{
               'ML-DSAPublicKey' ->
                   #'ML-DSAPublicKey'{key = SPK1} = SPK0,
                    SPK1;
+              'ML-KEMPublicKey' ->
+                  #'ML-KEMPublicKey'{key = SPK1} = SPK0,
+                  SPK1;
               'SLH-DSAPublicKey' ->
                   #'SLH-DSAPublicKey'{key = SPK1} = SPK0,
                   SPK1;

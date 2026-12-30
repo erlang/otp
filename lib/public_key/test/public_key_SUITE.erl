@@ -73,6 +73,8 @@
          ml_kem_priv_pkcs8/1,
          ml_kem_pub_pem/0,
          ml_kem_pub_pem/1,
+         ml_kem_cert_pem/0,
+         ml_kem_cert_pem/1,
          slh_dsa_priv_pkcs8/0,
          slh_dsa_priv_pkcs8/1,
          slh_dsa_pub_pem/0,
@@ -291,6 +293,7 @@ groups() ->
                               rsa_priv_pkcs8, dsa_priv_pkcs8, ec_priv_pkcs8,
                               eddsa_pub, eddsa_priv_pkcs8, eddsa_priv_rfc5958, mldsa_pub_pem,
                               mldsa_priv_pkcs8, ml_kem_pub_pem, ml_kem_priv_pkcs8,
+                              ml_kem_cert_pem,
                               slh_dsa_pub_pem, slh_dsa_priv_pkcs8]},
      {sign_verify, [], [rsa_sign_verify, rsa_pss_sign_verify, mldsa_verify,
                         mldsa_sign, sig_alg_label_binding, slh_dsa_verify, slh_dsa_sign, dsa_sign_verify,
@@ -708,7 +711,12 @@ ml_kem_priv_pkcs8() ->
 ml_kem_priv_pkcs8(Config) when is_list(Config) ->
     ml_kem_priv("ml-kem-512.pem", ?'id-alg-ml-kem-512', Config),
     ml_kem_priv("ml-kem-768.pem", ?'id-alg-ml-kem-768', Config),
-    ml_kem_priv("ml-kem-1024.pem", ?'id-alg-ml-kem-1024', Config).
+    ml_kem_priv("ml-kem-1024.pem", ?'id-alg-ml-kem-1024', Config),
+    [ml_kem_expanded_priv(Alg, Size)
+     || {Alg, Size} <- [{mlkem512, 1632},
+                        {mlkem768, 2400},
+                        {mlkem1024, 3168}]],
+    ok.
 
 ml_kem_priv(File, AlgOid, Config) ->
     Datadir = proplists:get_value(data_dir, Config),
@@ -719,6 +727,14 @@ ml_kem_priv(File, AlgOid, Config) ->
     PrivEntry0 = public_key:pem_entry_encode('PrivateKeyInfo', MLKEMKey),
     MLKEMPemNoEndNewLines = strip_licence(strip_superfluous_newlines(MLKEMPrivPem)),
     MLKEMPemNoEndNewLines = strip_superfluous_newlines(public_key:pem_encode([PrivEntry0])).
+
+ml_kem_expanded_priv(Alg, Size) ->
+    ExpandedKey = binary:copy(<<0>>, Size),
+    PrivateKey0 = #'ML-KEMPrivateKey'{algorithm = Alg,
+                                      expandedkey = ExpandedKey},
+    PKCS8Key = public_key:pem_entry_encode('PrivateKeyInfo', PrivateKey0),
+    PrivateKey0 = public_key:pem_entry_decode(PKCS8Key),
+    ok.
 
 ml_kem_pub_pem() ->
     [{doc, "ML-KEM public_key decode/encode"}].
@@ -738,6 +754,26 @@ ml_kem_pub(File, AlgOid, Config) ->
 
     MLKEMPemNoEndNewLines = strip_licence(strip_superfluous_newlines(MLKEMPubPem)),
     MLKEMPemNoEndNewLines = strip_superfluous_newlines(public_key:pem_encode([PubEntry0])).
+
+ml_kem_cert_pem() ->
+    [{doc, "Decode/encode certificates with an ML-KEM subject public key"}].
+ml_kem_cert_pem(Config) when is_list(Config) ->
+    ml_kem_cert("ml-kem-512-cert.pem", ?'id-alg-ml-kem-512', 800, Config),
+    ml_kem_cert("ml-kem-768-cert.pem", ?'id-alg-ml-kem-768', 1184, Config),
+    ml_kem_cert("ml-kem-1024-cert.pem", ?'id-alg-ml-kem-1024', 1568, Config).
+
+ml_kem_cert(File, AlgOid, KeySize, Config) ->
+    Datadir = proplists:get_value(data_dir, Config),
+    [{'Certificate', DerCert, not_encrypted}] =
+        erl_make_certs:pem_to_der(filename:join(Datadir, File)),
+    Cert = public_key:pkix_decode_cert(DerCert, otp),
+    #'OTPCertificate'{tbsCertificate = TBSCert} = Cert,
+    #'OTPTBSCertificate'{subjectPublicKeyInfo = SPKI} = TBSCert,
+    #'OTPSubjectPublicKeyInfo'{subjectPublicKey = MLKEMPubKey} = SPKI,
+    true = check_entry_type(MLKEMPubKey, AlgOid),
+    KeySize = byte_size(MLKEMPubKey#'ML-KEMPublicKey'.key),
+    DerCert = public_key:pkix_encode('OTPCertificate', Cert, otp),
+    ok.
 
 slh_dsa_priv_pkcs8() ->
     [{doc, "SLH-DSA PKCS8 private key decode/encode"}].

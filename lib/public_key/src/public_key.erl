@@ -3217,7 +3217,7 @@ ml_kem_priv_key_dec(Type, DERKey, PrivKey) ->
     case der_decode(Type, DERKey) of
         {seed, Seed} ->
             PrivKey#'ML-KEMPrivateKey'{seed = Seed};
-        {expandedkey, ExpandedKey} ->
+        {expandedKey, ExpandedKey} ->
             PrivKey#'ML-KEMPrivateKey'{expandedkey = ExpandedKey};
         {both, {_, Seed, ExpandedKey}} ->
             PrivKey#'ML-KEMPrivateKey'{seed = Seed,
@@ -3231,7 +3231,7 @@ ml_kem_priv_key_enc(#'ML-KEMPrivateKey'{algorithm = Alg,
 ml_kem_priv_key_enc(#'ML-KEMPrivateKey'{algorithm = Alg,
                                         seed = <<>>,
                                         expandedkey = ExpandedKey}) ->
-    der_encode(ml_kem_algo_to_type(Alg), {expandedkey, ExpandedKey});
+    der_encode(ml_kem_algo_to_type(Alg), {expandedKey, ExpandedKey});
 ml_kem_priv_key_enc(#'ML-KEMPrivateKey'{algorithm = Alg,
                                         seed = Seed,
                                         expandedkey = ExpandedKey}) ->
