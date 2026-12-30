@@ -5346,6 +5346,7 @@ static void set_heir(Process* me, DbTable* tb, Eterm heir, Eterm heir_data)
 	    tb->common.heir_started_interval = heir_proc->common.u.alive.started_interval;
 	} else {
 	    tb->common.heir = am_none;
+            return;
 	}
     }
 

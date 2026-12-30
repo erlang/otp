@@ -3725,6 +3725,14 @@ setopts_do(Opts) ->
     ets:setopts(T,[{heir,none}]),
     none = ets:info(T,heir),
 
+    %% A dead heir is not set and its data is not kept
+    {Dead,DeadRef} = spawn_monitor(fun() -> ok end),
+    receive {'DOWN',DeadRef,process,Dead,_} -> ok end,
+    Mem = ets:info(T,memory),
+    [true = ets:setopts(T,{heir,Dead,lists:seq(1,100)}) || _ <- lists:seq(1,10)],
+    none = ets:info(T,heir),
+    Mem = ets:info(T,memory),
+
     {'EXIT',{badarg,_}} = (catch ets:setopts(T,[{heir,self(),"Data"},false])),
     {'EXIT',{badarg,_}} = (catch ets:setopts(T,{heir,false})),
     {'EXIT',{badarg,_}} = (catch ets:setopts(T,heir)),
