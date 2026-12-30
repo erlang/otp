@@ -29,7 +29,7 @@
      ]).
 
 -export([failover/1, failover_comp/1, permissions/1, load/1,
-	 load_use_cache/1,
+         load_use_cache/1, dist_ac_start_error/1,
 	 otp_1586/1, otp_2078/1, otp_2012/1, otp_2718/1, otp_2973/1,
 	 otp_3002/1, otp_3184/1, otp_4066/1, otp_4227/1, otp_5363/1,
 	 otp_5606/1,
@@ -59,7 +59,7 @@ suite() ->
 
 all() ->
     [failover, failover_comp, permissions, load,
-     load_use_cache, ensure_started, {group, reported_bugs}, start_phases,
+     load_use_cache, dist_ac_start_error, ensure_started, {group, reported_bugs}, start_phases,
      script_start, nodedown_start, permit_false_start_local,
      permit_false_start_dist, get_key, get_env, ensure_all_started,
      set_env, set_env_persistent, set_env_errors, get_supervisor,
@@ -67,6 +67,17 @@ all() ->
      shutdown_application_call, shutdown_deadlock, config_relative_paths, optional_applications,
      persistent_env, handle_many_config_files, format_log_1, format_log_2,
      configfd_bash, configfd_port_program, invalid_app_file].
+
+dist_ac_start_error(_Config) ->
+    App = dist_ac_start_error_app,
+    Missing = dist_ac_start_error_missing_app,
+    Remote = 'dist_ac_start_error@localhost',
+    State = {state, [{appl, App, undefined, 0, [], []}],
+             [], [], [], [App], [], [], [], [],
+             [{false, Missing, true, App}]},
+    ?assertMatch({stop, {unknown_application, Missing}, _},
+                 dist_ac:handle_info({dist_ac_app_started, Remote, App, ok},
+                                     State)).
 
 groups() ->
     [{reported_bugs, [],
