@@ -48,6 +48,8 @@
 %% Test cases
 -export([tls_upgrade/0,
          tls_upgrade/1,
+         tls_upgrade_local/0,
+         tls_upgrade_local/1,
          tls_upgrade_new_opts/0,
          tls_upgrade_new_opts/1,
          tls_upgrade_new_opts_with_sni_fun/0,
@@ -222,6 +224,7 @@ groups() ->
 api_tests() ->
     [
      tls_upgrade,
+     tls_upgrade_local,
      tls_upgrade_new_opts,
      tls_upgrade_new_opts_with_sni_fun,
      tls_upgrade_with_timeout,
@@ -353,6 +356,66 @@ tls_upgrade(Config) when is_list(Config) ->
 
     ssl_test_lib:close(Server),
     ssl_test_lib:close(Client).
+
+%%--------------------------------------------------------------------
+tls_upgrade_local() ->
+    [{doc,"Test that you can upgrade a Unix domain socket connection to an ssl connection"}].
+
+tls_upgrade_local(Config) when is_list(Config) ->
+    case os:type() of
+        {unix, _} ->
+            %% Not in priv_dir, as the length of a socket path is limited
+            File = "/tmp/" ++ ?MODULE_STRING ++ "_" ++ os:getpid() ++ "_" ++
+                integer_to_list(erlang:unique_integer([positive])),
+            try
+                tls_upgrade_local(proplists:get_value(transport, Config),
+                                  list_to_binary(File), Config)
+            after
+                _ = file:delete(File)
+            end;
+        _ ->
+            {skip, "Unix domain sockets not supported"}
+    end.
+
+tls_upgrade_local(Transport, Path, Config) ->
+    ClientOpts = ssl_test_lib:ssl_options(client_rsa_verify_opts, Config),
+    ServerOpts = ssl_test_lib:ssl_options(server_rsa_opts, Config),
+    Hostname = net_adm:localhost(),
+    %% ssl should default cb_info to the correct callbacks
+    ClientTlsOpts = [{active, false}, {mode, binary}, {server_name_indication, Hostname}
+                    | proplists:delete(cb_info, ClientOpts)],
+    ServerTlsOpts = [{active, false}, {mode, binary}
+                    | proplists:delete(cb_info, ServerOpts)],
+
+    Listen = local_listen(Transport, Path),
+    Self = self(),
+    {Server, Monitor} =
+        spawn_monitor(
+          fun() ->
+                  {ok, TlsSocket} = ssl:handshake(local_accept(Transport, Listen),
+                                                  ServerTlsOpts),
+                  {ok, {local, Path}} = ssl:sockname(TlsSocket),
+                  {ok, {local, _}} = ssl:peername(TlsSocket),
+                  {ok, <<"ping">>} = ssl:recv(TlsSocket, 4),
+                  ok = ssl:send(TlsSocket, <<"pong">>),
+                  {error, closed} = ssl:recv(TlsSocket, 0),
+                  Self ! {self(), ok}
+          end),
+
+    {ok, TlsSocket} = ssl:connect(local_connect(Transport, Path), ClientTlsOpts),
+    {ok, {local, Path}} = ssl:peername(TlsSocket),
+    {ok, {local, _}} = ssl:sockname(TlsSocket),
+    ok = ssl:send(TlsSocket, <<"ping">>),
+    {ok, <<"pong">>} = ssl:recv(TlsSocket, 4),
+    ok = ssl:close(TlsSocket),
+
+    receive
+        {Server, ok} ->
+            erlang:demonitor(Monitor, [flush]),
+            ok;
+        {'DOWN', Monitor, process, Server, Reason} ->
+            ct:fail({server, Reason})
+    end.
 
 %%--------------------------------------------------------------------
 tls_upgrade_new_opts() ->
@@ -2406,6 +2469,30 @@ signature_algs(Config) when is_list(Config) ->
 %%--------------------------------------------------------------------
 %% Internal functions ------------------------------------------------
 %%--------------------------------------------------------------------
+
+local_listen(socket, Path) ->
+    {ok, Listen} = socket:open(local, stream),
+    ok = socket:bind(Listen, #{family => local, path => Path}),
+    ok = socket:listen(Listen),
+    Listen;
+local_listen(_, Path) ->
+    {ok, Listen} = gen_tcp:listen(0, [binary, {active, false}, {ifaddr, {local, Path}}]),
+    Listen.
+
+local_accept(socket, Listen) ->
+    {ok, Socket} = socket:accept(Listen),
+    Socket;
+local_accept(_, Listen) ->
+    {ok, Socket} = gen_tcp:accept(Listen),
+    Socket.
+
+local_connect(socket, Path) ->
+    {ok, Socket} = socket:open(local, stream),
+    ok = socket:connect(Socket, #{family => local, path => Path}),
+    Socket;
+local_connect(_, Path) ->
+    {ok, Socket} = gen_tcp:connect({local, Path}, 0, [binary, {active, false}]),
+    Socket.
 
 upgrade_result(Socket) ->
     ssl:setopts(Socket, [{active, true}]),
