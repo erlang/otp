@@ -1034,7 +1034,6 @@ int beam_load_finish_emit(LoaderState *stp) {
         ErlOffHeap code_off_heap;
         ErtsLiteralArea *literal_area;
         Uint tot_lit_size;
-        Uint lit_asize;
         int i;
 
         tot_lit_size = stp->beam.static_literals.heap_size +
@@ -1042,8 +1041,7 @@ int beam_load_finish_emit(LoaderState *stp) {
 
         ERTS_INIT_OFF_HEAP(&code_off_heap);
 
-        lit_asize = ERTS_LITERAL_AREA_ALLOC_SIZE(tot_lit_size);
-        literal_area = erts_alloc(ERTS_ALC_T_LITERAL, lit_asize);
+        literal_area = erts_literal_area_alloc(tot_lit_size, 0, false);
         ptr = &literal_area->start[0];
         literal_area->end = ptr + tot_lit_size;
 

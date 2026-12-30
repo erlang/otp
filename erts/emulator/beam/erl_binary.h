@@ -242,7 +242,7 @@ ERTS_GLB_INLINE erts_atomic_t *erts_binary_to_magic_indirection(Binary *bp);
  * This check also ensures, indirectly, that there won't be an overflow when
  * the size is bumped by CHICKEN_PAD and the binary struct itself. */
 #define IS_BINARY_SIZE_OK(BYTE_SIZE) \
-    ERTS_LIKELY(BYTE_SIZE <= ERTS_UWORD_MAX / CHAR_BIT)
+    ERTS_LIKELY(BYTE_SIZE <= ERTS_UINT_MAX / CHAR_BIT)
 
 
 #if ERTS_GLB_INLINE_INCL_FUNC_DEF

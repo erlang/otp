@@ -1227,7 +1227,7 @@ any_heap_ref_ptrs(Eterm* start, Eterm* end, char* mod_start, Uint mod_size)
 	switch (primary_tag(val)) {
 	case TAG_PRIMARY_BOXED:
 	case TAG_PRIMARY_LIST:
-	    if (ErtsInArea(val, mod_start, mod_size)) {
+            if (ErtsInArea(EXPAND_POINTER(val), mod_start, mod_size)) {
 		return 1;
 	    }
 	    break;
@@ -1247,7 +1247,7 @@ any_heap_refs(Eterm* start, Eterm* end, char* mod_start, Uint mod_size)
 	switch (primary_tag(val)) {
 	case TAG_PRIMARY_BOXED:
 	case TAG_PRIMARY_LIST:
-	    if (ErtsInArea(val, mod_start, mod_size)) {
+            if (ErtsInArea(EXPAND_POINTER(val), mod_start, mod_size)) {
 		return 1;
 	    }
 	    break;
@@ -1258,7 +1258,7 @@ any_heap_refs(Eterm* start, Eterm* end, char* mod_start, Uint mod_size)
                 if (val == HEADER_SUB_BITS) {
                     ErlSubBits *sb = (ErlSubBits*) p;
 
-                    if (ErtsInArea(sb->orig, mod_start, mod_size)) {
+                    if (ErtsInArea(EXPAND_POINTER(sb->orig), mod_start, mod_size)) {
                         return 1;
                     }
                 }
@@ -1749,7 +1749,9 @@ rla_switch_area(void)
 BIF_RETTYPE
 erts_literal_area_collector_send_copy_request_3(BIF_ALIST_3)
 {
-    Eterm req_id, tmp_heap[4];
+    DeclareTmpHeapProc(tmp_heap, 4, BIF_P);
+    Eterm req_id;
+    BIF_RETTYPE retval;
 
     /*
      * The literal-area-collector process orchestrates this and
@@ -1760,6 +1762,8 @@ erts_literal_area_collector_send_copy_request_3(BIF_ALIST_3)
 
     if (is_not_internal_pid(BIF_ARG_1))
         BIF_ERROR(BIF_P, BADARG);
+
+    UseTmpHeapProc(tmp_heap, BIF_P);
 
     req_id = TUPLE3(&tmp_heap[0], BIF_ARG_2, BIF_ARG_3, BIF_ARG_1);
 
@@ -1772,6 +1776,7 @@ erts_literal_area_collector_send_copy_request_3(BIF_ALIST_3)
          * restarted later in the 'check_gc' or 'need_gc' case below...
          */
         erts_proc_sig_send_cla_request(BIF_P, BIF_ARG_1, req_id);
+        ERTS_BIF_PREP_RET(retval, am_ok);
         break;
 
     case am_check_gc:
@@ -1782,13 +1787,15 @@ erts_literal_area_collector_send_copy_request_3(BIF_ALIST_3)
          */
         erts_schedule_cla_gc(BIF_P, BIF_ARG_1, req_id,
                              BIF_ARG_3 == am_check_gc);
+        ERTS_BIF_PREP_RET(retval, am_ok);
         break;
 
     default:
-        BIF_ERROR(BIF_P, BADARG);
+        ERTS_BIF_PREP_ERROR(retval, BIF_P, BADARG);
     }
 
-    BIF_RET(am_ok);
+    UnUseTmpHeapProc(tmp_heap, BIF_P);
+    return retval;
 }
 
 BIF_RETTYPE erts_literal_area_collector_release_area_switch_0(BIF_ALIST_0)
@@ -2402,6 +2409,48 @@ erts_debug_foreach_release_literal_area_off_heap(void (*func)(ErlOffHeap *, void
             erts_debug_save_accessed_literal_area(lap);
         }
     }
+}
+
+ErtsLiteralArea* erts_literal_area_alloc(Uint lit_size, Uint prolog,
+                                         bool dbg_page_align)
+{
+    Uint asize = prolog + ERTS_LITERAL_AREA_ALLOC_SIZE(lit_size);
+    byte* astart;
+    ErtsLiteralArea* lit_area;
+
+#ifdef DEBUG
+    if (dbg_page_align) {
+        /* erts_mem_guard requires the memory area to be page aligned.
+         * Overallocate and align the address to ensure that is the case. */
+        asize += sys_page_size * 2;
+    }
+#endif
+    astart = erts_alloc(ERTS_ALC_T_LITERAL, asize);
+
+#ifdef ERTS_HAVE_IS_IN_LITERAL_RANGE
+    ERTS_ASSERT(erts_is_in_literal_range(astart));
+    ERTS_ASSERT(erts_is_in_literal_range(astart + asize- 1));
+#endif
+
+#ifdef DEBUG
+    if (dbg_page_align) {
+        UWord address = (UWord) astart;
+        address = (address + (sys_page_size - 1)) & ~(sys_page_size - 1);
+        astart = (byte*) address;
+    }
+#endif
+
+    lit_area = (ErtsLiteralArea*) (astart + prolog);
+    lit_area->off_heap = NULL;
+    lit_area->end = &lit_area->start[0] + lit_size;
+
+#ifdef DEBUG
+    for (int i = 0; i < lit_size; i++) {
+        lit_area->start[i] = ERTS_HOLE_MARKER;
+    }
+#endif
+
+    return lit_area;
 }
 
 /*
