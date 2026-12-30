@@ -304,7 +304,7 @@ erts_atom_put_index(const byte *name, Sint len, ErtsAtomEncoding enc, int trunc)
 	switch (erts_analyze_utf8_x((byte *) text,
 				    (Uint) tlen,
 				    &err_pos,
-				    &no_chars, NULL,
+                                    &no_chars,
 				    &no_latin1_chars,
 				    MAX_ATOM_CHARACTERS)) {
 	case ERTS_UTF8_OK:

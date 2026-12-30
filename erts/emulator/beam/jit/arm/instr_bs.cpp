@@ -717,10 +717,17 @@ void BeamGlobalAssembler::emit_bs_get_utf8_shared() {
     const a64::Gp bin_position = ARG3;
 
     const a64::Gp byte_count = ARG4;
+    const a64::Gp dfa_table = ARG5;
+    const a64::Gp state1 = ARG6;
+    const a64::Gp state2 = ARG7;
+    const a64::Gp state3 = ARG8;
+    const a64::Gp state4 = TMP5;
 
     const a64::Gp shift = TMP4;
-    const a64::Gp control_mask = TMP5;
-    const a64::Gp error_mask = TMP6;
+    const a64::Gp sequence = bitdata;
+    const a64::Gp code_point = TMP6;
+
+    Label error = a.new_label();
 
     /* UTF-8 has the following layout, where 'x' are data bits:
      *
@@ -729,107 +736,74 @@ void BeamGlobalAssembler::emit_bs_get_utf8_shared() {
      * 3 bytes: 1110xxxx, 10xxxxxx 10xxxxxx
      * 4 bytes: 11110xxx, 10xxxxxx 10xxxxxx 10xxxxxx
      *
-     * Note that the number of leading bits is equal to the number of bytes,
-     * which makes it very easy to create masks for extraction and error
-     * checking. */
-
-    /* Calculate the number of bytes. */
+     * Note that the number of leading bits is equal to the number of
+     * bytes. */
     a.cls(byte_count, bitdata);
     a.add(byte_count, byte_count, imm(1));
 
-    /* Get rid of the prefix bits. */
-    a.lsl(bitdata, bitdata, byte_count);
-    a.lsr(bitdata, bitdata, byte_count);
+    /* Shift the sequence down to the least significant bytes. As shifts are
+     * modulo 64, shifting by -byte_count * 8 is the same as shifting by
+     * 64 - byte_count * 8. */
+    a.neg(shift, byte_count, a64::lsl(3));
+    a.lsr(sequence, bitdata, shift);
 
-    /* Calculate the bit shift now before we start to corrupt the
-     * byte_count. */
-    mov_imm(shift, 64);
-    a.sub(shift, shift, byte_count, a64::lsl(3));
-
-    /* Shift down the value to the least significant part of the word. */
-    a.lsr(bitdata, bitdata, shift);
-
-    /* Matches the '10xxxxxx' components, leaving the header byte alone. */
-    mov_imm(error_mask, 0x00808080ull << 32);
-    a.lsr(error_mask, error_mask, shift);
-
-    /* Construct the control mask '0x00C0C0C0' (already shifted). */
-    a.orr(control_mask, error_mask, error_mask, a64::lsr(1));
-
-    /* Assert that the header bits of each '10xxxxxx' component are correct,
-     * signaling errors by trashing the byte count with an illegal
-     * value (0). */
-    a.and_(TMP3, bitdata, control_mask);
-    a.cmp(TMP3, error_mask);
-
-    a.ubfx(TMP1, bitdata, imm(8), imm(6));
-    a.ubfx(TMP2, bitdata, imm(16), imm(6));
-    a.ubfx(TMP3, bitdata, imm(24), imm(3));
-    a.ubfx(bitdata, bitdata, imm(0), imm(6));
-
-    a.orr(bitdata, bitdata, TMP1, a64::lsl(6));
-    a.orr(bitdata, bitdata, TMP2, a64::lsl(12));
-    a.orr(bitdata, bitdata, TMP3, a64::lsl(18));
-
-    /* Check for too large code point. */
-    mov_imm(TMP1, 0x10FFFF);
-    a.ccmp(bitdata, TMP1, imm(NZCV::kCF), arm::CondCode::kEQ);
-
-    /* Check for the illegal range 16#D800 - 16#DFFF. */
-    a.lsr(TMP1, bitdata, imm(11));
-    a.ccmp(TMP1, imm(0xD800 >> 11), imm(NZCV::kZF), arm::CondCode::kLS);
-    a.csel(byte_count, byte_count, ZERO, imm(arm::CondCode::kNE));
-
-    /* Test for overlong UTF-8 sequence. That can be done by testing
-     * that the bits marked y below are all zero.
+    /* Validate the sequence with the shift-based DFA described in
+     * erl_unicode.c, which rejects bad continuation bytes, overlong
+     * encodings, surrogates, and code points above 16#10FFFF.
      *
-     * 1 byte:  0xxxxxxx (not handled by this path)
-     * 2 bytes: 110yyyyx, 10xxxxxx
-     * 3 bytes: 1110yyyy, 10yxxxxx 10xxxxxx
-     * 4 bytes: 11110yyy, 10yyxxxx 10xxxxxx 10xxxxxx
+     * We always run the DFA over the four least significant bytes. Zero
+     * bytes keep the DFA in its accepting state, so the bytes before the
+     * sequence don't affect the result. The table loads only depend on the
+     * input, so the dependency chain is just the four shifts.
      *
-     * 1 byte:                   xx'xxxxx
-     * 2 bytes:             y'yyyxx'xxxxx
-     * 3 bytes:       y'yyyyx'xxxxx'xxxxx
-     * 4 bytes: y'yyyyx'xxxxx'xxxxx'xxxxx
-     *
-     * The y bits can be isolated by shifting down by the number of bits
-     * shown in this table:
-     *
-     * 2:  7    (byte_count * 4 - 1)
-     * 3: 11    (byte_count * 4 - 1)
-     * 4: 16    (byte_count * 4)
-     */
+     * A byte count of 1 is rejected by the DFA, as is any missing byte
+     * (zero) that the sequence needs. Byte counts above 4 lose the first
+     * byte, so we must reject those explicitly. */
+    mov_imm(dfa_table, erts_utf8_dfa);
+    a.ubfx(state1, sequence, imm(24), imm(8));
+    a.ubfx(state2, sequence, imm(16), imm(8));
+    a.ubfx(state3, sequence, imm(8), imm(8));
+    a.and_(state4, sequence, imm(0xFF));
+    a.ldr(state1.w(), a64::Mem(dfa_table, state1, a64::lsl(2)));
+    a.ldr(state2.w(), a64::Mem(dfa_table, state2, a64::lsl(2)));
+    a.ldr(state3.w(), a64::Mem(dfa_table, state3, a64::lsl(2)));
+    a.ldr(state4.w(), a64::Mem(dfa_table, state4, a64::lsl(2)));
 
-    /* Calculate number of bits to shift. */
-    a.lsl(TMP1, byte_count, imm(2));
-    a.cmp(byte_count, imm(4));
-    a.csetm(TMP2, imm(arm::CondCode::kNE));
-    a.add(TMP1, TMP1, TMP2);
+    /* 32-bit shifts use the shift amount modulo 32, which is exactly what
+     * the DFA needs. */
+    a.lsr(state1.w(), state1.w(), imm(ERTS_UTF8_DFA_ACCEPT));
+    a.lsr(state2.w(), state2.w(), state1.w());
+    a.lsr(state3.w(), state3.w(), state2.w());
+    a.lsr(state4.w(), state4.w(), state3.w());
+    a.and_(state4.w(), state4.w(), imm(31));
 
-    /* Pre-fill the tag bits so that we can clear them on error. */
-    mov_imm(TMP2, _TAG_IMMED1_SMALL);
+    a.cmp(state4.w(), imm(ERTS_UTF8_DFA_ACCEPT));
+    a.ccmp(byte_count, imm(4), imm(NZCV::kCF), imm(arm::CondCode::kEQ));
+    a.b_hi(error);
 
-    /* Now isolate the y bits and compare to zero. This check will
-     * be used in a CCMP further down. */
-    a.lsr(TMP1, bitdata, TMP1);
-    a.cmp(TMP1, 0);
-
-    /* Byte count must be 2, 3, or 4. */
-    a.sub(TMP1, byte_count, imm(2));
-    a.ccmp(TMP1, imm(2), imm(NZCV::kCF), imm(arm::CondCode::kNE));
-
-    /* If we have failed, we set byte_count to zero to ensure that the
-     * position update nops, and set the pre-tagged result to zero so
-     * that we can check for error in module code by testing the tag
-     * bits. */
-    a.csel(byte_count, byte_count, ZERO, imm(arm::CondCode::kLS));
-    a.csel(TMP2, TMP2, ZERO, imm(arm::CondCode::kLS));
+    /* Extract the code point, pre-shifted to make room for the tag bits.
+     * The data bits of the first byte all fit within its mask except for
+     * 3-byte sequences, where the '1110' prefix leaves one bit set that we
+     * need to clear. */
+    a.ubfiz(code_point, sequence, imm(_TAG_IMMED1_SIZE), imm(6));
+    a.ubfx(TMP1, sequence, imm(8), imm(6));
+    a.ubfx(TMP2, sequence, imm(16), imm(6));
+    a.ubfx(TMP3, sequence, imm(24), imm(3));
+    a.orr(code_point, code_point, TMP1, a64::lsl(6 + _TAG_IMMED1_SIZE));
+    a.orr(code_point, code_point, TMP2, a64::lsl(12 + _TAG_IMMED1_SIZE));
+    a.orr(code_point, code_point, TMP3, a64::lsl(18 + _TAG_IMMED1_SIZE));
+    a.and_(TMP1, byte_count, imm(1));
+    a.eor(code_point, code_point, TMP1, a64::lsl(17 + _TAG_IMMED1_SIZE));
 
     a.add(bin_position, bin_position, byte_count, a64::lsl(3));
     a.str(bin_position, a64::Mem(match_context, start_offset));
-    a.orr(ARG1, TMP2, bitdata, a64::lsl(_TAG_IMMED1_SIZE));
+    a.orr(ARG1, code_point, imm(_TAG_IMMED1_SMALL));
+    a.ret(a64::x30);
 
+    /* Signal error with an invalid term where the tag bits are zero,
+     * leaving the position unchanged. */
+    a.bind(error);
+    a.mov(ARG1, ZERO);
     a.ret(a64::x30);
 }
 
