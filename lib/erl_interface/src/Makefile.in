@@ -384,6 +384,9 @@ GLOBALSOURCES = \
 ERTS_SOURCES = \
 	erts/erl_md5.c
 
+ERTS_HEADERS = \
+	erts/erl_md5.h
+
 SOURCES = $(EISOURCES)
 
 NEVERUSED = \
@@ -439,19 +442,19 @@ distclean: clean
 #  Default rules, normal and threaded
 ###########################################################################
 
-$(ST_OBJDIR)/%.o: %.c
+$(ST_OBJDIR)/%.o: %.c $(ERTS_HEADERS)
 	$(V_CC) $(CFLAGS) -c $< -o $@
 
-$(MT_OBJDIR)/%.o: %.c
+$(MT_OBJDIR)/%.o: %.c $(ERTS_HEADERS)
 	$(V_CC) $(MTFLAG) $(CFLAGS) $(THR_DEFS) -c $< -o $@
 
-$(MD_OBJDIR)/%.o: %.c
+$(MD_OBJDIR)/%.o: %.c $(ERTS_HEADERS)
 	$(V_CC) -MD $(CFLAGS) $(THR_DEFS) -c $< -o $@
 
-$(MD_OBJDIR)/%.o: %.c
+$(MD_OBJDIR)/%.o: %.c $(ERTS_HEADERS)
 	$(V_CC) -MD $(CFLAGS) $(THR_DEFS) -c $< -o $@
 
-$(MDD_OBJDIR)/%.o: %.c
+$(MDD_OBJDIR)/%.o: %.c $(ERTS_HEADERS)
 	$(V_CC) -MDd $(CFLAGS) $(THR_DEFS) -c $< -o $@
 
 ###########################################################################
@@ -656,11 +659,14 @@ $(MDD_OBJDIR)/ei_fake_prog_mdd_cxx$(EXE): prog/ei_fake_prog.c $(MDD_EILIB)
 #  Steal some files from ERTS
 ###########################################################################
 
-erts:
-	$(V_colon)echo "Copy files from erts..."
-	mkdir -p erts
+$(ERTS_SOURCES): erts
 	cp $(ERL_TOP)/erts/emulator/beam/erl_md5.c erts/
+
+$(ERTS_HEADERS): erts
 	cp $(ERL_TOP)/erts/emulator/beam/erl_md5.h erts/
+
+erts:
+	mkdir -p erts
 
 ###########################################################################
 #  Create dependency file using gcc -MM
@@ -669,7 +675,7 @@ erts:
 ifneq ($(ERTS_SKIP_DEPEND),true)
 depend: $(TARGET)/depend.mk
 
-$(TARGET)/depend.mk: $(TARGET)/config.h erts
+$(TARGET)/depend.mk: $(TARGET)/config.h $(ERTS_SOURCES) $(ERTS_HEADERS)
 	$(gen_verbose)
 	$(V_colon)echo "Generating dependency file depend.mk..."
 	@echo "# Generated dependency rules" > $@
@@ -687,8 +693,6 @@ $(TARGET)/depend.mk: $(TARGET)/config.h erts
 
 # For some reason this has to be after 'opt' target
 -include $(TARGET)/depend.mk
-else
-depend: erts
 endif
 # ----------------------------------------------------
 # Release Target
