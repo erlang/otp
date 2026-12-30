@@ -1534,6 +1534,8 @@ Returns one of the following:
 
 The written string is always NUL\-terminated, unless buffer `size` is `0`.
 
+The function also returns `0` if the result cannot be represented as an `int`.
+
 Available since OTP R13B04
 
 ## enif_get_string_length()
@@ -1550,7 +1552,7 @@ Sets `*len` to the length (number of bytes excluding terminating NUL
 byte) of the string `list` with [encoding](erl_nif.md#ErlNifCharEncoding).
 
 Returns `true` on success, or `false` if `list` is not a string that can be
-encoded with `encoding`.
+encoded with `encoding` or if the length exceeds `UINT_MAX`.
 
 Available since OTP 26.0
 
