@@ -578,6 +578,11 @@ other_strings(_Rules) ->
 
     roundtrip('IA5Visible', lists:seq($\s, $~)),
 
+    %% A type used as a permitted alphabet must give the same encoding
+    %% as when the characters are listed.
+    same_encoding('IA5Lower', 'IA5LowerContained', lists:seq($a, $z)),
+    same_encoding('IA5LowerDigit', 'IA5LowerDigitContained', "q0z9"),
+
     S255 = lists:seq(0, 127) ++ lists:seq(1, 127),
     Strings = {type,true,"","1","12","345",true,"6789",true,
 	       S255,[$a|S255],[$a,$b|S255],397},
@@ -630,6 +635,13 @@ more_strings(_Rules) ->
     roundtrip('Ges', [47,23,99,75,47]),
     roundtrip('Ges', []),
 
+    ok.
+
+same_encoding(Type1, Type2, Value) ->
+    roundtrip(Type1, Value),
+    roundtrip(Type2, Value),
+    {ok,Encoded} = 'PrimStrings':encode(Type1, Value),
+    {ok,Encoded} = 'PrimStrings':encode(Type2, Value),
     ok.
 
 		       
