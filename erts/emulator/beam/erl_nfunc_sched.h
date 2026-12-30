@@ -54,7 +54,7 @@ typedef struct {
     void *func;		/* Indirect NIF or BIF to execute (may be unused) */
     const ErtsCodeMFA *current;/* Current as set when originally called */
     /* --- The following is only used on error --- */
-    ErtsCodePtr pc;    /* Program counter */
+    ErtsCodePtr pc;    /* Program counter, or NULL if NIF */
     const ErtsCodeMFA *mfa; /* MFA of original call */
     int argc;		/* Number of arguments in original call */
     int argv_size;	/* Allocated size of argv */

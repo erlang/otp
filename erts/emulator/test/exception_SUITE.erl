@@ -29,7 +29,7 @@
          change_exception_class/1,
          exception_with_heap_frag/1, backtrace_depth/1,
          error_3/1, error_info/1,
-         no_line_numbers/1, line_numbers/1]).
+         no_line_numbers/1, line_numbers/1, bif_line_numbers/1]).
 
 -export([bad_guy/2]).
 -export([crash/1]).
@@ -52,7 +52,7 @@ all() ->
      change_exception_class,
      exception_with_heap_frag, backtrace_depth,
      error_3, error_info,
-     no_line_numbers, line_numbers].
+     no_line_numbers, line_numbers, bif_line_numbers].
 
 init_per_testcase(_TestCase, Config) ->
     Config.
@@ -1646,6 +1646,46 @@ line_numbers(Config) when is_list(Config) ->
 
     ok.
 
+%% GH-12506: When a BIF called through its export entry failed, and the call was
+%% directly followed by a line instruction, the call was given the wrong line.
+bif_line_numbers(_Config) ->
+    3 = bif_line(fun() -> bif_line_call(erlang, atom_to_list, 1) end),
+    3 = bif_line(fun() -> bif_line_call(erlang, binary_to_term, 1) end),
+    3 = bif_line(fun() -> bif_line_call(erlang, error, reason) end),
+    3 = bif_line(fun() -> bif_line_call(erlang, exit, reason) end),
+    3 = bif_line(fun() -> bif_line_call(erlang, throw, reason) end),
+    7 = bif_line(fun() -> bif_line_apply(erlang, error, [reason, [arg]]) end),
+    7 = bif_line(fun() ->
+                         bif_line_apply(erlang, error, [reason, none, []])
+                 end),
+
+    %% Written in Erlang.
+    3 = bif_line(fun() -> bif_line_call(lists, last, []) end),
+
+    %% A BIF that is called directly will only be called through its export
+    %% entry after it has trapped, which depends on the number of reductions
+    %% that are left.
+    [11] = lists:usort([begin
+                            erlang:yield(),
+                            erlang:bump_reductions(Reds),
+                            bif_line(fun() -> bif_line_trap([256]) end)
+                        end || Reds <- lists:seq(0, 4100, 5)]),
+
+    ok.
+
+%% Returns the line number of the call that failed, making sure that the caller
+%% only occurs once in the stacktrace.
+bif_line(Fun) ->
+    try Fun() of
+        Result -> ct:fail({unexpected_result, Result})
+    catch
+        _:_:Stk ->
+            [Line] = [proplists:get_value(line, Loc) ||
+                         {?MODULE, _, _, Loc} <- Stk,
+                         proplists:get_value(file, Loc) =:= "bif_line.erl"],
+            Line
+    end.
+
 id(I) -> I.
 
 -file("odd_even.erl", 1).			%Line 1
@@ -1782,3 +1822,17 @@ ambiguous_line(A) ->                            %Line 2.
     true = A =/= 1,                             %Line 3.
     true = A =/= 2,                             %Line 4.
     ok.
+
+-file("bif_line.erl", 1).
+bif_line_call(M, F, A) ->                       %Line 2.
+    Res = M:F(A),                               %Line 3.
+    Id = id(Res),                               %Line 4.
+    [Id].                                       %Line 5.
+bif_line_apply(M, F, As) ->                     %Line 6.
+    Res = apply(M, F, As),                      %Line 7.
+    Id = id(Res),                               %Line 8.
+    [Id].                                       %Line 9.
+bif_line_trap(A) ->                             %Line 10.
+    Res = iolist_to_binary(A),                  %Line 11.
+    Id = id(Res),                               %Line 12.
+    [Id].                                       %Line 13.
