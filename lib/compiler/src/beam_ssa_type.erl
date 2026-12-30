@@ -2008,6 +2008,14 @@ eval_bif_1(#b_set{args=Args}=I, Op, Ts, Ds) ->
                 false ->
                     I
             end;
+        [T] when Op =:= '+' ->
+            case beam_types:is_numerical_type(T) of
+                true ->
+                    #b_set{args=[Result]} = I,
+                    Result;
+                false ->
+                    I
+            end;
         [#t_integer{},#t_integer{}] ->
             reassociate(I, Ts, Ds);
         _ ->
