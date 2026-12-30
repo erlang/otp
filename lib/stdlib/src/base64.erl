@@ -165,6 +165,15 @@ encode(Data) ->
 Encodes a plain ASCII string into base64 using the alphabet indicated by the
 `mode` option. The result is 33% larger than the data.
 
+When `Data` is a list, its elements must be bytes (integers in the range
+`0..255`), as stated by `t:byte_string/0`. The list clauses do not validate
+this: an element outside `0..255` reaches `b64e/2`, whose `element/2` lookup
+is unguarded, so it silently produces an incorrect encoding rather than an
+error. An element in `256..511` reads the neighbouring (urlsafe) half of the
+encoding table, and one in `504..511` yields a `-` or `_` character that
+`decode/1,2` in `standard` mode then rejects. Pass a binary, or a list known
+to contain only bytes, when the source is not guaranteed to be a byte list.
+
 See `t:encode_options/0` for details on which options can be passed.
 
 ## Examples
