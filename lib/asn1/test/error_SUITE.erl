@@ -230,6 +230,21 @@ constraints(Config) ->
 	   "  II-2 ::= INTEGER ('1234'H<..20)\n"
 	   "  II-3 ::= INTEGER (1..<\"abc\")\n"
 	   "  II-4 ::= INTEGER (10..1)\n"
+           "  II-5 ::= INTEGER (1..<\"a\")\n"
+           "  BadSize ::= IA5String (SIZE (1..<\"a\"))\n"
+           "  BadRange ::= IA5String (FROM (\"a\"<..<\"b\"))\n"
+           "  BadUpper ::= IA5String (FROM (\"a\"<..\"dd\"))\n"
+           "  BadLower ::= IA5String (FROM (\"ab\"..<\"d\"))\n"
+           "  Letters ::= IA5String (FROM (\"abcde\"))\n"
+           "  BadAlias ::= Letters (\"a\"<..\"d\")\n"
+           "  BadNested ::= IA5String (SIZE (FROM (\"a\"<..\"d\")))\n"
+           "  BadNumeric ::= NumericString (FROM (\"!\"<..\"3\"))\n"
+           "  BadLowerList ::= IA5String (FROM (({97}<..\"d\")))\n"
+           "  BadUpperList ::= IA5String (FROM (\"b\"..<{101}))\n"
+           "  upper IA5String ::= {101}\n"
+           "  bad IA5String (FROM (\"b\"..<upper)) ::= \"b\"\n"
+           "  Range {IA5String (SIZE (5..2)): l} ::= IA5String (FROM (l..<\"e\"))\n"
+           "  BadArgument ::= Range {\"b\"}\n"
 
 	   "  HOLDER ::= CLASS {\n"
 	   "    &obj HOLDER OPTIONAL\n"
@@ -243,7 +258,19 @@ constraints(Config) ->
       {structured_error,{M,2},asn1ct_check,illegal_value},
       {structured_error,{M,3},asn1ct_check,illegal_integer_value},
       {structured_error,{M,4},asn1ct_check,illegal_integer_value},
-      {structured_error,{M,5},asn1ct_check,reversed_range}
+      {structured_error,{M,5},asn1ct_check,reversed_range},
+      {structured_error,{M,6},asn1ct_check,illegal_integer_value},
+      {structured_error,{M,7},asn1ct_check,illegal_integer_value},
+      {structured_error,{M,8},asn1ct_check,reversed_range},
+      {structured_error,{M,9},asn1ct_check,illegal_integer_value},
+      {structured_error,{M,10},asn1ct_check,illegal_integer_value},
+      {structured_error,{M,12},asn1ct_check,illegal_integer_value},
+      {structured_error,{M,13},asn1ct_check,illegal_integer_value},
+      {structured_error,{M,14},asn1ct_check,illegal_integer_value},
+      {structured_error,{M,15},asn1ct_check,illegal_integer_value},
+      {structured_error,{M,16},asn1ct_check,illegal_integer_value},
+      {structured_error,{M,18},asn1ct_check,illegal_integer_value},
+      {structured_error,{M,20},asn1ct_check,reversed_range}
      ]} = run(P, Config),
     ok.
 

@@ -3221,8 +3221,38 @@ check_constraints(S, HostType0, [_|_]=Cs0) ->
     Cs1 = top_level_intersections(Cs0),
     Cs2 = [coalesce_constraints(C) || C <- Cs1],
     {_,Cs3} = filter_extensions(Cs2),
-    Cs = simplify_element_sets(S, HostType, Cs3),
+    Cs4 = normalize_open_range(HostType, Cs3),
+    Cs = simplify_element_sets(S, HostType, Cs4),
     finish_constraints(Cs).
+
+%% IA5String has consecutive character codes, so the integer range
+%% rules apply to a single FROM. Further alphabets can introduce gaps.
+normalize_open_range(#type{def='IA5String'}, Cs) ->
+    maybe
+        [{element_set,{'PermittedAlphabet',Set}=From,none}] ?=
+            [C || C <- Cs, not is_size_constraint(C)],
+        {element_set,{'ValueRange',Bounds},none} ?= Set,
+        {ok,Range} ?= open_ia5_range(Bounds),
+        New = {'PermittedAlphabet',{element_set,{'ValueRange',Range},none}},
+        lists:keyreplace(From, 2, Cs, {element_set,New,none})
+    else
+        _ -> Cs
+    end;
+normalize_open_range(_, Cs) ->
+    Cs.
+
+is_size_constraint({element_set,{'SizeConstraint',_},_}) -> true;
+is_size_constraint({'SizeConstraint',_}) -> true;
+is_size_constraint(_) -> false.
+
+open_ia5_range({{gt,{char,L}},{char,U}}) when L < 128, U < 128 ->
+    {ok,{{gt,L},U}};
+open_ia5_range({{char,L},{lt,{char,U}}}) when L < 128, U < 128 ->
+    {ok,{L,{lt,U}}};
+open_ia5_range({{gt,{char,L}},{lt,{char,U}}}) when L < 128, U < 128 ->
+    {ok,{{gt,L},{lt,U}}};
+open_ia5_range(_) ->
+    error.
 
 get_real_host_type(HostType, Cs) ->
     case lists:keyfind(ocft, 1, Cs) of
@@ -3664,6 +3694,8 @@ resolve_value(S, HostType, Val) ->
     Id = match_parameter(S, Val),
     resolve_value1(S, HostType, Id).
 
+resolve_value1(_, _, {char,C}) ->
+    [C];
 resolve_value1(S, HostType, #'Externalvaluereference'{value=Name}=ERef) ->
     case resolve_namednumber(S, HostType, Name) of
 	V when is_integer(V) ->
