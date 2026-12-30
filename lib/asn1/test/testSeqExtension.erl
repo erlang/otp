@@ -34,6 +34,7 @@
 -record('SeqExt5',{name, shoesize}).
 -record('SeqExt6',{i1,i2,i3,i4,i5,i6,i7}).
 -record('SeqExt7',{a=asn1_NOVALUE,b=asn1_NOVALUE,c}).
+-record('SeqExt8',{a,b,c}).
 -record('SuperSeq',{s1,s2,s3,s4,s5,s6,i}).
 
 main(Erule, DataDir, Opts) ->
@@ -48,20 +49,28 @@ main(Erule, DataDir, Opts) ->
     roundtrip('SeqExt4', #'SeqExt4'{bool=true,int=12345}),
     roundtrip('SeqExt4', #'SeqExt4'{bool=false,int=123456}),
 
-    case Erule of
-        ber ->
-            %% BER currently does not handle Extension Addition Groups
-            %% correctly.
-            ok;
-        _ ->
-            v_roundtrip3('SeqExt5', #'SeqExt5'{name=asn1_NOVALUE,
-                                               shoesize=asn1_NOVALUE},
-                         Erule, #{per=>"00",
-                                  uper=>"00"}),
-            v_roundtrip3('SeqExt7', #'SeqExt7'{c=asn1_NOVALUE},
-                         Erule, #{per=>"00",
-                                  uper=>"00"})
-    end,
+    v_roundtrip3('SeqExt5', #'SeqExt5'{name=asn1_NOVALUE,
+                                       shoesize=asn1_NOVALUE},
+                 Erule, #{ber=>"3000",
+                          per=>"00",
+                          uper=>"00"}),
+    v_roundtrip3('SeqExt7', #'SeqExt7'{c=asn1_NOVALUE},
+                 Erule, #{ber=>"3000",
+                          per=>"00",
+                          uper=>"00"}),
+    v_roundtrip3('SeqExt8', #'SeqExt8'{a=asn1_NOVALUE,b=asn1_NOVALUE,c=17},
+                 Erule, #{ber=>"3003 820111",
+                          per=>"000111",
+                          uper=>"008880"}),
+
+    %% The mandatory components of a group must be present if any
+    %% component is present.
+    {error,_} = 'SeqExtension':encode('SeqExt5',
+                                      #'SeqExt5'{name = <<"Arne">>,
+                                                 shoesize=asn1_NOVALUE}),
+    {error,_} = 'SeqExtension':encode('SeqExt7',
+                                      #'SeqExt7'{a=777,c=asn1_NOVALUE}),
+
     roundtrip('SeqExt5', #'SeqExt5'{name = <<"Arne">>,shoesize=47}),
 
     v_roundtrip3('SeqExt7', #'SeqExt7'{c=false},

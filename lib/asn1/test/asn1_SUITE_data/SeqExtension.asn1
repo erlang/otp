@@ -59,6 +59,14 @@ SeqExt7 ::= SEQUENCE
   ]]
 }
 
+SeqExt8 ::= SEQUENCE
+{
+  ...     ,
+  [[ a [0] INTEGER, b [1] BOOLEAN OPTIONAL ]],
+  ...     ,
+  c [2] INTEGER
+}
+
 SeqExt1X ::= XSeqExt1 
 SeqExt2X ::= XSeqExt2 
 
