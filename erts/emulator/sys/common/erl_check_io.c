@@ -1517,7 +1517,7 @@ enif_select_x(ErlNifEnv* env,
                 if (state->type == ERTS_EV_TYPE_NONE) {
                     ASSERT(!state->driver.stop.resource);
                     state->driver.stop.resource = resource;
-                    enif_keep_resource(resource);
+                    enif_keep_resource(resource->data);
                 }
                 state->type = ERTS_EV_TYPE_STOP_NIF;
                 ret |= ERL_NIF_SELECT_STOP_SCHEDULED;
