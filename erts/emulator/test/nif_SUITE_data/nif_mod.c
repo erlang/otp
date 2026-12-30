@@ -31,6 +31,9 @@
 #if ERL_NIF_MAJOR_VERSION*100 + ERL_NIF_MINOR_VERSION >= 216
 # define HAVE_ENIF_DYNAMIC_RESOURCE_CALL
 #endif
+#if ERL_NIF_MAJOR_VERSION*100 + ERL_NIF_MINOR_VERSION >= 217
+# define HAVE_ENIF_SET_OPTION
+#endif
 
 #define CHECK(X) ((void)((X) || (check_abort(__LINE__),1)))
 #ifdef __GNUC__
@@ -56,6 +59,7 @@ static ERL_NIF_TERM am_resource_dyncall;
 static ERL_NIF_TERM am_return;
 static ERL_NIF_TERM am_unloaded;
 static ERL_NIF_TERM am_tester;
+static ERL_NIF_TERM am_on_unload_thread;
 
 static NifModPrivData* priv_data(ErlNifEnv* env)
 {
@@ -74,6 +78,7 @@ static void init(ErlNifEnv* env)
     am_return = enif_make_atom(env, "return");
     am_unloaded = enif_make_atom(env, "unloaded");
     am_tester = enif_make_atom(env, "tester");
+    am_on_unload_thread = enif_make_atom(env, "on_unload_thread");
 }
 
 static void add_call_with_arg(ErlNifEnv* env, NifModPrivData* data, const char* func_name,
@@ -104,6 +109,33 @@ static void add_call(ErlNifEnv* env, NifModPrivData* data,const char* func_name)
 }
 
 #define ADD_CALL(FUNC_NAME) add_call(env, priv_data(env),FUNC_NAME)
+
+#ifdef HAVE_ENIF_SET_OPTION
+static void unload_thread(void* priv)
+{
+    NifModPrivData* data = (NifModPrivData*) priv;
+    int type = enif_thread_type();
+
+    CHECK(0 <= type && type < 4);
+    enif_mutex_lock(data->mtx);
+    data->on_unload_thread_cnt[type]++;
+    enif_mutex_unlock(data->mtx);
+}
+
+static void set_unload_thread_option(ErlNifEnv* env, NifModPrivData* data)
+{
+    if (data->on_unload_thread) {
+        CHECK(enif_set_option(env, ERL_NIF_OPT_ON_UNLOAD_THREAD,
+                              unload_thread) == 0);
+    }
+}
+#else
+static void set_unload_thread_option(ErlNifEnv* env, NifModPrivData* data)
+{
+    (void)env;
+    (void)data;
+}
+#endif
 
 #define STRINGIFY_(X) #X
 #define STRINGIFY(X) STRINGIFY_(X)
@@ -248,6 +280,10 @@ static void do_load_info(ErlNifEnv* env, ERL_NIF_TERM load_info, int* retvalp)
                 CHECK(enif_get_int(env, arr[1], retvalp));
 	    else if (arr[0] == am_tester)
                 CHECK(enif_get_local_pid(env, arr[1], &data->tester_pid));
+            else if (arr[0] == am_on_unload_thread) {
+                CHECK(enif_is_identical(arr[1], am_true));
+                data->on_unload_thread = 1;
+            }
             else
                 CHECK(0);
 	    break;
@@ -271,11 +307,16 @@ static int load(ErlNifEnv* env, void** priv, ERL_NIF_TERM load_info)
     data->mtx = enif_mutex_create("nif_mod_priv_data"); 
     data->ref_cnt = 1;
     data->call_history = NULL;
+    data->on_unload_thread = 0;
+    memset(data->on_unload_thread_cnt, 0,
+           sizeof(data->on_unload_thread_cnt));
     enif_self(env, &data->tester_pid);
 
     add_call(env, data, "load");
 
     do_load_info(env, load_info, &retval);
+    if (!retval)
+        set_unload_thread_option(env, data);
     if (retval)
 	NifModPrivData_release(data);
     return retval;
@@ -302,6 +343,8 @@ static int upgrade(ErlNifEnv* env, void** priv, void** old_priv_data, ERL_NIF_TE
 
     *priv = *old_priv_data;    
     do_load_info(env, load_info, &retval);
+    if (!retval)
+        set_unload_thread_option(env, data);
     if (retval)
 	NifModPrivData_release(data);
     return retval;
@@ -312,6 +355,16 @@ static void unload(ErlNifEnv* env, void* priv)
     NifModPrivData* data = (NifModPrivData*) priv;
 
     add_call(env, data, "unload");
+#ifdef HAVE_ENIF_SET_OPTION
+    if (data->on_unload_thread) {
+        ERL_NIF_TERM counts = enif_make_tuple4(
+            env, am_on_unload_thread,
+            enif_make_uint(env, data->on_unload_thread_cnt[ERL_NIF_THR_NORMAL_SCHEDULER]),
+            enif_make_uint(env, data->on_unload_thread_cnt[ERL_NIF_THR_DIRTY_CPU_SCHEDULER]),
+            enif_make_uint(env, data->on_unload_thread_cnt[ERL_NIF_THR_DIRTY_IO_SCHEDULER]));
+        enif_send(env, &data->tester_pid, NULL, counts);
+    }
+#endif
     enif_send(env, &data->tester_pid, NULL, am_unloaded);
     NifModPrivData_release(data);
 }
