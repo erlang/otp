@@ -182,6 +182,10 @@ BS1024 ::= BIT STRING (SIZE (1024))
 
   IA5 ::= IA5String
   IA5Visible ::= IA5String (FROM (" ".."~"))
+  IA5Lower ::= IA5String (FROM ("a".."z"))
+  IA5LowerContained ::= IA5String (FROM (IA5Lower))
+  IA5LowerDigit ::= IA5String (FROM ("a".."z" | "0".."9"))
+  IA5LowerDigitContained ::= IA5String (FROM (IA5Lower | "0".."9"))
 
   Grs ::= GraphicString
   

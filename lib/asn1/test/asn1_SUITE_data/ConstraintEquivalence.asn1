@@ -91,6 +91,35 @@ BEGIN
  ConstrainedStringX00 ::= IA5String (SIZE (0..5))
  ConstrainedStringX01 ::= IA5String (SIZE (0|1|2|3|4|5))
 
+ AlphaLower ::= IA5String (FROM ("a".."f"))
+ AlphaLowerRef ::= AlphaLower
+ AlphaLowerSize ::= IA5String (FROM ("a".."f")) (SIZE (2..3))
+ AlphaLowerSizeExt ::= IA5String (FROM ("a".."f")) (SIZE (2..3, ...))
+ AlphaDigit ::= IA5String (FROM ("0".."9"))
+ AlphaAny ::= IA5String
+ AlphaAnySize ::= IA5String (SIZE (1..3))
+
+ ContainedAlphabetX00 ::= IA5String (FROM ("a".."f"))
+ ContainedAlphabetX01 ::= IA5String (FROM (AlphaLower))
+ ContainedAlphabetX02 ::= IA5String (FROM (AlphaLowerRef))
+ ContainedAlphabetX03 ::= IA5String (FROM (AlphaLowerSize))
+ ContainedAlphabetX04 ::= IA5String (FROM (AlphaLowerSizeExt))
+ ContainedAlphabetX05 ::= IA5String (FROM (ContainedAlphabetX01))
+ ContainedAlphabetX06 ::= IA5String (FROM (AlphaLower | "c".."e"))
+ ContainedAlphabetX07 ::= IA5String (FROM (AlphaAny ^ ("a".."f")))
+
+ ContainedAlphabetUnionX00 ::= IA5String (FROM ("a".."f" | "0".."9"))
+ ContainedAlphabetUnionX01 ::= IA5String (FROM (AlphaLower | "0".."9"))
+ ContainedAlphabetUnionX02 ::= IA5String (FROM (AlphaLower | AlphaDigit))
+
+ ContainedAlphabetInterX00 ::= IA5String (FROM ("e".."f"))
+ ContainedAlphabetInterX01 ::= IA5String (FROM (AlphaLower ^ ("e".."z")))
+
+ ContainedAlphabetAnyX00 ::= IA5String
+ ContainedAlphabetAnyX01 ::= IA5String (FROM (AlphaAny))
+ ContainedAlphabetAnyX02 ::= IA5String (FROM (AlphaAnySize))
+ ContainedAlphabetAnyX03 ::= IA5String (FROM (AlphaAny | "a"))
+
  StringExtFromX00 ::= IA5String (FROM ("AB", ..., "CD"))(SIZE (1..10, ..., 15..20))
  StringExtFromX01 ::= IA5String (FROM ("AB", ..., "CD"))(SIZE (1..10, ..., 15..20))
  StringExtFromX02 ::= IA5String ((FROM ("AB", ..., "CD")) ^ ((SIZE (1..10, ..., 15..20))))

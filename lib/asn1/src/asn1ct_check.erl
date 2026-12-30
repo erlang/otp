@@ -3323,6 +3323,11 @@ simplify_element_set(S, HostType, {simpletable,{element_set,Type,_}}) ->
     check_simpletable(S, HostType, Type);
 simplify_element_set(S, _, {componentrelation,R,Id}) ->
     check_componentrelation(S, R, Id);
+simplify_element_set(S, HostType, {'PermittedAlphabet',{element_set,R0,E0}}) ->
+    R = resolve_contained_alphabet(S, HostType, R0),
+    E = resolve_contained_alphabet(S, HostType, E0),
+    [El] = simplify_element_sets(S, HostType, [{element_set,R,E}]),
+    {'PermittedAlphabet',El};
 simplify_element_set(S, HostType, {Tag,{element_set,_,_}=El0}) ->
     [El1] = simplify_element_sets(S, HostType, [El0]),
     {Tag,El1};
@@ -3356,6 +3361,47 @@ simplify_element_set_type(S, HostType, #type{def=Def0}=Type0) ->
 		    simplify_element_set(S, HostType, C)
 	    end
     end.
+
+%% Replace each type in a permitted alphabet constraint with the set of
+%% characters that the type allows.
+
+resolve_contained_alphabet(S, HostType, {intersection,A,B}) ->
+    {intersection,
+     resolve_contained_alphabet(S, HostType, A),
+     resolve_contained_alphabet(S, HostType, B)};
+resolve_contained_alphabet(S, HostType, {union,A,B}) ->
+    {union,
+     resolve_contained_alphabet(S, HostType, A),
+     resolve_contained_alphabet(S, HostType, B)};
+resolve_contained_alphabet(S, HostType, #type{}=Type) ->
+    C = simplify_element_set(S, HostType, Type),
+    contained_alphabet(S, HostType, C);
+resolve_contained_alphabet(_, _, Other) ->
+    Other.
+
+contained_alphabet(_S, _HostType, none) ->
+    %% The type is not constrained.
+    {set,[{a_range,'MAX'}]};
+contained_alphabet(_S, _HostType, {'SizeConstraint',_}) ->
+    %% A size constraint does not restrict the characters.
+    {set,[{a_range,'MAX'}]};
+contained_alphabet(S, HostType, {'PermittedAlphabet',C}) ->
+    contained_alphabet(S, HostType, C);
+contained_alphabet(S, HostType, {element_set,Root,_}) ->
+    contained_alphabet(S, HostType, Root);
+contained_alphabet(S, HostType, {Root,[]}) when is_tuple(Root) ->
+    %% The extensibility of the type is not inherited.
+    contained_alphabet(S, HostType, Root);
+contained_alphabet(S, HostType, {intersection,A,B}) ->
+    cs_intersection(S,
+                    contained_alphabet(S, HostType, A),
+                    contained_alphabet(S, HostType, B));
+contained_alphabet(S, HostType, {union,A,B}) ->
+    cs_union(S,
+             contained_alphabet(S, HostType, A),
+             contained_alphabet(S, HostType, B));
+contained_alphabet(S, HostType, C) ->
+    simplify_element_set(S, HostType, C).
 
 convert_back([H1,H2|T]) ->
    {intersection,H1,convert_back([H2|T])};
