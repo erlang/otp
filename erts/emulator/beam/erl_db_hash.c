@@ -2375,19 +2375,25 @@ int select_chunk_continue_on_loop_ended(traverse_context_t* ctx_base,
     if (ctx->chunk_size) {
         Sint rest_size = 0;
         if (got > ctx->chunk_size) {
-            Eterm* hp_end;
-            /* Cannot write destructively here,
-               the list may have
-               been in user space */
+            Eterm tmp = ctx->match_list;
+
             rest_size = got - ctx->chunk_size;
-            hp = HAlloc(ctx->base.p, rest_size * 2);
-            hp_end = hp + rest_size * 2;
+
+            /* 'got' may come from user space. Check that the list is long
+               enough before we allocate any memory for it. */
             for (Sint i = 0; i < rest_size; i++) {
-                if (is_not_list(ctx->match_list)) {
-                    HRelease(ctx->base.p, hp_end, hp);
+                if (is_not_list(tmp)) {
                     *ret = NIL;
                     return DB_ERROR_BADPARAM;
                 }
+                tmp = CDR(list_val(tmp));
+            }
+
+            /* Cannot write destructively here,
+               the list may have
+               been in user space */
+            hp = HAlloc(ctx->base.p, rest_size * 2);
+            for (Sint i = 0; i < rest_size; i++) {
                 rest = CONS(hp, CAR(list_val(ctx->match_list)), rest);
                 hp += 2;
                 ctx->match_list = CDR(list_val(ctx->match_list));
