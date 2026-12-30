@@ -103,6 +103,7 @@
          daemon_replace_options_not_found/1,
          daemon_loopback_binding/1,
          pk_check_user_option/1,
+         pk_check_user_pwdfun_option/1,
          pwdfun_lockout_ets/1
 	]).
 
@@ -196,6 +197,7 @@ groups() ->
                             max_channels_option,
                             daemon_loopback_binding,
                             pk_check_user_option,
+                            pk_check_user_pwdfun_option,
                             pwdfun_lockout_ets
 			   ]},
      {dir_options, [], [user_dir_option,
@@ -2194,6 +2196,58 @@ pk_check_user_option(Config) ->
     ?CT_LOG("Unknown user rejected: ~p", [Reason]),
 
     ssh:stop_daemon(Pid).
+
+%%--------------------------------------------------------------------
+pk_check_user_pwdfun_option(Config) ->
+    %% Verify that with pk_check_user the pwdfun is called with the atom
+    %% pubkey as password and decides if the user is accepted, for both
+    %% pwdfun/2 and pwdfun/4.
+    Self = self(),
+    PwdFun2 = fun(User, Password) ->
+                      Self ! {pwdfun, User, Password},
+                      User == "usr1" andalso Password == pubkey
+              end,
+    PwdFun4 = fun(User, Password, _PeerAddr, State) ->
+                      Self ! {pwdfun, User, Password},
+                      {User == "usr1" andalso Password == pubkey, State}
+              end,
+    pk_check_user_pwdfun(PwdFun2, Config),
+    pk_check_user_pwdfun(PwdFun4, Config).
+
+pk_check_user_pwdfun(PwdFun, Config) ->
+    SysDir = proplists:get_value(data_dir, Config),
+    UserDir = proplists:get_value(priv_dir, Config),
+    {Pid, Host, Port} = ssh_test_lib:daemon(
+                           [{system_dir, SysDir},
+                            {user_dir, UserDir},
+                            {auth_methods, "publickey"},
+                            {pk_check_user, true},
+                            {pwdfun, PwdFun},
+                            {failfun, fun ssh_test_lib:failfun/2}]),
+    ConnBase = [{silently_accept_hosts, true},
+                {user_dir, UserDir},
+                {user_interaction, false}],
+
+    ?CT_LOG("Connecting as 'usr1' (accepted by pwdfun) with pubkey", []),
+    {ok, C} = ssh:connect(Host, Port, [{user, "usr1"} | ConnBase]),
+    ssh:close(C),
+    [_ | _] = Calls1 = pwdfun_calls(),
+    [{"usr1", pubkey}] = lists:usort(Calls1),
+
+    ?CT_LOG("Connecting as 'usr2' (rejected by pwdfun) with pubkey", []),
+    {error, Reason} = ssh:connect(Host, Port, [{user, "usr2"} | ConnBase]),
+    ?CT_LOG("usr2 rejected: ~p", [Reason]),
+    [_ | _] = Calls2 = pwdfun_calls(),
+    [{"usr2", pubkey}] = lists:usort(Calls2),
+
+    ssh:stop_daemon(Pid).
+
+pwdfun_calls() ->
+    receive
+        {pwdfun, User, Password} -> [{User, Password} | pwdfun_calls()]
+    after 500 ->
+            []
+    end.
 
 %%--------------------------------------------------------------------
 pwdfun_lockout_ets(Config) ->

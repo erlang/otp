@@ -525,13 +525,13 @@ check_password(User, Password, #ssh{opts=Opts} = Ssh) ->
             end;
 
 	Checker when is_function(Checker,2) ->
-	    {Checker(User, unicode:characters_to_list(Password)), Ssh};
+            {Checker(User, normalize_pwdfun_password(Password)), Ssh};
 
 	Checker when is_function(Checker,4) ->
 	    #ssh{pwdfun_user_state = PrivateState,
 		 peer = {_,PeerAddr={_,_}}
 		} = Ssh,
-	    case Checker(User, unicode:characters_to_list(Password), PeerAddr, PrivateState) of
+            case Checker(User, normalize_pwdfun_password(Password), PeerAddr, PrivateState) of
 		true ->
 		    {true,Ssh};
 		false ->
@@ -552,6 +552,9 @@ get_password_option(Opts, User) ->
 	{value, {User, Pw}} -> Pw;
 	false -> ?GET_OPT(password, Opts)
     end.
+
+normalize_pwdfun_password(pubkey) -> pubkey;
+normalize_pwdfun_password(Password) -> unicode:characters_to_list(Password).
 
 pre_verify_sig(User, AlgBin, KeyBlob, #ssh{opts=Opts}) ->
     try
