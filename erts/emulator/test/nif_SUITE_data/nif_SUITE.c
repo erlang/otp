@@ -2679,6 +2679,57 @@ static ERL_NIF_TERM select_nif(ErlNifEnv* env, int argc, const ERL_NIF_TERM argv
     return enif_make_int(env, retval);
 }
 
+struct select_thread_args {
+    struct fd_resource* fdr;
+    ErlNifPid pid;
+    ErlNifEnv* env;
+    ERL_NIF_TERM ref;
+    int retval;
+};
+
+static void* select_thread(void* varg)
+{
+    struct select_thread_args* args = varg;
+
+    args->retval = enif_select(args->env, args->fdr->fd, ERL_NIF_SELECT_READ,
+                               args->fdr, &args->pid, args->ref);
+    return NULL;
+}
+
+/* select_read_thread_nif(FdResource, Pid, Ref) -> integer()
+ *
+ * Call enif_select() for read from a thread that is not a scheduler.
+ */
+static ERL_NIF_TERM select_read_thread_nif(ErlNifEnv* env, int argc, const ERL_NIF_TERM argv[])
+{
+    struct select_thread_args args;
+    ErlNifTid tid;
+    int rc;
+
+    if (!get_fd(env, argv[0], &args.fdr)
+        || !enif_get_local_pid(env, argv[1], &args.pid)
+        || !enif_is_ref(env, argv[2])) {
+        return enif_make_badarg(env);
+    }
+
+    enif_self(env, &args.fdr->pid);
+    args.env = enif_alloc_env();
+    args.ref = enif_make_copy(args.env, argv[2]);
+    rc = enif_thread_create("nif_SUITE:select_thread", &tid, select_thread,
+                            &args, NULL);
+    if (rc == 0) {
+        rc = enif_thread_join(tid, NULL);
+    }
+    enif_free_env(args.env);
+    if (rc != 0) {
+        return enif_make_tuple2(env, atom_error, enif_make_int(env, rc));
+    }
+    if (args.retval >= 0) {
+        args.fdr->was_selected = 1;
+    }
+    return enif_make_int(env, args.retval);
+}
+
 #ifndef __WIN32__
 /*
  * Create a read-write pipe with two fds (to read and to write)
@@ -3979,6 +4030,7 @@ static ErlNifFunc nif_funcs[] =
     {"port_command_nif", 2, port_command},
     {"format_term_nif", 2, format_term},
     {"select_nif", 6, select_nif},
+    {"select_read_thread_nif", 3, select_read_thread_nif},
 #ifndef __WIN32__
     {"pipe_nif", 0, pipe_nif},
     {"socketpair_nif", 0, socketpair_nif},

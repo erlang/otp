@@ -39,7 +39,7 @@
          t_load_race/1,
          t_call_nif_early/1,
          load_traced_nif/1,
-         select/1, select_scheduler/1,
+         select/1, select_scheduler/1, select_thread/1,
          select_steal/1, select_error/1,
          monitor_process_a/1,
          monitor_process_b/1,
@@ -156,6 +156,7 @@
        port_command_nif/2,
        format_term_nif/2,
        select_nif/6,
+       select_read_thread_nif/3,
        dupe_resource_nif/1,
        pipe_nif/0,
        socketpair_nif/0,
@@ -279,6 +280,7 @@ groups() ->
                     demonitor_process]},
      {select, [], [select,
                    select_scheduler,
+                   select_thread,
 		   select_error,
 		   select_steal]}].
 
@@ -310,7 +312,8 @@ init_per_testcase(nif_whereis_threaded, Config) ->
     end;
 init_per_testcase(Select, Config) when Select =:= select;
                                        Select =:= select_steal;
-                                       Select =:= select_scheduler ->
+                                       Select =:= select_scheduler;
+                                       Select =:= select_thread ->
     case os:type() of
         {win32,_} ->
             {skip, "Test not yet implemented for windows"};
@@ -1220,6 +1223,41 @@ get_scheduler_pollset_size() ->
         false ->
             0
     end.
+
+%% Test enif_select() for read called from a thread created by the NIF library,
+%% also when the event has been selected before
+select_thread(Config) when is_list(Config) ->
+    ensure_lib_loaded(Config),
+
+    Ref = make_ref(),
+    {{R, _R_ptr}, {W, _W_ptr}} = pipe_nif(),
+
+    %% Select twice before the event is triggered
+    0 = select_read_thread_nif(R, self(), Ref),
+    0 = select_read_thread_nif(R, self(), Ref),
+    [] = flush(0),
+    ok = write_nif(W, <<"hej">>),
+    receive_ready(R, Ref, ready_input),
+    <<"hej">> = read_nif(R, 3),
+
+    %% Mix with selects from a scheduler thread, enough times
+    %% for the fd to be moved to the scheduler pollset
+    [begin
+         eagain = read_nif(R, 3),
+         0 = case N rem 5 of
+                 0 -> select_nif(R, ?ERL_NIF_SELECT_READ, R, self(), Ref, null);
+                 _ -> select_read_thread_nif(R, self(), Ref)
+             end,
+         ok = write_nif(W, <<"hej">>),
+         receive_ready(R, Ref, ready_input),
+         <<"hej">> = read_nif(R, 3)
+     end || N <- lists:seq(1, 30)],
+
+    check_stop_ret(select_nif(R, ?ERL_NIF_SELECT_STOP, R, null, Ref, null)),
+    check_stop_ret(select_nif(W, ?ERL_NIF_SELECT_STOP, W, null, Ref, null)),
+    [{fd_resource_stop, _, _}, {fd_resource_stop, _, _}] = flush(2),
+    {2, _} = last_fd_stop_call(),
+    ok.
 
 select_error(Config) when is_list(Config) ->
     ensure_lib_loaded(Config),
@@ -4677,6 +4715,7 @@ binary_to_term_nif(_, _, _) -> ?nif_stub.
 port_command_nif(_, _) -> ?nif_stub.
 format_term_nif(_,_) -> ?nif_stub.
 select_nif(_,_,_,_,_,_) -> ?nif_stub.
+select_read_thread_nif(_,_,_) -> ?nif_stub.
 dupe_resource_nif(_) -> ?nif_stub.
 pipe_nif() -> ?nif_stub.
 socketpair_nif() -> ?nif_stub.
