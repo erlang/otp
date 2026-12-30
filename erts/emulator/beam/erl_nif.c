@@ -1146,7 +1146,7 @@ static Eterm call_whereis(ErlNifEnv *env, Eterm name)
     execution_state(env, &c_p, &scheduler);
     ASSERT(scheduler || !c_p);
 
-    if (scheduler < 0) {
+    if (scheduler < 0 && c_p) {
         /* dirty scheduler */
         if (ERTS_PROC_IS_EXITING(c_p))
             return 0;
