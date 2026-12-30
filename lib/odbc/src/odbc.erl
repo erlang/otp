@@ -249,9 +249,10 @@ ODBC application, and it might be relevant for you to send this file to our
 support. Otherwise you will probably not have much use of this.
 
 The `max_long_column_size` option sets the maximum ODBC bind buffer size (in
-bytes) for `SQL_LONGVARCHAR`, `SQL_LONGVARBINARY`, and `SQL_WLONGVARCHAR`
-columns when the driver reports display size 0 or a very large size (as with
-SQL Server `varchar(max)`). The default matches the historical fixed limit
+bytes) for `SQL_LONGVARCHAR`, `SQL_LONGVARBINARY`, `SQL_WLONGVARCHAR`,
+`SQL_WVARCHAR`, `SQL_WCHAR`, and `SQL_SS_VARIANT` columns when the driver
+reports display size 0 or a very large size (as with SQL Server `varchar(max)`
+or `NVARCHAR(max)`). The default matches the historical fixed limit
 (8001 bytes). Larger values allow more data per cell but increase memory use
 per column. Values above 256 MiB are capped. Use `0` for the default.
 Since OTP 29.1.
