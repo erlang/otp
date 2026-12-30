@@ -429,7 +429,11 @@ testDefaultOctetString(Config, Rule, Opts) ->
 testMultipleLevels(Config) -> test(Config, fun testMultipleLevels/3).
 testMultipleLevels(Config, Rule, Opts) ->
     asn1_test_lib:compile("MultipleLevels", Config, [Rule|Opts]),
-    testMultipleLevels:main(Rule).
+    testMultipleLevels:main(Rule),
+    asn1_test_lib:compile("LongNames", Config, [Rule|Opts]),
+    asn1_test_lib:compile("LongNames", Config,
+                          [Rule,maps,no_ok_wrapper|Opts]),
+    testMultipleLevels:long_names().
 
 testDEFAULT(Config) ->
     test(Config, fun testDEFAULT/3, [ber,{ber,[der]},per,uper]).

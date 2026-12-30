@@ -22,11 +22,21 @@
 %%
 
 -module(testMultipleLevels).
--export([main/1]).
+-export([main/1,long_names/0]).
 
 main(_) ->
     Data = {'Top',{short,"abc"},{long,"a long string follows here"}},
     roundtrip('Top', Data).
+
+long_names() ->
+    [One,Two,Three] = [list_to_atom("component-" ++ N ++ "-" ++
+                                        lists:duplicate(70, $x)) ||
+                          N <- ["one","two","three"]],
+    Other = list_to_atom("other-" ++ atom_to_list(Three)),
+    Data = #{One => #{Two => [#{Three => #{a => 1}, Other => {b,true}},
+                              #{Three => #{a => 2},
+                                Other => {c,[#{d => 3},#{d => 4}]}}]}},
+    asn1_test_lib:roundtrip('LongNames', 'T', Data).
 
 roundtrip(T, V) ->
     asn1_test_lib:roundtrip('MultipleLevels', T, V).
