@@ -511,6 +511,16 @@ numeric_string(Rules) ->
     end,
 
     %%==========================================================
+    %% NsRange ::= NumericString (FROM (" ".."1"))
+    %%==========================================================
+
+    roundtrip('NsRange', " 01"),
+    case is_per(Rules) of
+        true -> {ok,<<16#0260:16>>} = 'PrimStrings':encode('NsRange', "01");
+        false -> ok
+    end,
+
+    %%==========================================================
     %% NsCon ::= [70] NumericString
     %%==========================================================
 
@@ -547,7 +557,7 @@ numeric_string(Rules) ->
     end.
 
 		       
-other_strings(_Rules) ->
+other_strings(Rules) ->
 
     %%==========================================================
     %% Ps ::= PrintableString
@@ -556,6 +566,11 @@ other_strings(_Rules) ->
     roundtrip('Ps', [47,23,99,75,47]),
     roundtrip('Ps', []),
     roundtrip('Ps11', "*0123456789*"),
+    roundtrip('PsRange', "Za"),
+    case is_per(Rules) of
+        true -> {ok,<<16#0240:16>>} = 'PrimStrings':encode('PsRange', "Za");
+        false -> ok
+    end,
 		       
     %%==========================================================
     %% Vis ::= VisibleString
@@ -872,6 +887,10 @@ bs_roundtrip(Type, Value, Expected) when is_bitstring(Value) ->
 		    Expected = convert(Other, Expected)
 	    end
     end.
+
+is_per(per) -> true;
+is_per(uper) -> true;
+is_per(_) -> false.
 
 bs_decode(Type, Encoded, Expected) ->
     M = 'PrimStrings',
