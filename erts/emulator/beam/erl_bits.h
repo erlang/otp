@@ -271,6 +271,11 @@ int erts_cmp_bits__(const byte* a_ptr,
                     const byte* b_ptr,
                     Uint b_offs,
                     Uint size);
+ERTS_GLB_FORCE_INLINE Sint erts_cmp_bitstrings(const byte *a_base,
+                                               Uint a_offset,
+                                               Uint a_size,
+                                               Eterm b,
+                                               int eq_only);
 
 /* ************************************************************************* */
 /* Bitstring creation/management */
@@ -576,6 +581,30 @@ erts_cmp_bits(const byte* a_ptr,
     }
 
     return 0;
+}
+
+/* Compares the bitstring at a_base, a_offset, and a_size with the bitstring
+ * b in term order: by their common prefix, then by their size. When eq_only
+ * is set, the result is only meaningful as equal or not, and bitstrings of
+ * different sizes are not looked at. */
+ERTS_GLB_FORCE_INLINE Sint
+erts_cmp_bitstrings(const byte *a_base, Uint a_offset, Uint a_size, Eterm b,
+                    int eq_only)
+{
+    Uint b_offset, b_size;
+    byte *b_base;
+
+    ERTS_GET_BITSTRING(b, b_base, b_offset, b_size);
+
+    if (!eq_only || a_size == b_size) {
+        int cmp = erts_cmp_bits(a_base, a_offset, b_base, b_offset,
+                                MIN(a_size, b_size));
+        if (cmp != 0) {
+            return cmp;
+        }
+    }
+
+    return a_size < b_size ? -1 : (a_size == b_size ? 0 : 1);
 }
 
 ERTS_GLB_INLINE Uint

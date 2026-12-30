@@ -1794,7 +1794,7 @@ Eterm get_map_element(Eterm map, Eterm key)
 	    }
 	} else {
 	    for (i = 0; i < n; i++) {
-		if (EQ(ks[i], key)) {
+		if (ERTS_EQ_NOT_IMMED(ks[i], key)) {
 		    return vs[i];
 		}
 	    }
@@ -1829,7 +1829,7 @@ Eterm get_map_element_hash(Eterm map, Eterm key, erts_ihash_t hx)
 	    }
 	} else {
 	    for (i = 0; i < n; i++) {
-		if (EQ(ks[i], key)) {
+		if (ERTS_EQ_NOT_IMMED(ks[i], key)) {
 		    return vs[i];
 		}
 	    }

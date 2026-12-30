@@ -189,6 +189,11 @@ Sint erts_cmp_compound(Eterm, Eterm, int, int);
 #define erts_float_comp(x,y) (((x)<(y)) ? -1 : (((x)==(y)) ? 0 : 1))
 
 ERTS_GLB_INLINE Uint64 erts_float_exact_sortable(const FloatDef *value);
+ERTS_GLB_FORCE_INLINE Sint erts_cmp_float_exact(Uint64 a_sortable, Eterm b);
+ERTS_GLB_FORCE_INLINE Sint erts_cmp_ref_numbers(const Uint32 *a_num,
+                                                Uint a_len,
+                                                const Uint32 *b_num,
+                                                Uint b_len);
 
 #if ERTS_GLB_INLINE_INCL_FUNC_DEF
 
@@ -237,6 +242,52 @@ ERTS_GLB_INLINE Uint64 erts_float_exact_sortable(const FloatDef *value) {
     return float_bits ^ sign_bit;
 }
 
+/* Compares a float, given as erts_float_exact_sortable() of its value, with
+ * the float b in exact (term) order. */
+ERTS_GLB_FORCE_INLINE Sint erts_cmp_float_exact(Uint64 a_sortable, Eterm b) {
+    FloatDef bf;
+
+    GET_DOUBLE(b, bf);
+    return erts_float_comp(a_sortable, erts_float_exact_sortable(&bf));
+}
+
+/* Compares the numbers of two references of the same node, in term order. */
+ERTS_GLB_FORCE_INLINE Sint erts_cmp_ref_numbers(const Uint32 *a_num,
+                                                Uint a_len,
+                                                const Uint32 *b_num,
+                                                Uint b_len) {
+    Sint i;
+
+    ASSERT(a_len > 0 && b_len > 0);
+
+    if (a_len != b_len) {
+        if (a_len > b_len) {
+            do {
+                if (a_num[a_len - 1] != 0) {
+                    return 1;
+                }
+                a_len--;
+            } while (a_len > b_len);
+        } else {
+            do {
+                if (b_num[b_len - 1] != 0) {
+                    return -1;
+                }
+                b_len--;
+            } while (a_len < b_len);
+        }
+    }
+
+    ASSERT(a_len == b_len);
+    for (i = (Sint)a_len - 1; i >= 0; i--) {
+        if (a_num[i] != b_num[i]) {
+            return a_num[i] < b_num[i] ? -1 : 1;
+        }
+    }
+
+    return 0;
+}
+
 ERTS_GLB_INLINE Sint erts_cmp(Eterm a, Eterm b, int exact, int eq_only) {
     if (is_atom(a) && is_atom(b)) {
         return erts_cmp_atoms(a, b);
@@ -246,18 +297,13 @@ ERTS_GLB_INLINE Sint erts_cmp(Eterm a, Eterm b, int exact, int eq_only) {
         FloatDef af, bf;
 
         GET_DOUBLE(a, af);
-        GET_DOUBLE(b, bf);
 
         if (exact) {
-            Uint64 sortable_a, sortable_b;
-
-            sortable_a = erts_float_exact_sortable(&af);
-            sortable_b = erts_float_exact_sortable(&bf);
-
-            return erts_float_comp(sortable_a, sortable_b);
-        } else {
-            return erts_float_comp(af.fd, bf.fd);
+            return erts_cmp_float_exact(erts_float_exact_sortable(&af), b);
         }
+
+        GET_DOUBLE(b, bf);
+        return erts_float_comp(af.fd, bf.fd);
     }
 
     return erts_cmp_compound(a,b,exact,eq_only);
