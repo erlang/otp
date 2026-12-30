@@ -1038,16 +1038,16 @@ types(lists, unzip, [List]) ->
 %%
 %% Map functions
 %%
+%% Note that filter/2, fold/3, map/2, and to_list/1 accept an iterator as well
+%% as a map.
+%%
 
-types(maps, filter, [_Fun, Map]) ->
+types(maps, filter, [_Fun, MapOrIter]) ->
     %% Conservatively assume that key/value types are unchanged. Note that we
     %% cannot assume that Fun is a function on success, as a potential
     %% implementation could short-circuit on the empty map.
-    RetType = case meet(Map, #t_map{}) of
-                  #t_map{}=T -> T;
-                  _ -> none
-              end,
-    sub_unsafe(RetType, [any, #t_map{}]);
+    RetType = map_or_iterator_type(MapOrIter),
+    sub_unsafe(RetType, [any, any]);
 types(maps, find, [Key, Map]) ->
     TupleType = case erlang_map_get_type(Key, Map) of
                     none ->
@@ -1058,7 +1058,7 @@ types(maps, find, [Key, Map]) ->
     %% error | {ok, Value}
     RetType = join(beam_types:make_atom(error), TupleType),
     sub_unsafe(RetType, [any, #t_map{}]);
-types(maps, fold, [Fun, Init, _Map]) ->
+types(maps, fold, [Fun, Init, _MapOrIter]) ->
     RetType = case meet(Fun, #t_fun{arity=3}) of
                   #t_fun{type=Type} ->
                       %% The map is potentially empty, so we have to assume it
@@ -1069,7 +1069,7 @@ types(maps, fold, [Fun, Init, _Map]) ->
                       %% non-fun for empty maps.
                       Init
               end,
-    sub_unsafe(RetType, [any, any, #t_map{}]);
+    sub_unsafe(RetType, [any, any, any]);
 types(maps, from_keys, [Keys, Value]) ->
     KeyType = erlang_hd_type(Keys),
     ValueType = case KeyType of
@@ -1104,19 +1104,19 @@ types(maps, keys, [Map]) ->
                   _ -> none
               end,
     sub_unsafe(RetType, [#t_map{}]);
-types(maps, map, [Fun, Map0]) ->
-    RetType = case {meet(Fun, #t_fun{arity=2}), meet(Map0, #t_map{})} of
-                  {#t_fun{type=FunRet}, #t_map{super_value=SValue0}=Map} ->
+types(maps, map, [Fun, MapOrIter]) ->
+    RetType = case meet(Fun, #t_fun{arity=2}) of
+                  #t_fun{type=FunRet} ->
+                      #t_map{super_value=SValue0} = Map =
+                          map_or_iterator_type(MapOrIter),
                       SValue = join(FunRet, SValue0),
                       Map#t_map{super_value=SValue};
-                  {none, #t_map{}} ->
+                  none ->
                       %% A potential implementation could still work on empty
                       %% maps even when the fun is broken.
-                      #t_map{super_key=none,super_value=none};
-                  {_, none} ->
-                      none
+                      #t_map{super_key=none,super_value=none}
               end,
-    sub_unsafe(RetType, [any, #t_map{}]);
+    sub_unsafe(RetType, [any, any]);
 types(maps, merge, [A, B]) ->
     RetType = case {meet(A, #t_map{}), meet(B, #t_map{})} of
                   {#t_map{super_key=SKeyA,super_value=SValueA},
@@ -1155,14 +1155,10 @@ types(maps, take, [Key, Map]) ->
     %% error | {Value, Map}
     RetType = join(beam_types:make_atom(error), TupleType),
     sub_unsafe(RetType, [any, #t_map{}]);
-types(maps, to_list, [Map]) ->
-    RetType = case meet(Map, #t_map{}) of
-                  #t_map{super_key=SKey,super_value=SValue} ->
-                      proper_list(make_two_tuple(SKey, SValue));
-                  _ ->
-                      none
-              end,
-    sub_unsafe(RetType, [#t_map{}]);
+types(maps, to_list, [MapOrIter]) ->
+    #t_map{super_key=SKey,super_value=SValue} = map_or_iterator_type(MapOrIter),
+    RetType = proper_list(make_two_tuple(SKey, SValue)),
+    sub_unsafe(RetType, [any]);
 types(maps, update_with, [_Key, Fun, Map0]) ->
     RetType = case {meet(Fun, #t_fun{arity=1}), meet(Map0, #t_map{})} of
                   {#t_fun{type=FunRet}, #t_map{super_value=SValue0}=Map}
@@ -1534,6 +1530,13 @@ copy_list(List0, Length, Proper) ->
         {List, _, _} ->
             List
     end.
+
+%% Returns the type of the associations in the argument of a function that
+%% accepts either a map or an iterator, expressed as a map. As iterators are
+%% opaque, we know nothing about the associations unless the argument is known
+%% to be a map.
+map_or_iterator_type(#t_map{}=Map) -> Map;
+map_or_iterator_type(_) -> #t_map{}.
 
 make_two_tuple(Type1, Type2) ->
     Es0 = beam_types:set_tuple_element(1, Type1, #{}),

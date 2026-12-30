@@ -33,7 +33,7 @@
          none_argument/1,success_type_oscillation/1,type_subtraction/1,
          container_subtraction/1,is_list_opt/1,connected_tuple_elements/1,
          switch_fail_inference/1,failures/1,
-         cover_maps_functions/1,min_max_mixed_types/1,
+         cover_maps_functions/1,maps_iterators/1,min_max_mixed_types/1,
          not_equal/1,infer_relops/1,binary_unit/1,premature_concretization/1,
          funs/1,will_succeed/1,float_confusion/1,
          cover_convert_ext/1, catch_setelement/1,gh_11368/1,gh_11413/1]).
@@ -76,6 +76,7 @@ groups() ->
        switch_fail_inference,
        failures,
        cover_maps_functions,
+       maps_iterators,
        min_max_mixed_types,
        not_equal,
        infer_relops,
@@ -1381,6 +1382,103 @@ failures_1([] = V1, V2, V3)  ->
     %% generation of incorrect BEAM code that would ultimately cause
     %% beam_clean to crash.
     {V1 - V3, (V1 = V2) - V3}.
+
+%% GH-12498: maps:filter/2, maps:fold/3, maps:map/2, and maps:to_list/1 also
+%% accept iterators. The compiler would assume that the calls failed when the
+%% argument was known not to be a map, dropping the code after the call, and
+%% that all associations came from the map when it could be either.
+maps_iterators(_Config) ->
+    Map = id(#{a => 1, b => 2, c => 3}),
+    Iterator = maps:iterator(Map),
+    Next = maps:next(Iterator),
+    None = maps:next(maps:iterator(id(#{}))),
+    Incremented = #{a => 2, b => 3, c => 4},
+
+    %% The functions must be called through id/1. If the compiler could infer
+    %% that they never return, it would drop the rest of this function too.
+    Tests = [{fun maps_iterators_filter_tuple/1, Next, {ok,Map}},
+             {fun maps_iterators_filter_cons/1, Iterator, {ok,Map}},
+             {fun maps_iterators_filter_none/1, None, {ok,#{}}},
+             {fun maps_iterators_filter_either/1, {true,Next}, atom},
+             {fun maps_iterators_filter_either/1, {false,Next}, integer},
+
+             {fun maps_iterators_fold_tuple/1, Next, {ok,6}},
+             {fun maps_iterators_fold_cons/1, Iterator, {ok,6}},
+             {fun maps_iterators_fold_none/1, None, {ok,0}},
+
+             {fun maps_iterators_map_tuple/1, Next, {ok,Incremented}},
+             {fun maps_iterators_map_cons/1, Iterator, {ok,Incremented}},
+             {fun maps_iterators_map_none/1, None, {ok,#{}}},
+             {fun maps_iterators_map_either/1, {true,Next}, atom},
+             {fun maps_iterators_map_either/1, {false,Next}, integer},
+
+             {fun maps_iterators_to_list_tuple/1, Next, 3},
+             {fun maps_iterators_to_list_cons/1, Iterator, 3},
+             {fun maps_iterators_to_list_none/1, None, 0},
+             {fun maps_iterators_to_list_either/1, {true,Next}, atom},
+             {fun maps_iterators_to_list_either/1, {false,Next}, integer}],
+
+    [] = [{Fun,Result,Expected} ||
+             {Fun,Arg,Expected} <- id(Tests),
+             (Result = (id(Fun))(Arg)) =/= Expected],
+    ok.
+
+maps_iterators_filter_tuple({_,_,_}=I) ->
+    {ok,maps:filter(fun(_, _) -> true end, I)}.
+
+maps_iterators_filter_cons([_|_]=I) ->
+    {ok,maps:filter(fun(_, _) -> true end, I)}.
+
+maps_iterators_filter_none(none=I) ->
+    {ok,maps:filter(fun(_, _) -> true end, I)}.
+
+maps_iterators_fold_tuple({_,_,_}=I) ->
+    {ok,maps:fold(fun(_, V, Acc) -> V + Acc end, 0, I)}.
+
+maps_iterators_fold_cons([_|_]=I) ->
+    {ok,maps:fold(fun(_, V, Acc) -> V + Acc end, 0, I)}.
+
+maps_iterators_fold_none(none=I) ->
+    {ok,maps:fold(fun(_, V, Acc) -> V + Acc end, 0, I)}.
+
+maps_iterators_map_tuple({_,_,_}=I) ->
+    {ok,maps:map(fun(_, V) -> V + 1 end, I)}.
+
+maps_iterators_map_cons([_|_]=I) ->
+    {ok,maps:map(fun(_, V) -> V + 1 end, I)}.
+
+maps_iterators_map_none(none=I) ->
+    {ok,maps:map(fun(_, V) -> V + 1 end, I)}.
+
+maps_iterators_to_list_tuple({_,_,_}=I) ->
+    length(maps:to_list(I)).
+
+maps_iterators_to_list_cons([_|_]=I) ->
+    length(maps:to_list(I)).
+
+maps_iterators_to_list_none(none=I) ->
+    length(maps:to_list(I)).
+
+maps_iterators_filter_either({UseIterator,{_,_,_}=I}) ->
+    MapOrIter = maps_iterators_either(UseIterator, I),
+    [Key|_] = maps:keys(maps:filter(fun(_, _) -> true end, MapOrIter)),
+    maps_iterators_key_type(Key).
+
+maps_iterators_map_either({UseIterator,{_,_,_}=I}) ->
+    MapOrIter = maps_iterators_either(UseIterator, I),
+    [Key|_] = maps:keys(maps:map(fun(_, V) -> V end, MapOrIter)),
+    maps_iterators_key_type(Key).
+
+maps_iterators_to_list_either({UseIterator,{_,_,_}=I}) ->
+    MapOrIter = maps_iterators_either(UseIterator, I),
+    [{Key,_}|_] = maps:to_list(MapOrIter),
+    maps_iterators_key_type(Key).
+
+maps_iterators_either(true, I) -> I;
+maps_iterators_either(false, _) -> #{ 1 => 2 }.
+
+maps_iterators_key_type(Key) when is_integer(Key) -> integer;
+maps_iterators_key_type(Key) when is_atom(Key) -> atom.
 
 %% Covers various edge cases in beam_call_types:types/3 relating to maps
 cover_maps_functions(_Config) ->
