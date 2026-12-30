@@ -1528,7 +1528,10 @@ written using [encoding](erl_nif.md#ErlNifCharEncoding).
 Returns one of the following:
 
 - The number of bytes written (including the terminating NUL byte)
-- `-size` if the string was truncated because of buffer space
+- The negative of the number of bytes written (including the terminating NUL
+  byte) if the string was truncated because of buffer space. For UTF-8, this
+  can differ from `-size` if the next character does not fit in the remaining
+  space.
 - `0` if `list` is not a string that can be encoded with `encoding` or if `size`
   was `0`.
 
