@@ -225,6 +225,12 @@ bor_bounds(_Config) ->
     {16,'+inf'} = beam_bounds:bounds('bor', {0,8}, {16,'+inf'}),
     {16,'+inf'} = beam_bounds:bounds('bor', {3,'+inf'}, {16,'+inf'}),
 
+    %% When one upper bound is negative and the other is not.
+    {'-inf',-1} = beam_bounds:bounds('bor', {'-inf',-10}, {'-inf',5}),
+    test_sound_1('bor', {-20,-12}, {-12,0}),
+    test_sound_1('bor', {-12,-10}, {2,2}),
+    test_sound('bor', {-8,8}),
+
     ok.
 
 bxor_bounds(_Config) ->
@@ -522,6 +528,33 @@ infer_lt_gt(R1, R2) ->
         any ->
             any = beam_bounds:infer_relop_types('<', R1, R2)
     end.
+
+%% Test that the bounds hold the result for every pair of integers
+%% in every pair of ranges within {Min,Max}.
+test_sound(Op, {Min,Max}) ->
+    Seq = lists:seq(Min, Max),
+    Ranges = [{A,B} || A <- Seq, B <- lists:nthtail(A-Min, Seq)],
+    _ = [test_sound_1(Op, R1, R2) || R1 <- Ranges, R2 <- Ranges],
+    ok.
+
+test_sound_1(Op, {A,B}=R1, {C,D}=R2) ->
+    Range = beam_bounds:bounds(Op, R1, R2),
+    case [{X,Y} || X <- lists:seq(A, B),
+                   Y <- lists:seq(C, D),
+                   not is_in_range(erlang:Op(X, Y), Range)] of
+        [] ->
+            ok;
+        [{X,Y}|_] ->
+            io:format("~p(~p, ~p) evaluates to ~p, but ~p ~p ~p is ~p\n",
+                      [Op,R1,R2,Range,X,Op,Y,erlang:Op(X, Y)]),
+            ct:fail(unsound)
+    end.
+
+is_in_range(_, any) ->
+    true;
+is_in_range(N, {Min,Max}) ->
+    (Min =:= '-inf' orelse Min =< N) andalso
+        (Max =:= '+inf' orelse N =< Max).
 
 test_commutative(Op) ->
     test_commutative(Op, {0,32}).
