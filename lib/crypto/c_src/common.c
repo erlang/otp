@@ -88,3 +88,43 @@ ERL_NIF_TERM raise_exception(ErlNifEnv* env, ERL_NIF_TERM id, int arg_num, char*
 
     return enif_raise_exception(env, exception);
 }
+
+/* Tries to lock mutex mtx, returns:
+ * 1 if successful
+ * 0 if function will be rescheduled or some other error
+ * in such case caller MUST return whatever was set in ret
+ * as described here:
+ * https://www.erlang.org/doc/apps/erts/erl_nif.html#enif_schedule_nif
+ *
+ */
+int lock_or_reschedule(ErlNifEnv *env, ErlNifMutex *mtx,
+                       const char *fun_name, ERL_NIF_TERM (*fp)(ErlNifEnv *, int, const ERL_NIF_TERM[]),
+                       int argc, const ERL_NIF_TERM argv[], ERL_NIF_TERM *ret)
+{
+    int flags;
+
+    ASSERT(argc > 0);
+
+    if (!enif_mutex_trylock(mtx))
+        return 1;
+
+    switch (enif_thread_type())
+    {
+    case ERL_NIF_THR_NORMAL_SCHEDULER:
+        enif_consume_timeslice(env, 100);
+        flags = 0;
+        break;
+    case ERL_NIF_THR_DIRTY_CPU_SCHEDULER:
+        flags = ERL_NIF_DIRTY_JOB_CPU_BOUND;
+        break;
+    case ERL_NIF_THR_DIRTY_IO_SCHEDULER:
+        flags = ERL_NIF_DIRTY_JOB_IO_BOUND;
+        break;
+    default:
+        *ret = EXCP_ERROR(env, "Not supported on this thread type.");
+        return 0;
+    }
+
+    *ret = enif_schedule_nif(env, fun_name, flags, fp, argc, argv);
+    return 0;
+}

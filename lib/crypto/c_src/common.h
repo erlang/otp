@@ -52,4 +52,8 @@ ERL_NIF_TERM raise_exception(ErlNifEnv* env, ERL_NIF_TERM id, int arg_num, char*
 
 #define assign_goto(Var, Goto, CALL) {Var = (CALL); goto Goto;}
 
+int lock_or_reschedule(ErlNifEnv *env, ErlNifMutex *mtx,
+                       const char *fun_name, ERL_NIF_TERM (*fp)(ErlNifEnv *, int, const ERL_NIF_TERM[]),
+                       int argc, const ERL_NIF_TERM argv[], ERL_NIF_TERM *ret);
+
 #endif /* E_COMMON_H__ */

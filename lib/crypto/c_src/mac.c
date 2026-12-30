@@ -114,9 +114,13 @@ static struct mac_type_t mac_types[] =
 struct mac_type_t* get_mac_type(ERL_NIF_TERM type, size_t key_len);
 struct mac_type_t* get_mac_type_no_key(ERL_NIF_TERM type);
 
-ERL_NIF_TERM mac_one_time(ErlNifEnv* env, int argc, const ERL_NIF_TERM argv[]);
+static ERL_NIF_TERM mac_one_time(ErlNifEnv* env, int argc, const ERL_NIF_TERM argv[]);
 
-ERL_NIF_TERM mac_update(ErlNifEnv* env, int argc, const ERL_NIF_TERM argv[]);
+static ERL_NIF_TERM mac_update(ErlNifEnv* env, int argc, const ERL_NIF_TERM argv[]);
+
+#if defined(HAS_EVP_PKEY_CTX) || defined(HAS_3_0_API)
+static ERL_NIF_TERM mac_final(ErlNifEnv* env, int argc, const ERL_NIF_TERM argv[]);
+#endif
 
 
 /********************************
@@ -189,7 +193,7 @@ ERL_NIF_TERM mac_nif(ErlNifEnv* env, int argc, const ERL_NIF_TERM argv[])
 {/* (MacType, SubType, Key, Text) */
     ErlNifBinary  text;
 
-    if (!enif_inspect_iolist_as_binary(env, argv[3], &text))
+    if (!enif_inspect_binary(env, argv[3], &text))
         return EXCP_BADARG_N(env, 3, "Bad text");
 
     if (text.size > INT_MAX)
@@ -207,7 +211,7 @@ ERL_NIF_TERM mac_nif(ErlNifEnv* env, int argc, const ERL_NIF_TERM argv[])
 
 
 
-ERL_NIF_TERM mac_one_time(ErlNifEnv* env, int argc, const ERL_NIF_TERM argv[])
+static ERL_NIF_TERM mac_one_time(ErlNifEnv* env, int argc, const ERL_NIF_TERM argv[])
 {/* (MacType, SubType, Key, Text) */
 
     struct mac_type_t *macp;
@@ -233,13 +237,13 @@ ERL_NIF_TERM mac_one_time(ErlNifEnv* env, int argc, const ERL_NIF_TERM argv[])
     /*---------------------------------
       Get common indata and validate it
     */
-    if (!enif_inspect_iolist_as_binary(env, argv[2], &key_bin))
+    if (!enif_inspect_binary(env, argv[2], &key_bin))
         {
             return_term = EXCP_BADARG_N(env, 2, "Bad key");
             goto err;
         }
 
-    if (!enif_inspect_iolist_as_binary(env, argv[3], &text))
+    if (!enif_inspect_binary(env, argv[3], &text))
         {
             return_term = EXCP_BADARG_N(env, 3, "Bad text");
             goto err;
@@ -518,6 +522,8 @@ struct mac_context
 #else
     EVP_MD_CTX *ctx;
 #endif
+    ErlNifMutex* mtx;
+    int finalized;
 };
 
 static ErlNifResourceType* mac_context_rtype;
@@ -553,6 +559,9 @@ static void mac_context_dtor(ErlNifEnv* env, struct mac_context *obj)
         EVP_MD_CTX_free(obj->ctx);
 #endif
     }
+    if (obj->mtx) {
+        enif_mutex_destroy(obj->mtx);
+    }
 }
 
 /*******************************************************************
@@ -569,7 +578,7 @@ ERL_NIF_TERM mac_init_nif(ErlNifEnv* env, int argc, const ERL_NIF_TERM argv[])
     if (argv[0] != atom_hmac)
         return EXCP_NOTSUP_N(env, 0, "Unsupported mac algorithm");
 
-    return hmac_init_nif(env, argc, argv);
+    return hmac_init(env, argc, argv);
 
 #else
     /* EVP_PKEY_CTX is available or even the 3.0 API */
@@ -591,7 +600,7 @@ ERL_NIF_TERM mac_init_nif(ErlNifEnv* env, int argc, const ERL_NIF_TERM argv[])
     /*---------------------------------
       Get common indata and validate it
     */
-    if (!enif_inspect_iolist_as_binary(env, argv[2], &key_bin))
+    if (!enif_inspect_binary(env, argv[2], &key_bin))
         {
             return_term = EXCP_BADARG_N(env, 2, "Bad key");
             goto err;
@@ -742,9 +751,13 @@ ERL_NIF_TERM mac_init_nif(ErlNifEnv* env, int argc, const ERL_NIF_TERM argv[])
 
     if ((obj = enif_alloc_resource(mac_context_rtype, sizeof(struct mac_context))) == NULL)
         assign_goto(return_term, err, EXCP_ERROR(env, "Can't allocate mac_context_rtype"));
+    memset(obj, 0, sizeof(struct mac_context));
 
     if (!(obj->ctx = EVP_MAC_CTX_new(macp->evp_mac)))
         assign_goto(return_term, err, EXCP_ERROR(env, "Can't create EVP_MAC_CTX"));
+
+    if ((obj->mtx = enif_mutex_create("crypto_mac_mutex")) == NULL)
+        assign_goto(return_term, err, EXCP_ERROR(env, "Can't create crypto_mac_mutex"));
     
     if (!EVP_MAC_init(obj->ctx, key_bin.data, key_bin.size, params))
         assign_goto(return_term, err, EXCP_ERROR(env, "Can't initialize EVP_MAC_CTX"));
@@ -763,6 +776,13 @@ ERL_NIF_TERM mac_init_nif(ErlNifEnv* env, int argc, const ERL_NIF_TERM argv[])
     if ((obj = enif_alloc_resource(mac_context_rtype, sizeof(struct mac_context))) == NULL)
         {
             return_term = EXCP_ERROR(env, "Can't allocate mac_context_rtype");
+            goto err;
+        }
+    memset(obj, 0, sizeof(struct mac_context));
+
+    if ((obj->mtx = enif_mutex_create("crypto_mac_mutex")) == NULL)
+        {
+            return_term = EXCP_ERROR(env, "Can't create crypto_mac_mutex");
             goto err;
         }
 
@@ -803,7 +823,7 @@ ERL_NIF_TERM mac_update_nif(ErlNifEnv* env, int argc, const ERL_NIF_TERM argv[])
 {/* (Ref, Text) */
     ErlNifBinary  text;
 
-    if (!enif_inspect_iolist_as_binary(env, argv[1], &text))
+    if (!enif_inspect_binary(env, argv[1], &text))
         return EXCP_BADARG_N(env, 1, "Bad text");
 
     if (text.size > INT_MAX)
@@ -820,30 +840,43 @@ ERL_NIF_TERM mac_update_nif(ErlNifEnv* env, int argc, const ERL_NIF_TERM argv[])
 }
 
 
-ERL_NIF_TERM mac_update(ErlNifEnv* env, int argc, const ERL_NIF_TERM argv[])
+static ERL_NIF_TERM mac_update(ErlNifEnv* env, int argc, const ERL_NIF_TERM argv[])
 {/* (Ref, Text) */
 #if defined(HAS_EVP_PKEY_CTX) || defined(HAS_3_0_API)
     struct mac_context *obj = NULL;
     ErlNifBinary text;
+    ERL_NIF_TERM ret;
 
     if (!enif_get_resource(env, argv[0], (ErlNifResourceType*)mac_context_rtype, (void**)&obj))
-        return EXCP_BADARG_N(env, 0, "Bad ref");
+        assign_goto(ret, out, EXCP_BADARG_N(env, 0, "Bad ref"));
 
-    if (!enif_inspect_iolist_as_binary(env, argv[1], &text))
-        return EXCP_BADARG_N(env, 1, "Bad text");
+    if (!enif_inspect_binary(env, argv[1], &text))
+        assign_goto(ret, out, EXCP_BADARG_N(env, 1, "Bad text"));
+
+    if (!lock_or_reschedule(env, obj->mtx, "mac_update", mac_update, argc, argv, &ret))
+        goto out;
+
+    if (obj->finalized)
+        assign_goto(ret, unlock, EXCP_BADARG_N(env, 0, "Ref already finalized"));
 
 # if defined(HAS_3_0_API)
     if (!EVP_MAC_update(obj->ctx, text.data, text.size))
 # else
     if (EVP_DigestSignUpdate(obj->ctx, text.data, text.size) != 1)
 # endif
-        return EXCP_ERROR(env, "mac update");
+        assign_goto(ret, unlock, EXCP_ERROR(env, "mac update"));
 
     CONSUME_REDS(env, text);
-    return argv[0];
+    ret = argv[0];
+
+unlock:
+    enif_mutex_unlock(obj->mtx);
+
+out:
+    return ret;
 
 #else
-    return hmac_update_nif(env, argc, argv);
+    return hmac_update(env, argc, argv);
 #endif
 }
 
@@ -852,37 +885,60 @@ ERL_NIF_TERM mac_update(ErlNifEnv* env, int argc, const ERL_NIF_TERM argv[])
 ERL_NIF_TERM mac_final_nif(ErlNifEnv* env, int argc, const ERL_NIF_TERM argv[])
 {/* (Ref) */
 #if defined(HAS_EVP_PKEY_CTX) || defined(HAS_3_0_API)
+    return mac_final(env, argc, argv);
+#else
+    return hmac_final(env, argc, argv);
+#endif
+}
+
+#if defined(HAS_EVP_PKEY_CTX) || defined(HAS_3_0_API)
+static ERL_NIF_TERM mac_final(ErlNifEnv* env, int argc, const ERL_NIF_TERM argv[])
+{
     struct mac_context *obj;
     size_t size;
     ErlNifBinary ret_bin;
+    int ret_bin_alloc = 0;
+    ERL_NIF_TERM ret;
     
     if (!enif_get_resource(env, argv[0], (ErlNifResourceType*)mac_context_rtype, (void**)&obj))
-        return EXCP_BADARG_N(env, 0, "Bad ref");
+        assign_goto(ret, out, EXCP_BADARG_N(env, 0, "Bad ref"));
+
+    if (!lock_or_reschedule(env, obj->mtx, "mac_final", mac_final, argc, argv, &ret))
+        goto out;
+
+    if (obj->finalized)
+        assign_goto(ret, unlock, EXCP_BADARG_N(env, 0, "Ref already finalized"));
 
 # if defined(HAS_3_0_API)
     if (!EVP_MAC_final(obj->ctx, NULL, &size, 0))
 # else
     if (EVP_DigestSignFinal(obj->ctx, NULL, &size) != 1)
 # endif
-        return EXCP_ERROR(env, "Can't get sign size");
+        assign_goto(ret, unlock, EXCP_ERROR(env, "Can't get sign size"));
    
     if (!enif_alloc_binary(size, &ret_bin))
-        return EXCP_ERROR(env, "Alloc binary");
+        assign_goto(ret, unlock, EXCP_ERROR(env, "Alloc binary"));
+    ret_bin_alloc = 1;
 
+    /* Set before finalizing, so an error after disallows further use */
+    obj->finalized = 1;
 # if defined(HAS_3_0_API)
     if (!EVP_MAC_final(obj->ctx, ret_bin.data, &size, size))
 # else
     if (EVP_DigestSignFinal(obj->ctx, ret_bin.data, &size) != 1)
 #endif
-        {
-            enif_release_binary(&ret_bin);
-            return EXCP_ERROR(env, "Signing");
-        }
+        assign_goto(ret, unlock, EXCP_ERROR(env, "Signing"));
  
-    return enif_make_binary(env, &ret_bin);
+    ret = enif_make_binary(env, &ret_bin);
+    ret_bin_alloc = 0;
 
-#else
-    return hmac_final_nif(env, argc, argv);
-#endif
+unlock:
+    enif_mutex_unlock(obj->mtx);
+
+out:
+    if (ret_bin_alloc)
+        enif_release_binary(&ret_bin);
+    return ret;
 }
+#endif
 
