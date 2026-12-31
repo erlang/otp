@@ -629,6 +629,15 @@ public class OtpNode extends OtpLocalNode {
         }
     }
 
+    /*
+     * find an existing connection to the given node, but do not create one
+     */
+    OtpCookedConnection findConnection(final String anode) {
+        synchronized (connections) {
+            return connections.get(anode);
+        }
+    }
+
     void addConnection(final OtpCookedConnection conn) {
         if (conn != null && conn.name != null) {
             connections.put(conn.name, conn);

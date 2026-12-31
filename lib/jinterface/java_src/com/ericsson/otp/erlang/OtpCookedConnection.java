@@ -217,7 +217,13 @@ public class OtpCookedConnection extends AbstractConnection {
         }
     }
 
-    synchronized void node_link(OtpErlangPid local, OtpErlangPid remote, boolean add)
+    /*
+     * Update our own link table. The caller holds the lock of the mailbox.
+     * breakLinks() locks the connection first and then the mailbox, so locking
+     * the connection here could cause a deadlock. The table does its own
+     * locking.
+     */
+    void node_link(OtpErlangPid local, OtpErlangPid remote, boolean add)
     {
         if (add) {
                 links.addLink(local, remote, true);

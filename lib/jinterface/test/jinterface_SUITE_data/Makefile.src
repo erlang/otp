@@ -48,6 +48,7 @@ JAVA_FILES = \
 	MboxPing.java \
 	MboxSendReceive.java \
 	MboxLinkUnlink.java \
+	LinkTables.java \
 	NodeStatusHandler.java \
 	Maps.java \
 	FunEquals.java \
