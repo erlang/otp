@@ -25,13 +25,13 @@
 -include_lib("stdlib/include/assert.hrl").
 
 -export([all/0,suite/0]).
--export([badarg/1,getopts/1,output/1,logging/1]).
+-export([badarg/1,getopts/1,output/1,logging/1,encoding_after_stderr_failure/1]).
 
 suite() ->
     [{ct_hooks,[ts_install_cth]}].
 
 all() ->
-    [badarg,getopts,output,logging].
+    [badarg,getopts,output,logging,encoding_after_stderr_failure].
 
 badarg(Config) when is_list(Config) ->
     {'EXIT',{badarg,_}} = (catch io:put_chars(standard_error, [oops])),
@@ -117,4 +117,43 @@ logging(Config) when is_list(Config) ->
         logger:set_primary_config(level, Level),
         logger:remove_handler(stderr),
         io:setopts(standard_error, [{log, false}])
+    end.
+
+%% A failed stderr write must not disable stdout when its encoding changes.
+encoding_after_stderr_failure(Config) when is_list(Config) ->
+    case file:read_file_info("/dev/full") of
+        {ok, _} ->
+            Expected = <<"hello", 10, 16#CE, 16#BB, 10>>,
+            ?assertEqual({0, Expected}, encoding_after_write("/dev/null", ok)),
+            ?assertEqual({0, Expected}, encoding_after_write("/dev/full", failed));
+        {error, Reason} ->
+            {skip, {no_dev_full, Reason}}
+    end.
+
+encoding_after_write(Stderr, WriteResult) ->
+    Erl = filename:join([code:root_dir(), "bin", "erl"]),
+    Eval = lists:flatten(
+             io_lib:format(
+               "~p = (try io:put_chars(standard_error, \"x\") "
+               "catch error:_ -> failed end), "
+               "ok = io:setopts([{encoding, latin1}]), "
+               "ok = io:setopts([{encoding, unicode}]), "
+               "ok = io:put_chars(\"hello\\n\"), "
+               "ok = io:put_chars([16#03BB, 10]), halt().",
+               [WriteResult])),
+    Port = open_port({spawn_executable, "/bin/sh"},
+                     [binary, exit_status,
+                      {args, ["-c", "exec \"$1\" -noshell -eval \"$2\" 2>\"$3\"",
+                              "sh", Erl, Eval, Stderr]}]),
+    collect_output(Port, []).
+
+collect_output(Port, Acc) ->
+    receive
+        {Port, {data, Data}} ->
+            collect_output(Port, [Data | Acc]);
+        {Port, {exit_status, Status}} ->
+            {Status, iolist_to_binary(lists:reverse(Acc))}
+    after 30000 ->
+        port_close(Port),
+        ct:fail({timeout, iolist_to_binary(lists:reverse(Acc))})
     end.

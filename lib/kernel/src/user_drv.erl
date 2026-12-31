@@ -528,7 +528,13 @@ server(info, {Requester, get_unicode_state}, #state{ tty = TTYState }) ->
 server(info, {Requester, set_unicode_state, Bool}, #state{ tty = TTYState } = State) ->
     OldUnicode = prim_tty:unicode(TTYState),
     NewTTYState = prim_tty:unicode(TTYState, Bool),
-    ok = io:setopts(standard_error,[{encoding, if Bool -> unicode; true -> latin1 end}]),
+    %% A failed write may have terminated standard_error. Do not let that
+    %% prevent standard output from changing its encoding.
+    case io:setopts(standard_error, [{encoding, if Bool -> unicode; true -> latin1 end}]) of
+        ok -> ok;
+        {error, arguments} -> ok;
+        {error, terminated} -> ok
+    end,
     Requester ! {self(), set_unicode_state, OldUnicode},
     {keep_state, State#state{ tty = NewTTYState }};
 server(info, {Requester, get_terminal_state}, _State) ->
