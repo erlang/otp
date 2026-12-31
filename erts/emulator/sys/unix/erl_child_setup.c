@@ -369,8 +369,15 @@ start_new_child(int pipes[])
     _exit(errno);
 
 child_error:
-    fprintf(stderr,"erl_child_setup: failed with error %d on line %d\r\n",
-            errno, errln);
+    /* read_all() sets errno to EPIPE when the other end of the pipe has
+       been closed. This happens when the emulator is terminated before
+       this child has received everything it needs in order to start the
+       program. There is nothing to report in that case, so exit silently
+       just as the main loop does when the uds is closed. */
+    if (errno != EPIPE) {
+        fprintf(stderr,"erl_child_setup: failed with error %d on line %d\r\n",
+                errno, errln);
+    }
     _exit(errno);
 }
 
