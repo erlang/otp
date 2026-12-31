@@ -510,7 +510,7 @@ calling NIF API functions. Functions exist for the following functionality:
   If compiling a NIF lib for static inclusion through `--enable-static-nifs`,
   then the macro `STATIC_ERLANG_NIF_LIBNAME` must be defined as the name of the
   archive file (excluding file extension .a) without string quotations. It must
-  only contain characters allowed in a C indentifier. The macro must be defined
+  only contain characters allowed in a C identifier. The macro must be defined
   before `erl_nif.h` is included. If the older macro `STATIC_ERLANG_NIF` is
   instead used, then the name of the archive file must match the name of the
   module.
@@ -520,7 +520,7 @@ calling NIF API functions. Functions exist for the following functionality:
   call separated by colons after the archive file name:
 
   ```sh
-  ./confgure --enable-static-nifs=/path/to/archive.a:nif_lib1:nif_lib2
+  ./configure --enable-static-nifs=/path/to/archive.a:nif_lib1:nif_lib2
   ```
 
 - __`int (*load)(ErlNifEnv* caller_env, void** priv_data, ERL_NIF_TERM load_info)`__ - 
