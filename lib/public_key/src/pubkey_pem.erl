@@ -140,23 +140,22 @@ strip_tail_whitespace(List) ->
     binary:list_to_bin(
         lists:reverse(List)).
 
+decode_pem_entry(<<"-----BEGIN ENCRYPTED PRIVATE KEY-----">>, Lines) ->
+    Cs = erlang:iolist_to_binary(Lines),
+    Decoded = base64:mime_decode(Cs),
+    decode_encrypted_private_keyinfo(Decoded);
 decode_pem_entry(Start, [<<"Proc-Type: 4,ENCRYPTED", _/binary>>, Line | Lines]) ->
     Type = asn1_type(Start),
     Cs = erlang:iolist_to_binary(Lines),
     Decoded = base64:mime_decode(Cs),
     [_, DekInfo0] = string:tokens(binary_to_list(Line), ": "),
-    [Cipher, Salt] = string:tokens(DekInfo0, ","), 
+    [Cipher, Salt] = string:tokens(DekInfo0, ","),
     {Type, Decoded, {Cipher, unhex(Salt)}};
 decode_pem_entry(Start, Lines) ->
     Type = asn1_type(Start),
     Cs = erlang:iolist_to_binary(Lines),
     Decoded = base64:mime_decode(Cs),
-    case Type of
-	'EncryptedPrivateKeyInfo'->
-	    decode_encrypted_private_keyinfo(Decoded);
-	_ ->
-	    {Type, Decoded, not_encrypted}
-    end.
+    {Type, Decoded, not_encrypted}.
 
 decode_encrypted_private_keyinfo(Der) ->
     #'EncryptedPrivateKeyInfo'{encryptionAlgorithm = AlgorithmInfo,				  
@@ -228,9 +227,7 @@ pem_start('CertificateList') ->
 pem_start('EcpkParameters') ->
     <<"-----BEGIN EC PARAMETERS-----">>;
 pem_start('ECPrivateKey') ->
-    <<"-----BEGIN EC PRIVATE KEY-----">>;
-pem_start({no_asn1, new_openssh}) ->  %% Temporarily in the prototype of this format
-    <<"-----BEGIN OPENSSH PRIVATE KEY-----">>.
+    <<"-----BEGIN EC PRIVATE KEY-----">>.
 
 pem_end(<<"-----BEGIN CERTIFICATE-----">>) ->
     <<"-----END CERTIFICATE-----">>;
@@ -258,8 +255,6 @@ pem_end(<<"-----BEGIN EC PARAMETERS-----">>) ->
     <<"-----END EC PARAMETERS-----">>;
 pem_end(<<"-----BEGIN EC PRIVATE KEY-----">>) ->
     <<"-----END EC PRIVATE KEY-----">>;
-pem_end(<<"-----BEGIN OPENSSH PRIVATE KEY-----">>) ->
-    <<"-----END OPENSSH PRIVATE KEY-----">>;
 pem_end(_) ->
     undefined.
 
@@ -277,8 +272,6 @@ asn1_type(<<"-----BEGIN DH PARAMETERS-----">>) ->
     'DHParameter';
 asn1_type(<<"-----BEGIN PRIVATE KEY-----">>) ->
     'PrivateKeyInfo';
-asn1_type(<<"-----BEGIN ENCRYPTED PRIVATE KEY-----">>) ->
-    'EncryptedPrivateKeyInfo';
 asn1_type(<<"-----BEGIN CERTIFICATE REQUEST-----">>) ->
     'CertificationRequest';
 asn1_type(<<"-----BEGIN PKCS7-----">>) ->
@@ -288,9 +281,7 @@ asn1_type(<<"-----BEGIN X509 CRL-----">>) ->
 asn1_type(<<"-----BEGIN EC PARAMETERS-----">>) ->
     'EcpkParameters';
 asn1_type(<<"-----BEGIN EC PRIVATE KEY-----">>) ->
-    'ECPrivateKey';
-asn1_type(<<"-----BEGIN OPENSSH PRIVATE KEY-----">>) ->
-    {no_asn1, new_openssh}. %% Temporarily in the prototype of this format
+    'ECPrivateKey'.
 
 
 pem_decrypt() ->

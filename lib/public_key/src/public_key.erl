@@ -115,13 +115,6 @@ macros described here and in the User's Guide:
           {ssh_hostkey_fingerprint,2, "use ssh:hostkey_fingerprint/2 instead"}
          ]).
 -export([ssh_curvename2oid/1, oid2ssh_curvename/1]).
-%% When removing for OTP-25.0, remember to also remove
-%%   - most of pubkey_ssh.erl except
-%%       + dh_gex_group/4
-%%       + dh_gex_group_sizes/0
-%%   - pubkey_pem:pem_start({no_asn1, new_openssh})
-%%   - pubkey_pem:pem_end(<<"-----BEGIN OPENSSH PRIVATE KEY-----">>)
-%%   - pubkey_pem:asn1_type(<<"-----BEGIN OPENSSH PRIVATE KEY-----">>) -> {no_asn1, new_openssh}
 
 %%----------------------------------------------------------------
 %% Types
