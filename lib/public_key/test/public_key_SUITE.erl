@@ -94,6 +94,10 @@
          pkcs7_pem/1,
          cert_pem/0,
          cert_pem/1,
+         openssh_pem/0,
+         openssh_pem/1,
+         encrypted_pkcs8_with_legacy_headers/0,
+         encrypted_pkcs8_with_legacy_headers/1,
          encrypt_decrypt/0,
          encrypt_decrypt/1,
          encrypt_decrypt_sign_fun/0,
@@ -291,7 +295,8 @@ groups() ->
                               rsa_priv_pkcs8, dsa_priv_pkcs8, ec_priv_pkcs8,
                               eddsa_pub, eddsa_priv_pkcs8, eddsa_priv_rfc5958, mldsa_pub_pem,
                               mldsa_priv_pkcs8, ml_kem_pub_pem, ml_kem_priv_pkcs8,
-                              slh_dsa_pub_pem, slh_dsa_priv_pkcs8]},
+                              slh_dsa_pub_pem, slh_dsa_priv_pkcs8,
+                              openssh_pem, encrypted_pkcs8_with_legacy_headers]},
      {sign_verify, [], [rsa_sign_verify, rsa_pss_sign_verify, mldsa_verify,
                         mldsa_sign, sig_alg_label_binding, slh_dsa_verify, slh_dsa_sign, dsa_sign_verify,
                         eddsa_sign_verify_24_compat, custom_sign_fun_verify]},
@@ -945,6 +950,48 @@ cert_pem(Config) when is_list(Config) ->
         erl_make_certs:pem_to_der(filename:join(Datadir, "cacerts.pem")),
     asn1_encode_decode(Entry1),
     asn1_encode_decode(Entry2).
+
+%%--------------------------------------------------------------------
+openssh_pem() ->
+    [{doc, "Verify OPENSSH PRIVATE KEY blocks are ignored by pem_decode/1"}].
+openssh_pem(Config) when is_list(Config) ->
+    Datadir = proplists:get_value(data_dir, Config),
+    OpenSshPem =
+        <<"-----BEGIN OPENSSH PRIVATE KEY-----\n"
+          "b3BlbnNzaC1rZXktdjEAAAAABG5vbmU=\n"
+          "-----END OPENSSH PRIVATE KEY-----\n">>,
+    [] = public_key:pem_decode(OpenSshPem),
+
+    {ok, CertPem} = file:read_file(filename:join(Datadir, "client_cert.pem")),
+    [{'Certificate', _, not_encrypted}] =
+        public_key:pem_decode(<<OpenSshPem/binary, "\n", CertPem/binary>>),
+
+    try public_key:pem_encode([{{no_asn1, new_openssh}, <<1, 2, 3>>, not_encrypted}]) of
+        Unexpected ->
+            ct:fail({unexpected_encode, Unexpected})
+    catch
+        error:function_clause ->
+            ok
+    end.
+
+%%--------------------------------------------------------------------
+encrypted_pkcs8_with_legacy_headers() ->
+    [{doc, "Verify ENCRYPTED PRIVATE KEY with legacy Proc-Type headers "
+           "does not return an EncryptedPrivateKeyInfo entry"}].
+encrypted_pkcs8_with_legacy_headers(Config) when is_list(Config) ->
+    HybridPem =
+        <<"-----BEGIN ENCRYPTED PRIVATE KEY-----\n"
+          "Proc-Type: 4,ENCRYPTED\n"
+          "DEK-Info: AES-128-CBC,0123456789ABCDEF0123456789ABCDEF\n\n"
+          "AQID\n"
+          "-----END ENCRYPTED PRIVATE KEY-----\n">>,
+    try public_key:pem_decode(HybridPem) of
+        Entries ->
+            ct:fail({unexpected_decode, Entries})
+    catch
+        error:_ ->
+            ok
+    end.
 
 %%--------------------------------------------------------------------
 ext_encoding(_Config) ->
