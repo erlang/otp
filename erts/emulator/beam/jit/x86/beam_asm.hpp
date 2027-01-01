@@ -1836,8 +1836,8 @@ protected:
             if (never_one_of<BeamTypeId::Cons>(Src1) ||
                 never_one_of<BeamTypeId::Cons>(Src2)) {
                 emit_is_boxed(Unequal, RET, dist);
-            } else if (never_one_of<BeamTypeId::AlwaysBoxed>(Src1) ||
-                       never_one_of<BeamTypeId::AlwaysBoxed>(Src2)) {
+            } else if (never_one_of<BeamTypeId::MaybeBoxed>(Src1) ||
+                       never_one_of<BeamTypeId::MaybeBoxed>(Src2)) {
                 emit_is_cons(Unequal, RET, dist);
             } else {
                 a.and_(RETb, imm(_TAG_PRIMARY_MASK));

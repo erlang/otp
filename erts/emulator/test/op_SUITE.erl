@@ -1149,6 +1149,19 @@ typed_relop(Config) when is_list(Config) ->
     other = classify_value(id(1 bsl 64)),
     other = classify_value(id(a)),
 
+    Terms = [[], [1], [2], 0, 1, 1 bsl 64, 1 bsl 65, -1 bsl 64],
+    _ = [begin
+             %% Make sure that equal terms don't share memory.
+             Copy = binary_to_term(term_to_binary(B)),
+             Expected = case I of
+                            J -> equal;
+                            _ -> not_equal
+                        end,
+             Expected = compare_list_or_integer_eq(A, Copy),
+             Expected = compare_list_or_integer_ne(A, Copy)
+         end || {I, A} <- lists:enumerate(Terms),
+                {J, B} <- lists:enumerate(Terms)],
+
     ok.
 
 compare_integer_pid(N) when is_integer(N) ->
@@ -1169,6 +1182,26 @@ compare_bitstring({binary, _Res, Data}) ->
     {binary, Data};
 compare_bitstring({text, _Res, Data}) ->
     {text, Data}.
+
+%% GH-12560. Two equal bignums could be considered different when the compiler
+%% knew that the value was either a list or an integer.
+compare_list_or_integer_eq(A0, B) ->
+    A = list_or_integer(A0),
+    if
+        A =:= B -> equal;
+        true -> not_equal
+    end.
+
+%% The second test keeps the compiler from turning =/= into is_eq_exact.
+compare_list_or_integer_ne(A0, B) ->
+    A = list_or_integer(A0),
+    if
+        A =/= B, B =/= done -> not_equal;
+        true -> equal
+    end.
+
+list_or_integer(Term) when is_list(Term) -> Term;
+list_or_integer(Term) when is_integer(Term) -> Term.
 
 huge_bitstring_relop(Config) when is_list(Config) ->
     case erlang:system_info(wordsize) of
