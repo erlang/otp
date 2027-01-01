@@ -483,10 +483,10 @@ make_path(BundleDir, [Bundle|Tail], Res) ->
     end.
 
 %%
-%% Add the erl_prim_loader path.
+%% Add the path used by init to load modules during boot.
 %%
 add_loader_path(IPath,Mode) ->
-    {ok,PrimP0} = erl_prim_loader:get_path(),
+    PrimP0 = init:get_path(),
 
     %% All boot paths except for "." are cached by default but this can be disabled.
     %% -pa and -pz are never cached by default.

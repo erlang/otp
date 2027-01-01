@@ -87,9 +87,9 @@ following syntax:
       installation directory.
 
 - **`{primLoad, [Mod]}`** - Loads the modules `[Mod]` from the directories
-  specified in `Path`. The script interpreter fetches the appropriate module by
-  calling [`erl_prim_loader:get_file(Mod)`](`erl_prim_loader:get_file/1`). A
-  fatal error that terminates the system occurs if the module cannot be located.
+  specified in `Path`. The script interpreter fetches the modules using
+  `m:erl_prim_loader`. A fatal error that terminates the system occurs if a
+  module cannot be located.
 
 - **`{kernel_load_completed}`** - Indicates that all modules that _must_ be
   loaded _before_ any processes are started are loaded. In interactive mode, all

@@ -247,7 +247,8 @@ error
 -export([run_on_load_handlers/0]).
 
 %% internal exports
--export([fetch_loaded/0,ensure_loaded/1,ensure_modules_loaded/1,make_permanent/2,
+-export([fetch_loaded/0,get_path/0,ensure_loaded/1,ensure_modules_loaded/1,
+         make_permanent/2,
 	 notify_when_started/1,wait_until_started/0, 
          objfile_extension/0,
          get_configfd/1, set_configfd/2]).
@@ -267,6 +268,7 @@ error
 		status = {starting, starting} :: {internal_status(), term()},
 		script_id = [],
 		loaded = [],
+		path = []                     :: [string()],
 		subscribed = [],
                 configfdid_to_config = #{}    :: #{} | #{integer() := term()},
                 script_name = {[],[]}         :: {string(), string()}}).
@@ -277,6 +279,7 @@ error
 	{init,
 	 debug,
 	 path,
+	 loader_path,
 	 pa,
 	 pz,
 	 prim_load,
@@ -436,6 +439,13 @@ get_status() ->
 -spec fetch_loaded() -> [{module(),file:filename()}].
 fetch_loaded() ->
     request(fetch_loaded).
+
+%% The path set by the boot script and the -path, -pa, and -pz
+%% flags, used to load modules until the code server has started.
+-doc false.
+-spec get_path() -> [Dir :: string()].
+get_path() ->
+    request(get_path).
 
 %% Handle dynamic code loading until the
 %% real code_server has been started.
@@ -671,6 +681,8 @@ boot_loop(BootPid, State) ->
 	    boot_loop(BootPid,State#state{status = {InS,NewStatus}});
 	{BootPid,{script_id,Id}} ->
 	    boot_loop(BootPid,State#state{script_id = Id});
+	{BootPid,path,Path} ->
+	    boot_loop(BootPid,State#state{path = Path});
 	{'EXIT',BootPid,normal} ->
             {_,PS} = State#state.status,
 	    notify(State#state.subscribed),
@@ -685,8 +697,7 @@ boot_loop(BootPid, State) ->
 	    % erlang:display({"init terminating in do_boot",Reason}),
 	    crash("Runtime terminating during boot", [Reason]);
 	{'EXIT',Pid,Reason} ->
-	    Kernel = State#state.kernel,
-	    terminate(Pid,Kernel,Reason), %% If Pid is a Kernel pid, halt()!
+	    terminate(Pid,State,Reason), %% If Pid is a Kernel pid, halt()!
 	    boot_loop(BootPid,State);
 	{stop,Reason} ->
 	    stop(Reason,State);
@@ -694,28 +705,30 @@ boot_loop(BootPid, State) ->
 	    From ! {init,State#state.loaded},
 	    garb_boot_loop(BootPid,State#state{loaded = []});
 	{From,{ensure_loaded,Module}} ->
-	    {Res, Loaded} = ensure_loaded(Module, State#state.loaded),
+	    #state{path = Path, loaded = Loaded0} = State,
+	    {Res, Loaded} = ensure_loaded(Module, Path, Loaded0),
 	    From ! {init,Res},
 	    boot_loop(BootPid,State#state{loaded = Loaded});
         {From,{ensure_modules_loaded,Modules}} ->
-            Loaded = ensure_modules_loaded(Modules, State#state.loaded),
+            #state{path = Path, loaded = Loaded0} = State,
+            Loaded = ensure_modules_loaded(Modules, Path, Loaded0),
             From ! {init, ok},
             boot_loop(BootPid,State#state{loaded = Loaded});
 	Msg ->
 	    boot_loop(BootPid,handle_msg(Msg,State))
     end.
 
-ensure_loaded(Module, Loaded) ->
+ensure_loaded(Module, Path, Loaded) ->
     case erlang:module_loaded(Module) of
 	true ->
 	    {{module, Module}, Loaded};
 	false ->
-	    do_ensure_loaded(Module, Loaded)
+	    do_ensure_loaded(Module, Path, Loaded)
     end.
 
-do_ensure_loaded(Module, Loaded) ->
+do_ensure_loaded(Module, Path, Loaded) ->
     File = atom_to_list(Module) ++ objfile_extension(),
-    case erl_prim_loader:get_file(File) of
+    case erl_prim_loader:get_file(File, Path) of
 	{ok,BinCode,FullName} ->
 	    case do_load_module(Module, BinCode) of
 		ok ->
@@ -761,8 +774,7 @@ new_kernelpid({Name,What},BootPid,State) ->
 loop(State) ->
     receive
 	{'EXIT',Pid,Reason} ->
-	    Kernel = State#state.kernel,
-	    terminate(Pid,Kernel,Reason), %% If Pid is a Kernel pid, halt()!
+	    terminate(Pid,State,Reason), %% If Pid is a Kernel pid, halt()!
 	    loop(State);
 	{stop,Reason} ->
 	    stop(Reason,State);
@@ -799,6 +811,8 @@ do_handle_msg(Msg,State) ->
 	    From ! {init,Status};
 	{From,script_id} -> 
 	    From ! {init,Sid};
+	{From,get_path} ->
+	    From ! {init,State#state.path};
 	{From,{make_permanent,Boot,Config}} ->
 	    {Res,State1} = make_permanent(Boot,Config,Flags,State),
 	    From ! {init,Res},
@@ -1114,11 +1128,11 @@ do_unload([]) ->
 %%% using the simplest method.
 %%% -------------------------------------------------
 
-terminate(Pid,Kernel,Reason) ->
+terminate(Pid,#state{kernel=Kernel,path=Path},Reason) ->
     case kernel_pid(Pid,Kernel) of
 	{ok,Name} ->
             %% If you change this time, also change the time in logger_simple_h.erl
-	    sleep(500), %% Flush error printouts!
+	    sleep(500, Path), %% Flush error printouts!
 	    % erlang:display({"Kernel pid terminated",Name,Reason}),
 	    crash("Kernel pid terminated", [Name, Reason]);
 	_ ->
@@ -1132,13 +1146,13 @@ kernel_pid(Pid,[_|T]) ->
 kernel_pid(_,_) ->
     false.
 
-sleep(T) ->
+sleep(T, Path) ->
     T0 = erlang:monotonic_time(millisecond),
     receive
         {From, {ensure_loaded, Module}} ->
-            {Res, _Loaded} = ensure_loaded(Module, []),
+            {Res, _Loaded} = ensure_loaded(Module, Path, []),
             From ! {init, Res},
-            sleep(max(0, T - (erlang:monotonic_time(millisecond) - T0)))
+            sleep(max(0, T - (erlang:monotonic_time(millisecond) - T0)), Path)
     after T ->
             ok
     end.
@@ -1148,14 +1162,9 @@ sleep(T) ->
 %%% The loader shall run for ever!
 %%% -------------------------------------------------
 
-start_prim_loader(Init, Path0, {Pa,Pz}) ->
-    Path = case Path0 of
-	       false -> Pa ++ Pz ++ ["."];
-	       _ -> Path0
-	   end,
+start_prim_loader(Init) ->
     case erl_prim_loader:start() of
 	{ok,Pid} ->
-	    erl_prim_loader:set_path(Path),
 	    add_to_kernel(Init, Pid);
 	{error,Reason} ->
 	    erlang:display({"cannot start loader",Reason}),
@@ -1185,16 +1194,21 @@ do_boot(Init,Flags,Start) ->
     Root = get_root(Flags),
     true = check_bindir(Flags),
     Path = get_flag_list(path, Flags, false),
-    {Pa,Pz} = PathFls = path_flags(Flags),
-    start_prim_loader(Init, bs2ss(Path), PathFls),
+    {Pa,Pz} = path_flags(Flags),
+    LoaderPath = case Path of
+                     false -> Pa ++ Pz ++ ["."];
+                     _ -> bs2ss(Path)
+                 end,
+    start_prim_loader(Init),
+    set_path(Init, LoaderPath),
     BootFile = bootfile(Flags,Root),
-    BootList = get_boot(BootFile,Root),
+    BootList = get_boot(BootFile,Root,LoaderPath),
     LoadMode = b2a(get_flag(mode, Flags, interactive)),
     Deb = b2a(get_flag(init_debug, Flags, false)),
     catch ?ON_LOAD_HANDLER ! {init_debug_flag,Deb},
     BootVars = get_boot_vars(Root, Flags),
 
-    Es = #es{init=Init,debug=Deb,path=Path,pa=Pa,pz=Pz,
+    Es = #es{init=Init,debug=Deb,path=Path,loader_path=LoaderPath,pa=Pa,pz=Pz,
 	     prim_load=true,load_mode=LoadMode,
 	     vars=BootVars},
     eval_script(BootList, Es),
@@ -1246,18 +1260,24 @@ path_flags(Flags) ->
     Pz = append(get_flag_args(pz, Flags)),
     {bs2ss(Pa),bs2ss(Pz)}.
 
-get_boot(BootFile0,Root) ->
+%% The boot process keeps the path for itself and tells init, which
+%% uses it to load modules on behalf of other processes.
+set_path(Init, Path) ->
+    Init ! {self(),path,Path},
+    ok.
+
+get_boot(BootFile0,Root,Path) ->
     BootFile = case BootFile0 of
         "$ROOT/" ++ BootFile1 -> Root ++ "/bin/" ++ BootFile1 ++ ".boot";
         _ -> BootFile0 ++ ".boot"
     end,
     
-    case get_boot(BootFile) of
+    case get_boot(BootFile,Path) of
 	{ok, CmdList} ->
 	    CmdList;
 	not_found -> %% Check for default.
 	    BootF = Root ++ "/bin/" ++ BootFile,
-	    case get_boot(BootF)  of
+	    case get_boot(BootF,Path)  of
 		{ok, CmdList} ->
 		    CmdList;
 		not_found ->
@@ -1269,8 +1289,8 @@ get_boot(BootFile0,Root) ->
 	    exit({'bootfile format error',list_to_atom(BootFile)})
     end.
     
-get_boot(BootFile) ->
-    case erl_prim_loader:get_file(BootFile) of
+get_boot(BootFile,Path) ->
+    case erl_prim_loader:get_file(BootFile,Path) of
 	{ok,Bin,_} ->
 	    case binary_to_term(Bin) of
 		{script,Id,CmdList} when is_list(CmdList) ->
@@ -1305,26 +1325,25 @@ eval_script([{progress,Info}=Progress|T], #es{debug=Deb}=Es) ->
     eval_script(T, Es);
 eval_script([{preLoaded,_}|T], #es{}=Es) ->
     eval_script(T, Es);
-eval_script([{path,Path}|T], #es{path=false,pa=Pa,pz=Pz,
+eval_script([{path,Path}|T], #es{init=Init,path=false,pa=Pa,pz=Pz,
 				 vars=Vars,debug=Deb}=Es) ->
-    debug(Deb, {path,Path},
-          fun() ->
-                  RealPath = make_path(Pa, Pz, Path, Vars),
-                  erl_prim_loader:set_path(RealPath)
-          end),
-    eval_script(T, Es);
+    RealPath = make_path(Pa, Pz, Path, Vars),
+    debug(Deb, {path,Path}, fun() -> set_path(Init, RealPath) end),
+    eval_script(T, Es#es{loader_path=RealPath});
 eval_script([{path,_}|T], #es{}=Es) ->
     %% Ignore, use the command line -path flag.
     eval_script(T, Es);
 eval_script([{kernel_load_completed}|T], #es{load_mode=Mode}=Es) ->
     eval_script(T, Es#es{prim_load=(Mode == embedded)});
-eval_script([{primLoad,Mods}|T], #es{init=Init,prim_load=PrimLoad,debug=Deb}=Es)
+eval_script([{primLoad,Mods}|T], #es{init=Init,prim_load=PrimLoad,
+                                    loader_path=Path,debug=Deb}=Es)
   when is_list(Mods) ->
     case PrimLoad of
 	true ->
             debug(Deb, {primLoad,Mods},
                   fun() ->
-                          Init ! {self(), loaded, ensure_modules_loaded(Mods, [])}
+                          Loaded = ensure_modules_loaded(Mods, Path, []),
+                          Init ! {self(), loaded, Loaded}
                   end);
 	false ->
 	    %% Do not load now, code_server does that dynamically!
@@ -1343,19 +1362,20 @@ eval_script([], #es{}) ->
 eval_script(What, #es{}) ->
     exit({'unexpected command in bootfile',What}).
 
-ensure_modules_loaded(Mods, Loaded) ->
+ensure_modules_loaded(Mods, Path, Loaded) ->
     ModsToLoad = [M || M <- Mods, not erlang:module_loaded(M)],
     case has_small_memory() of
         true ->
             %% Load one module at the time to reduce the peak memory usage.
-            [Info || M <- ModsToLoad, Info <- do_load_modules([M])] ++ Loaded;
+            [Info || M <- ModsToLoad, Info <- do_load_modules([M], Path)] ++ Loaded;
         false ->
             %% Load the modules in parallel.
-            do_load_modules(ModsToLoad) ++ Loaded
+            do_load_modules(ModsToLoad, Path) ++ Loaded
     end.
 
-do_load_modules(Mods) ->
-    {ok,{Prep0,[]}} = erl_prim_loader:get_modules(Mods, prepare_loading_fun()),
+do_load_modules(Mods, Path) ->
+    Fun = prepare_loading_fun(),
+    {ok,{Prep0,[]}} = erl_prim_loader:get_modules(Mods, Fun, Path),
     Prep = [Code || {_,{prepared,Code,_}} <- Prep0],
     ok = erlang:finish_loading(Prep),
     _ = [do_load_module(Mod, Beam) || {Mod,{on_load, Beam, _Full}} <- Prep0],
