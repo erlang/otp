@@ -35,6 +35,518 @@
 #include "erl_unicode.h"
 #include "erl_unicode_normalize.h"
 
+#if defined(__SSE2__) || defined(_M_X64) || \
+    (defined(_M_IX86) && defined(_M_IX86_FP) && _M_IX86_FP >= 2)
+#  include <emmintrin.h>
+#  define ERTS_UTF8_SIMD_SSE2 1
+#  if defined(__SSSE3__)
+#    include <tmmintrin.h>
+#    define ERTS_UTF8_SIMD_SSSE3 1
+#  endif
+#elif (defined(__ARM_NEON) && defined(__aarch64__)) || defined(_M_ARM64)
+#  include <arm_neon.h>
+#  define ERTS_UTF8_SIMD_NEON 1
+#endif
+
+/*
+ * SIMD helpers for 7-bit ASCII detection, Latin-1 UTF-8 sizing, and
+ * UTF-8 validation (Keiser & Lemire lookup-table algorithm).
+ */
+
+static ERTS_INLINE int is_bytes_7bit(const byte *bytes, Uint size)
+{
+    Uint i = 0;
+
+#if defined(ERTS_UTF8_SIMD_NEON)
+    while (size - i >= 64) {
+        uint8x16_t v0 = vld1q_u8(bytes + i);
+        uint8x16_t v1 = vld1q_u8(bytes + i + 16);
+        uint8x16_t v2 = vld1q_u8(bytes + i + 32);
+        uint8x16_t v3 = vld1q_u8(bytes + i + 48);
+        uint8x16_t combined = vorrq_u8(vorrq_u8(v0, v1), vorrq_u8(v2, v3));
+        if (vmaxvq_u8(combined) >= 0x80) {
+            return 0;
+        }
+        i += 64;
+    }
+    while (size - i >= 16) {
+        uint8x16_t v = vld1q_u8(bytes + i);
+        if (vmaxvq_u8(v) >= 0x80) {
+            return 0;
+        }
+        i += 16;
+    }
+#elif defined(ERTS_UTF8_SIMD_SSE2)
+    while (size - i >= 64) {
+        __m128i v0 = _mm_loadu_si128((const __m128i *)(bytes + i));
+        __m128i v1 = _mm_loadu_si128((const __m128i *)(bytes + i + 16));
+        __m128i v2 = _mm_loadu_si128((const __m128i *)(bytes + i + 32));
+        __m128i v3 = _mm_loadu_si128((const __m128i *)(bytes + i + 48));
+        __m128i combined = _mm_or_si128(_mm_or_si128(v0, v1),
+                                        _mm_or_si128(v2, v3));
+        if (_mm_movemask_epi8(combined) != 0) {
+            return 0;
+        }
+        i += 64;
+    }
+    while (size - i >= 16) {
+        __m128i v = _mm_loadu_si128((const __m128i *)(bytes + i));
+        if (_mm_movemask_epi8(v) != 0) {
+            return 0;
+        }
+        i += 16;
+    }
+#else
+    while (size - i >= 8) {
+        Uint64 w;
+        sys_memcpy(&w, bytes + i, sizeof(w));
+        if (w & ((Uint64) 0x8080808080808080ULL)) {
+            return 0;
+        }
+        i += 8;
+    }
+#endif
+
+    for (; i < size; i++) {
+        if (bytes[i] & ((byte) 0x80)) {
+            return 0;
+        }
+    }
+    return 1;
+}
+
+static ERTS_INLINE Uint count_high_bit_bytes(const byte *bytes, Uint size)
+{
+    Uint i = 0;
+    Uint count = 0;
+
+#if defined(ERTS_UTF8_SIMD_NEON)
+    while (size - i >= 64) {
+        uint8x16_t v0 = vld1q_u8(bytes + i);
+        uint8x16_t v1 = vld1q_u8(bytes + i + 16);
+        uint8x16_t v2 = vld1q_u8(bytes + i + 32);
+        uint8x16_t v3 = vld1q_u8(bytes + i + 48);
+        if (vmaxvq_u8(vorrq_u8(vorrq_u8(v0, v1), vorrq_u8(v2, v3))) >= 0x80) {
+            break;
+        }
+        i += 64;
+    }
+    while (size - i >= 16) {
+        uint8x16_t acc = vdupq_n_u8(0);
+        Uint chunks = (size - i) / 16;
+        if (chunks > 255) {
+            chunks = 255;
+        }
+        while (chunks >= 4) {
+            uint8x16_t v0 = vshrq_n_u8(vld1q_u8(bytes + i), 7);
+            uint8x16_t v1 = vshrq_n_u8(vld1q_u8(bytes + i + 16), 7);
+            uint8x16_t v2 = vshrq_n_u8(vld1q_u8(bytes + i + 32), 7);
+            uint8x16_t v3 = vshrq_n_u8(vld1q_u8(bytes + i + 48), 7);
+            acc = vaddq_u8(acc, vaddq_u8(vaddq_u8(v0, v1), vaddq_u8(v2, v3)));
+            i += 64;
+            chunks -= 4;
+        }
+        while (chunks > 0) {
+            acc = vaddq_u8(acc, vshrq_n_u8(vld1q_u8(bytes + i), 7));
+            i += 16;
+            chunks--;
+        }
+        count += (Uint) vaddlvq_u8(acc);
+    }
+#elif defined(ERTS_UTF8_SIMD_SSE2)
+    {
+        const __m128i zero = _mm_setzero_si128();
+        while (size - i >= 64) {
+            __m128i v0 = _mm_loadu_si128((const __m128i *)(bytes + i));
+            __m128i v1 = _mm_loadu_si128((const __m128i *)(bytes + i + 16));
+            __m128i v2 = _mm_loadu_si128((const __m128i *)(bytes + i + 32));
+            __m128i v3 = _mm_loadu_si128((const __m128i *)(bytes + i + 48));
+            if (_mm_movemask_epi8(_mm_or_si128(_mm_or_si128(v0, v1),
+                                               _mm_or_si128(v2, v3))) != 0) {
+                break;
+            }
+            i += 64;
+        }
+        while (size - i >= 16) {
+            __m128i acc = zero;
+            __m128i sad;
+            Uint chunks = (size - i) / 16;
+            if (chunks > 255) {
+                chunks = 255;
+            }
+            while (chunks > 0) {
+                __m128i v = _mm_loadu_si128((const __m128i *)(bytes + i));
+                __m128i neg = _mm_cmplt_epi8(v, zero);
+                acc = _mm_sub_epi8(acc, neg);
+                i += 16;
+                chunks--;
+            }
+            sad = _mm_sad_epu8(acc, zero);
+            count += (Uint)(unsigned int)_mm_cvtsi128_si32(sad) +
+                     (Uint)(unsigned int)_mm_cvtsi128_si32(_mm_srli_si128(sad, 8));
+        }
+    }
+#endif
+
+    for (; i < size; i++) {
+        if (bytes[i] & ((byte) 0x80)) {
+            count++;
+        }
+    }
+    return count;
+}
+
+static ERTS_INLINE Uint simd_skip_ascii(const byte *source, Uint limit)
+{
+    Uint i = 0;
+
+#if defined(ERTS_UTF8_SIMD_NEON)
+    while (limit - i >= 64) {
+        uint8x16_t v0 = vld1q_u8(source + i);
+        uint8x16_t v1 = vld1q_u8(source + i + 16);
+        uint8x16_t v2 = vld1q_u8(source + i + 32);
+        uint8x16_t v3 = vld1q_u8(source + i + 48);
+        uint8x16_t combined = vorrq_u8(vorrq_u8(v0, v1), vorrq_u8(v2, v3));
+        if (vmaxvq_u8(combined) >= 0x80) {
+            break;
+        }
+        i += 64;
+    }
+    while (limit - i >= 16) {
+        uint8x16_t v = vld1q_u8(source + i);
+        if (vmaxvq_u8(v) >= 0x80) {
+            break;
+        }
+        i += 16;
+    }
+#elif defined(ERTS_UTF8_SIMD_SSE2)
+    while (limit - i >= 64) {
+        __m128i v0 = _mm_loadu_si128((const __m128i *)(source + i));
+        __m128i v1 = _mm_loadu_si128((const __m128i *)(source + i + 16));
+        __m128i v2 = _mm_loadu_si128((const __m128i *)(source + i + 32));
+        __m128i v3 = _mm_loadu_si128((const __m128i *)(source + i + 48));
+        __m128i combined = _mm_or_si128(_mm_or_si128(v0, v1),
+                                        _mm_or_si128(v2, v3));
+        if (_mm_movemask_epi8(combined) != 0) {
+            break;
+        }
+        i += 64;
+    }
+    while (limit - i >= 16) {
+        __m128i v = _mm_loadu_si128((const __m128i *)(source + i));
+        if (_mm_movemask_epi8(v) != 0) {
+            break;
+        }
+        i += 16;
+    }
+#else
+    while (limit - i >= 8) {
+        Uint64 w;
+        sys_memcpy(&w, source + i, sizeof(w));
+        if (w & ((Uint64) 0x8080808080808080ULL)) {
+            break;
+        }
+        i += 8;
+    }
+#endif
+    return i;
+}
+
+#if defined(ERTS_UTF8_SIMD_NEON) || defined(ERTS_UTF8_SIMD_SSSE3)
+
+#  if defined(ERTS_UTF8_SIMD_SSSE3)
+static ERTS_INLINE Uint utf8_popcount16(unsigned int m)
+{
+    m = (m & 0x5555U) + ((m >> 1) & 0x5555U);
+    m = (m & 0x3333U) + ((m >> 2) & 0x3333U);
+    m = (m + (m >> 4)) & 0x0F0FU;
+    return (m + (m >> 8)) & 0x1FU;
+}
+#  endif
+
+#if defined(ERTS_UTF8_SIMD_NEON)
+static ERTS_INLINE uint8x16_t neon_utf8_check_block(uint8x16_t prev_input,
+                                                    uint8x16_t input,
+                                                    uint8x16_t t1,
+                                                    uint8x16_t t2,
+                                                    uint8x16_t t3,
+                                                    uint8x16_t mask_0f,
+                                                    uint8x16_t mask_80,
+                                                    uint8x16_t thresh_e0,
+                                                    uint8x16_t thresh_f0)
+{
+    uint8x16_t prev1 = vextq_u8(prev_input, input, 15);
+    uint8x16_t prev2 = vextq_u8(prev_input, input, 14);
+    uint8x16_t prev3 = vextq_u8(prev_input, input, 13);
+
+    uint8x16_t byte1_hi = vqtbl1q_u8(t1, vshrq_n_u8(prev1, 4));
+    uint8x16_t byte1_lo = vqtbl1q_u8(t2, vandq_u8(prev1, mask_0f));
+    uint8x16_t byte2_hi = vqtbl1q_u8(t3, vshrq_n_u8(input, 4));
+
+    uint8x16_t sc = vandq_u8(vandq_u8(byte1_hi, byte1_lo), byte2_hi);
+    uint8x16_t is_3_or_4 = vandq_u8(
+        vorrq_u8(vcgeq_u8(prev2, thresh_e0),
+                 vcgeq_u8(prev3, thresh_f0)),
+        mask_80);
+    return veorq_u8(sc, is_3_or_4);
+}
+#endif
+
+static ERTS_INLINE int utf8_has_incomplete_tail(const byte *source, Uint pos)
+{
+    return pos > 0 && (source[pos - 1] >= 0xC0 ||
+                       (pos >= 2 && source[pos - 2] >= 0xE0) ||
+                       (pos >= 3 && source[pos - 3] >= 0xF0));
+}
+
+/*
+ * Validate a UTF-8 prefix of at most `limit` bytes using the Keiser-Lemire
+ * lookup-table SIMD algorithm (with a 64-byte ASCII fast path and 64-byte
+ * batched multibyte validation).
+ *
+ * Always stops on a complete codepoint boundary: *out_bytes <= limit,
+ * every byte in source[0 .. *out_bytes) is valid complete UTF-8, and
+ * *out_chars is the exact codepoint count in that prefix. Any trailing
+ * incomplete sequence, remainder < 16 bytes, or invalid byte is left for
+ * the caller's scalar loop so error positions and incomplete-sequence
+ * handling remain byte-for-byte identical.
+ */
+static void simd_validate_utf8_prefix(const byte *source,
+                                      Uint limit,
+                                      Uint *out_bytes,
+                                      Uint *out_chars)
+{
+    static const byte tbl_byte1_hi[16] = {
+        0x02, 0x02, 0x02, 0x02, 0x02, 0x02, 0x02, 0x02, /* 0x0..0x7: TOO_LONG */
+        0x80, 0x80, 0x80, 0x80,                         /* 0x8..0xB: TWO_CONTS */
+        0x11,                                           /* 0xC: TOO_SHORT | OVERLONG_2 */
+        0x01,                                           /* 0xD: TOO_SHORT */
+        0x0D,                                           /* 0xE: TOO_SHORT | OVERLONG_3 | SURROGATE */
+        0x61                                            /* 0xF: TOO_SHORT | TOO_LARGE | TOO_LARGE_1000 | OVERLONG_4 */
+    };
+    static const byte tbl_byte1_lo[16] = {
+        0xD7, /* 0x0: CARRY | OVERLONG_3 | OVERLONG_2 | OVERLONG_4 */
+        0x93, /* 0x1: CARRY | OVERLONG_2 */
+        0x83, /* 0x2: CARRY */
+        0x83, /* 0x3: CARRY */
+        0xA3, /* 0x4: CARRY | TOO_LARGE */
+        0xE3, /* 0x5: CARRY | TOO_LARGE | TOO_LARGE_1000 */
+        0xE3, /* 0x6 */
+        0xE3, /* 0x7 */
+        0xE3, /* 0x8 */
+        0xE3, /* 0x9 */
+        0xE3, /* 0xA */
+        0xE3, /* 0xB */
+        0xE3, /* 0xC */
+        0xEB, /* 0xD: CARRY | TOO_LARGE | TOO_LARGE_1000 | SURROGATE */
+        0xE3, /* 0xE */
+        0xE3  /* 0xF */
+    };
+    static const byte tbl_byte2_hi[16] = {
+        0x01, 0x01, 0x01, 0x01, 0x01, 0x01, 0x01, 0x01, /* 0x0..0x7: TOO_SHORT */
+        0xD6,                                           /* 0x8: TOO_LONG | OVERLONG_2 | TWO_CONTS | OVERLONG_3 | OVERLONG_4/TOO_LARGE_1000 */
+        0xB6,                                           /* 0x9: TOO_LONG | OVERLONG_2 | TWO_CONTS | OVERLONG_3 | TOO_LARGE */
+        0xBA, 0xBA,                                     /* 0xA..0xB: TOO_LONG | OVERLONG_2 | TWO_CONTS | SURROGATE | TOO_LARGE */
+        0x01, 0x01, 0x01, 0x01                          /* 0xC..0xF: TOO_SHORT */
+    };
+
+    Uint pos = 0;
+    Uint chars = 0;
+
+#if defined(ERTS_UTF8_SIMD_NEON)
+    const uint8x16_t t1 = vld1q_u8(tbl_byte1_hi);
+    const uint8x16_t t2 = vld1q_u8(tbl_byte1_lo);
+    const uint8x16_t t3 = vld1q_u8(tbl_byte2_hi);
+    const uint8x16_t mask_0f = vdupq_n_u8(0x0F);
+    const uint8x16_t mask_80 = vdupq_n_u8(0x80);
+    const uint8x16_t thresh_e0 = vdupq_n_u8(0xE0);
+    const uint8x16_t thresh_f0 = vdupq_n_u8(0xF0);
+    const int8x16_t thresh_cont = vdupq_n_s8(-64);
+    uint8x16_t prev_input = vdupq_n_u8(0);
+
+    while (limit - pos >= 64) {
+        uint8x16_t v0 = vld1q_u8(source + pos);
+        uint8x16_t v1 = vld1q_u8(source + pos + 16);
+        uint8x16_t v2 = vld1q_u8(source + pos + 32);
+        uint8x16_t v3 = vld1q_u8(source + pos + 48);
+        uint8x16_t combined = vorrq_u8(vorrq_u8(v0, v1), vorrq_u8(v2, v3));
+
+        if (vmaxvq_u8(combined) < 0x80) {
+            if (utf8_has_incomplete_tail(source, pos)) {
+                break;
+            }
+            prev_input = v3;
+            pos += 64;
+            chars += 64;
+            while (limit - pos >= 64) {
+                v0 = vld1q_u8(source + pos);
+                v1 = vld1q_u8(source + pos + 16);
+                v2 = vld1q_u8(source + pos + 32);
+                v3 = vld1q_u8(source + pos + 48);
+                if (vmaxvq_u8(vorrq_u8(vorrq_u8(v0, v1), vorrq_u8(v2, v3))) >= 0x80) {
+                    break;
+                }
+                prev_input = v3;
+                pos += 64;
+                chars += 64;
+            }
+            continue;
+        }
+
+        {
+            uint8x16_t e0 = neon_utf8_check_block(prev_input, v0, t1, t2, t3,
+                                                  mask_0f, mask_80, thresh_e0, thresh_f0);
+            uint8x16_t e1 = neon_utf8_check_block(v0, v1, t1, t2, t3,
+                                                  mask_0f, mask_80, thresh_e0, thresh_f0);
+            uint8x16_t e2 = neon_utf8_check_block(v1, v2, t1, t2, t3,
+                                                  mask_0f, mask_80, thresh_e0, thresh_f0);
+            uint8x16_t e3 = neon_utf8_check_block(v2, v3, t1, t2, t3,
+                                                  mask_0f, mask_80, thresh_e0, thresh_f0);
+            uint8x16_t err = vorrq_u8(vorrq_u8(e0, e1), vorrq_u8(e2, e3));
+
+            if (vmaxvq_u8(err) != 0) {
+                break;
+            }
+
+            {
+                int8x16_t m0 = vreinterpretq_s8_u8(vcgeq_s8(vreinterpretq_s8_u8(v0), thresh_cont));
+                int8x16_t m1 = vreinterpretq_s8_u8(vcgeq_s8(vreinterpretq_s8_u8(v1), thresh_cont));
+                int8x16_t m2 = vreinterpretq_s8_u8(vcgeq_s8(vreinterpretq_s8_u8(v2), thresh_cont));
+                int8x16_t m3 = vreinterpretq_s8_u8(vcgeq_s8(vreinterpretq_s8_u8(v3), thresh_cont));
+                uint8x16_t cnt = vreinterpretq_u8_s8(
+                    vnegq_s8(vaddq_s8(vaddq_s8(m0, m1), vaddq_s8(m2, m3))));
+                chars += (Uint) vaddvq_u8(cnt);
+            }
+
+            prev_input = v3;
+            pos += 64;
+        }
+    }
+
+    while (limit - pos >= 16) {
+        uint8x16_t input = vld1q_u8(source + pos);
+        if (vmaxvq_u8(input) < 0x80) {
+            if (utf8_has_incomplete_tail(source, pos)) {
+                break;
+            }
+            prev_input = input;
+            pos += 16;
+            chars += 16;
+            continue;
+        }
+
+        {
+            uint8x16_t err = neon_utf8_check_block(prev_input, input, t1, t2, t3,
+                                                   mask_0f, mask_80, thresh_e0, thresh_f0);
+            if (vmaxvq_u8(err) != 0) {
+                break;
+            }
+
+            chars += (Uint) vaddvq_u8(
+                vshrq_n_u8(vcgeq_s8(vreinterpretq_s8_u8(input), thresh_cont), 7));
+            prev_input = input;
+            pos += 16;
+        }
+    }
+#elif defined(ERTS_UTF8_SIMD_SSSE3)
+    const __m128i t1 = _mm_loadu_si128((const __m128i *)tbl_byte1_hi);
+    const __m128i t2 = _mm_loadu_si128((const __m128i *)tbl_byte1_lo);
+    const __m128i t3 = _mm_loadu_si128((const __m128i *)tbl_byte2_hi);
+    const __m128i mask_0f = _mm_set1_epi8(0x0F);
+    const __m128i mask_80 = _mm_set1_epi8((char)0x80);
+    const __m128i thresh_df = _mm_set1_epi8((char)0xDF);
+    const __m128i thresh_ef = _mm_set1_epi8((char)0xEF);
+    const __m128i thresh_cont = _mm_set1_epi8(-65);
+    const __m128i zero = _mm_setzero_si128();
+    __m128i prev_input = zero;
+
+    while (limit - pos >= 16) {
+        while (limit - pos >= 64) {
+            __m128i v0 = _mm_loadu_si128((const __m128i *)(source + pos));
+            __m128i v1 = _mm_loadu_si128((const __m128i *)(source + pos + 16));
+            __m128i v2 = _mm_loadu_si128((const __m128i *)(source + pos + 32));
+            __m128i v3 = _mm_loadu_si128((const __m128i *)(source + pos + 48));
+            __m128i combined = _mm_or_si128(_mm_or_si128(v0, v1),
+                                            _mm_or_si128(v2, v3));
+            if (_mm_movemask_epi8(combined) != 0) {
+                break;
+            }
+            if (utf8_has_incomplete_tail(source, pos)) {
+                goto done;
+            }
+            prev_input = v3;
+            pos += 64;
+            chars += 64;
+        }
+        if (limit - pos < 16) {
+            break;
+        }
+
+        {
+            __m128i input = _mm_loadu_si128((const __m128i *)(source + pos));
+            if (_mm_movemask_epi8(input) == 0) {
+                if (utf8_has_incomplete_tail(source, pos)) {
+                    break;
+                }
+                prev_input = input;
+                pos += 16;
+                chars += 16;
+                continue;
+            }
+
+            {
+                __m128i prev1 = _mm_alignr_epi8(input, prev_input, 15);
+                __m128i prev2 = _mm_alignr_epi8(input, prev_input, 14);
+                __m128i prev3 = _mm_alignr_epi8(input, prev_input, 13);
+
+                __m128i prev1_hi = _mm_and_si128(_mm_srli_epi16(prev1, 4), mask_0f);
+                __m128i prev1_lo = _mm_and_si128(prev1, mask_0f);
+                __m128i input_hi = _mm_and_si128(_mm_srli_epi16(input, 4), mask_0f);
+
+                __m128i byte1_hi = _mm_shuffle_epi8(t1, prev1_hi);
+                __m128i byte1_lo = _mm_shuffle_epi8(t2, prev1_lo);
+                __m128i byte2_hi = _mm_shuffle_epi8(t3, input_hi);
+
+                __m128i sc = _mm_and_si128(_mm_and_si128(byte1_hi, byte1_lo), byte2_hi);
+                __m128i is_34_nz = _mm_or_si128(_mm_subs_epu8(prev2, thresh_df),
+                                                _mm_subs_epu8(prev3, thresh_ef));
+                __m128i is_3_or_4 = _mm_andnot_si128(_mm_cmpeq_epi8(is_34_nz, zero),
+                                                     mask_80);
+                __m128i err = _mm_xor_si128(sc, is_3_or_4);
+
+                if (_mm_movemask_epi8(_mm_cmpeq_epi8(err, zero)) != 0xFFFF) {
+                    break;
+                }
+
+                chars += utf8_popcount16(
+                    (unsigned int)_mm_movemask_epi8(_mm_cmpgt_epi8(input, thresh_cont)));
+                prev_input = input;
+                pos += 16;
+            }
+        }
+    }
+done:
+#endif
+
+    /* Back up over any incomplete multibyte sequence straddling `pos`. */
+    if (pos > 0) {
+        if (source[pos - 1] >= 0xC0) {
+            pos -= 1;
+            chars -= 1;
+        } else if (pos >= 2 && source[pos - 2] >= 0xE0) {
+            pos -= 2;
+            chars -= 1;
+        } else if (pos >= 3 && source[pos - 3] >= 0xF0) {
+            pos -= 3;
+            chars -= 1;
+        }
+    }
+
+    *out_bytes = pos;
+    *out_chars = chars;
+}
+#endif /* ERTS_UTF8_SIMD_NEON || ERTS_UTF8_SIMD_SSSE3 */
+
 
 typedef struct _restart_context {
     byte *bytes;
@@ -201,20 +713,13 @@ static Sint latin1_binary_need(Eterm binary)
     const byte *temp_alloc = NULL, *bytes;
     Uint size;
     Sint need;
-    Sint i;
 
     bytes = erts_get_aligned_binary_bytes(binary, &size, &temp_alloc);
     if (bytes == NULL) {
         return -1;
     }
 
-    for(i = 0, need = 0; i < size; ++i) {
-        if (bytes[i] & ((byte) 0x80)) {
-            need += 2;
-        } else {
-            need += 1;
-        }
-    }
+    need = (Sint)(size + count_high_bit_bytes(bytes, size));
 
     erts_free_aligned_binary_bytes(temp_alloc);
     return need;
@@ -264,8 +769,34 @@ static Uint copy_utf8_bin(byte *target, const byte *source, Uint size,
 	target += c;
 	source += from_source;
     }
+#if defined(ERTS_UTF8_SIMD_NEON) || defined(ERTS_UTF8_SIMD_SSSE3)
+    if (size >= 16) {
+        Uint valid_bytes, valid_chars;
+        simd_validate_utf8_prefix(source, size, &valid_bytes, &valid_chars);
+        if (valid_bytes > 0) {
+            sys_memcpy(target, source, valid_bytes);
+            target += valid_bytes;
+            source += valid_bytes;
+            size -= valid_bytes;
+            copied += valid_bytes;
+            *characters += valid_chars;
+        }
+    }
+#endif
     while (size) {
 	if (((*source) & ((byte) 0x80)) == 0) {
+#if !defined(ERTS_UTF8_SIMD_NEON) && !defined(ERTS_UTF8_SIMD_SSSE3)
+            Uint ascii = simd_skip_ascii(source, size);
+            if (ascii > 0) {
+                sys_memcpy(target, source, ascii);
+                target += ascii;
+                source += ascii;
+                size -= ascii;
+                copied += ascii;
+                *characters += ascii;
+                continue;
+            }
+#endif
 	    *(target++) = *(source++);
 	    --size; ++copied;
 	} else if (((*source) & ((byte) 0xE0)) == 0xC0) {
@@ -896,13 +1427,7 @@ BIF_RETTYPE unicode_bin_is_7bit_1(BIF_ALIST_1)
         BIF_RET(am_false);
     }
 
-    ret = am_true;
-    for (Uint i = 0; i < size; i++) {
-        if (bytes[i] & ((byte) 0x80)) {
-            ret = am_false;
-            break;
-        }
-    }
+    ret = is_bytes_7bit(bytes, size) ? am_true : am_false;
 
     erts_free_aligned_binary_bytes(temp_alloc);
     BIF_RET(ret);
@@ -1186,8 +1711,59 @@ analyze_utf8(const byte *source, Uint size, const byte **err_pos, Uint *num_char
 	is_latin1 = 1;
 	latin1_count = 0;
     }
+#if defined(ERTS_UTF8_SIMD_NEON) || defined(ERTS_UTF8_SIMD_SSSE3)
+    if (num_latin1_chars == NULL && size >= 16) {
+        Uint simd_limit = size;
+        if (max_chars) {
+            simd_limit = (max_chars > 1) ? MIN(simd_limit, max_chars - 1) : 0;
+        }
+        if (left) {
+            simd_limit = (*left > 1) ? MIN(simd_limit, (Uint)(*left - 1)) : 0;
+        }
+        if (simd_limit >= 16) {
+            Uint valid_bytes, valid_chars;
+            simd_validate_utf8_prefix(source, simd_limit,
+                                      &valid_bytes, &valid_chars);
+            if (valid_bytes > 0) {
+                source += valid_bytes;
+                size -= valid_bytes;
+                nchars += valid_chars;
+                *err_pos = source;
+                if (left) {
+                    *left -= (int) valid_chars;
+                }
+            }
+        }
+    }
+#endif
     while (size) {
 	if (((*source) & ((byte) 0x80)) == 0) {
+            if (size >= 16) {
+                Uint simd_limit = size;
+                if (max_chars) {
+                    Uint rem = max_chars - nchars;
+                    simd_limit = (rem > 1) ? MIN(simd_limit, rem - 1) : 0;
+                }
+                if (left) {
+                    simd_limit = (*left > 1) ? MIN(simd_limit, (Uint)(*left - 1)) : 0;
+                }
+                if (simd_limit >= 16) {
+                    Uint ascii = simd_skip_ascii(source, simd_limit);
+                    if (ascii > 0) {
+                        source += ascii;
+                        size -= ascii;
+                        nchars += ascii;
+                        *err_pos = source;
+                        if (num_latin1_chars) {
+                            latin1_count += ascii;
+                        }
+                        if (left) {
+                            *left -= (int) ascii;
+                        }
+                        continue;
+                    }
+                }
+            }
 	    source++;
 	    --size;
 	    if (num_latin1_chars)
