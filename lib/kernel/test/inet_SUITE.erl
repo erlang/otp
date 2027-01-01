@@ -49,6 +49,7 @@
 	 lookup_bad_search_option/1,
 	 getif/1,
 	 getif_ifr_name_overflow/1,getservbyname_overflow/1, getifaddrs/1,
+	 check_ip_netmask/1,
 	 is_ip_address/1,
 	 parse_strict_address/1, ipv4_mapped_ipv6_address/1, ntoa/1,
          simple_netns/1, simple_netns_open/1,
@@ -80,7 +81,8 @@ all() ->
      gethostnative_debug_level, gethostnative_soft_restart,
      lookup_bad_search_option,
      getif, getif_ifr_name_overflow, getservbyname_overflow,
-     getifaddrs, parse_strict_address, ipv4_mapped_ipv6_address, ntoa,
+     getifaddrs, check_ip_netmask,
+     parse_strict_address, ipv4_mapped_ipv6_address, ntoa,
      simple_netns, simple_netns_open,
      add_del_host, add_del_host_v6,
      simple_bind_to_device, simple_bind_to_device_open,
@@ -1822,6 +1824,61 @@ getifaddrs(Config) when is_list (Config) ->
     do_getifaddrs(inet),
     do_getifaddrs(socket),
     getifaddrs_verify_backends().
+
+%% Test that check_ip compares every address component with its own mask.
+check_ip_netmask(Config) when is_list(Config) ->
+    {ok, IfAddrs} = net:getifaddrs(),
+    case find_loopback_netmask(IfAddrs) of
+        {ok, Mask} ->
+            LocalIp = {127, 0, 0, 1},
+            PeerIp = {8, 8, 8, 8},
+            true = addresses_differ_in_subnet(LocalIp, PeerIp, Mask),
+            Previous = application:get_env(kernel, check_ip),
+            ok = application:set_env(kernel, check_ip, true),
+            process_flag(trap_exit, true),
+            try
+                ok = inet_epmd_socket:check_ip(LocalIp, LocalIp),
+                Pid = spawn_link(
+                        fun() ->
+                                inet_epmd_socket:check_ip(LocalIp, PeerIp)
+                        end),
+                receive
+                    {'EXIT', Pid, shutdown} ->
+                        ok;
+                    {'EXIT', Pid, Reason} ->
+                        ct:fail({peer_not_rejected, Reason})
+                after 5000 ->
+                        exit(Pid, kill),
+                        ct:fail(peer_check_timed_out)
+                end
+            after
+                process_flag(trap_exit, false),
+                case Previous of
+                    {ok, Value} ->
+                        ok = application:set_env(kernel, check_ip, Value);
+                    undefined ->
+                        ok = application:unset_env(kernel, check_ip)
+                end
+            end;
+        error ->
+            {skip, no_ipv4_loopback_netmask}
+    end.
+
+find_loopback_netmask(
+  [#{addr := #{addr := {127, 0, 0, 1}},
+     netmask := #{addr := {_, _, _, _} = Mask}} | _]) ->
+    {ok, Mask};
+find_loopback_netmask([_ | Rest]) ->
+    find_loopback_netmask(Rest);
+find_loopback_netmask([]) ->
+    error.
+
+addresses_differ_in_subnet(AddrA, AddrB, Mask) ->
+    lists:any(
+      fun(I) ->
+              (element(I, AddrA) band element(I, Mask)) =/=
+                  (element(I, AddrB) band element(I, Mask))
+      end, lists:seq(1, tuple_size(Mask))).
 
 do_getifaddrs(Backend) ->
     try do_getifaddrs2(Backend) of

@@ -680,6 +680,6 @@ mask(Addr, Mask) when tuple_size(Addr) =:= tuple_size(Mask)->
     end.
 %%
 mask(Addr, Mask, N, I) when I =< N ->
-    [element(N, Addr) band element(N, Mask) | mask(Addr, Mask, N, I + 1)];
+    [element(I, Addr) band element(I, Mask) | mask(Addr, Mask, N, I + 1)];
 mask(_, _, _, _) ->
     [].
