@@ -40,7 +40,7 @@
 	 per_enc_open_type/2,
 	 per_enc_restricted_string/3,
 	 per_enc_small_number/2]).
--export([per_enc_extension_bit/2,per_enc_extensions/4,
+-export([per_enc_extension_bit/2,per_enc_extensions/3,
          per_enc_extensions_map/4,
          per_enc_optional/2]).
 -export([per_enc_sof/5]).
@@ -343,15 +343,16 @@ per_enc_extension_bit(Val0, _Aligned) ->
     B++build_cond([[{eq,Val,[]},{put_bits,0,1,[1]}],
 		   ['_',{put_bits,1,1,[1]}]]).
 
-per_enc_extensions(Val0, Pos0, NumBits, Aligned) when NumBits > 0 ->
-    Pos = Pos0 + 1,
+per_enc_extensions(Val0, [_|_]=Positions, Aligned) ->
+    NumBits = length(Positions),
+    Elements = [Pos + 1 || Pos <- Positions],
     {B,[Val,Bitmap]} = mk_vars(Val0, [bitmap]),
     Length = per_enc_small_length(NumBits, Aligned),
     PutBits = case NumBits of
 		  1 -> [{put_bits,1,1,[1]}];
 		  _ -> [{put_bits,Bitmap,NumBits,[1]}]
 	      end,
-    B++[{call,per_common,extension_bitmap,[Val,Pos,Pos+NumBits],Bitmap},
+    B++[{call,per_common,extension_bitmap,[Val,Elements],Bitmap},
 	{list,[{'cond',[[{eq,Bitmap,0}],
 			['_'|Length ++ PutBits]]}],
 	 {var,"Extensions"}}].
