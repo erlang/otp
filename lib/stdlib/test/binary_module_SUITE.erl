@@ -22,7 +22,7 @@
 -module(binary_module_SUITE).
 
 -export([all/0, suite/0,
-         interesting/1,ac_simd_root_skip/1,scope_return/1,random_ref_comp/1,random_ref_sr_comp/1,
+         interesting/1,ac_simd_root_skip/1,bm_simd_match/1,scope_return/1,random_ref_comp/1,random_ref_sr_comp/1,
 	 random_ref_fla_comp/1,parts/1, bin_to_list/1, list_to_bin/1,
 	 copy/1, referenced/1,guard/1,encode_decode/1,badargs/1,longest_common_trap/1,
          check_no_invalid_read_bug/1,error_info/1, hex_encoding/1, join/1, doctests/1]).
@@ -36,7 +36,7 @@ suite() ->
      {timetrap,{minutes,10}}].
 
 all() ->
-    [scope_return,interesting, ac_simd_root_skip,
+    [scope_return,interesting, ac_simd_root_skip, bm_simd_match,
      random_ref_fla_comp, random_ref_sr_comp,
      random_ref_comp, parts, bin_to_list, list_to_bin, copy, copy_reductions,
      referenced, guard, encode_decode, badargs,
@@ -435,6 +435,83 @@ ac_simd_root_skip(Config) when is_list(Config) ->
     Fallback = binary:compile_pattern([<<Byte>> || Byte <- lists:seq(1, 17)]),
     {ac, _} = Fallback,
     {2, 1} = binary:match(<<0, 0, 17>>, Fallback),
+    ok.
+
+%% Exercise SIMD single-pattern match/matches/split across chunk boundaries,
+%% overlapping candidates, scopes, adversarial periodic inputs, and loop limits.
+bm_simd_match(Config) when is_list(Config) ->
+    Needles = [<<",">>, <<"\r\n">>, <<"aba">>, <<"\r\n\r\n">>,
+               <<"0123456789abcdef">>,
+               binary:copy(<<"xy">>, 16)],
+    lists:foreach(
+      fun(Needle) ->
+              CP = binary:compile_pattern(Needle),
+              NLen = byte_size(Needle),
+              lists:foreach(
+                fun(Off) ->
+                        Pre = binary:copy(<<"Z">>, Off),
+                        Suf = binary:copy(<<"Q">>, 35),
+                        Subj = <<Pre/binary, Needle/binary, Suf/binary>>,
+                        {Off, NLen} = binary:match(Subj, CP),
+                        [{Off, NLen}] = binary:matches(Subj, CP),
+                        [Pre, Suf] = binary:split(Subj, CP),
+                        [Pre, Suf] = binary:split(Subj, CP, [global]),
+                        Unaligned = make_unaligned(Subj),
+                        {Off, NLen} = binary:match(Unaligned, CP),
+                        [{Off, NLen}] = binary:matches(Unaligned, CP),
+                        if
+                            Off > 0 ->
+                                nomatch = binary:match(Subj, CP, [{scope, {0, Off}}]);
+                            true ->
+                                ok
+                        end,
+                        {Off, NLen} = binary:match(Subj, CP, [{scope, {Off, NLen}}])
+                end,
+                [0, 1, 14, 15, 16, 17, 30, 31, 32, 33, 47, 48, 63, 64, 65])
+      end,
+      Needles),
+
+    %% Overlapping candidates across 16- and 32-byte boundaries
+    lists:foreach(
+      fun({Subj, Pat}) ->
+              ExpFirst = binref:match(Subj, Pat),
+              ExpFirst = binary:match(Subj, Pat),
+              ExpAll = binref:matches(Subj, Pat),
+              ExpAll = binary:matches(Subj, Pat),
+              ExpSplit = binref:split(Subj, Pat, [global]),
+              ExpSplit = binary:split(Subj, Pat, [global])
+      end,
+      [{binary:copy(<<"a">>, 70), <<"aa">>},
+       {binary:copy(<<"a">>, 70), <<"aaa">>},
+       {binary:copy(<<"ab">>, 40), <<"aba">>},
+       {<<(binary:copy(<<"x">>, 14))/binary, "abababa", (binary:copy(<<"x">>, 20))/binary>>, <<"aba">>},
+       {<<(binary:copy(<<"x">>, 15))/binary, "\r\n\r\n", (binary:copy(<<"x">>, 20))/binary>>, <<"\r\n">>},
+       {binary:copy(<<"a">>, 4096),
+        <<(binary:copy(<<"a">>, 100))/binary, "b", (binary:copy(<<"a">>, 100))/binary>>},
+       {<<(binary:copy(<<"a">>, 4096))/binary, "b", (binary:copy(<<"a">>, 100))/binary>>,
+        <<(binary:copy(<<"a">>, 100))/binary, "b", (binary:copy(<<"a">>, 100))/binary>>}]),
+
+    %% Verify yielding & forward progress even at extreme binary_loop_limit values
+    erts_debug:set_internal_state(available_internal_state, true),
+    OldLimit = erts_debug:set_internal_state(binary_loop_limit, default),
+    try
+        BigLF = <<(binary:copy(<<"hello world\n">>, 200))/binary, "\r\n">>,
+        BigCRLF = binary:copy(<<"key: value\r\n">>, 200),
+        lists:foreach(
+          fun(Limit) ->
+                  _ = erts_debug:set_internal_state(binary_loop_limit, Limit),
+                  ExpM = binref:match(BigLF, <<"\r\n">>),
+                  ExpM = binary:match(BigLF, <<"\r\n">>),
+                  ExpA1 = binref:matches(BigLF, <<"\n">>),
+                  ExpA1 = binary:matches(BigLF, <<"\n">>),
+                  ExpA2 = binref:matches(BigCRLF, <<"\r\n">>),
+                  ExpA2 = binary:matches(BigCRLF, <<"\r\n">>)
+          end,
+          [2, 3, 10, 100])
+    after
+        _ = erts_debug:set_internal_state(binary_loop_limit, OldLimit),
+        erts_debug:set_internal_state(available_internal_state, false)
+    end,
     ok.
 
 do_interesting(Module) ->
