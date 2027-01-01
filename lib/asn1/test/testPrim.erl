@@ -245,7 +245,7 @@ enc_error(Tag,T, V) ->
     end.
 
 real(jer) -> ok; % Temporary workaround
-real(_Rules) ->
+real(Rules) ->
     %%==========================================================
     %% AngleInRadians ::= REAL
     %%==========================================================
@@ -295,7 +295,56 @@ real(_Rules) ->
     real_roundtrip('AngleInRadians', "-5", "-5.E+0"),
     real_roundtrip('AngleInRadians', "-53", "-53.E+0"),
 
+    real_decode_binary(Rules),
+
     ok.
+
+%% Binary encodings that our encoder never produces; X.690, 8.5.7.
+real_decode_binary(Rules) ->
+    Dec = fun(Hex) -> real_decode(Rules, 'AngleInRadians', Hex) end,
+
+    %% Base 2, scaling factor 0 through 3
+    {1,2,1} = Dec("80 01 01"),
+    {1,2,1} = Dec("84 00 01"),
+    {1,2,2} = Dec("88 00 01"),
+    {5,2,2} = Dec("8C FF 05"),
+    {-5,2,0} = Dec("CC FD 05"),
+
+    %% Base 8
+    {1,2,3} = Dec("90 01 01"),
+    {3,2,-4} = Dec("98 FE 03"),
+    {-3,2,6} = Dec("DC 01 03"),
+
+    %% Base 16
+    {1,2,4} = Dec("A0 01 01"),
+    {3,2,-7} = Dec("A4 FE 03"),
+    {-258,2,7} = Dec("EC 01 01 02"),
+
+    %% Exponent in 2 octets, 3 octets, and with explicit length
+    {1,2,769} = Dec("95 01 00 01"),
+    {1,2,-1023} = Dec("A5 FF 00 01"),
+    {1,2,196610} = Dec("9A 01 00 00 01"),
+    {1,2,67108867} = Dec("AF 04 01 00 00 00 01"),
+    {-1,2,-50331647} = Dec("D7 04 FF 00 00 00 01"),
+
+    %% Reserved base
+    {error,{asn1,{non_supported_base,3}}} = Dec("B0 01 01"),
+    ok.
+
+real_decode(Rules, Type, Hex) ->
+    Contents = asn1_test_lib:hex_to_bin(Hex),
+    Tag = case Rules of
+              ber -> <<9>>;
+              _ -> <<>>
+          end,
+    Encoded = <<Tag/binary,(byte_size(Contents)),Contents/binary>>,
+    try 'Real':decode(Type, Encoded) of
+        {ok,Value} -> Value;
+        {error,{asn1,{Reason,_Stk}}} -> {error,{asn1,Reason}};
+        Value -> Value
+    catch
+        _:{error,{asn1,Reason}} -> {error,{asn1,Reason}}
+    end.
 
 real_roundtrip(T, V) ->
     real_roundtrip(T, V, V).
