@@ -496,7 +496,7 @@ pad(CD, Length, both, Char) when is_integer(Length) ->
 -spec trim(String) -> unicode:chardata() when
       String :: unicode:chardata().
 trim(Str) ->
-    trim_n(Str, both, unicode_util:pattern_whitespace()).
+    trim(Str, both).
 
 -doc """
 Equivalent to [`trim(String, Dir, Whitespace})`](`trim/3`) where 
@@ -508,6 +508,13 @@ as Pattern_White_Space in
 -spec trim(String, Dir) -> unicode:chardata() when
       String :: unicode:chardata(),
       Dir :: direction() | 'both'.
+trim(Bin, both) when is_binary(Bin) ->
+    trim(trim_l(Bin, unicode_util:pattern_whitespace()), trailing);
+trim(Bin, trailing) when is_binary(Bin) ->
+    case is_ascii_bin(Bin) of
+        true -> trim_ascii_end(Bin, byte_size(Bin));
+        false -> trim_n(Bin, trailing, unicode_util:pattern_whitespace())
+    end;
 trim(Str, Dir) when Dir =:= leading; Dir =:= trailing; Dir =:= both ->
     trim_n(Str, Dir, unicode_util:pattern_whitespace()).
 
@@ -1735,6 +1742,25 @@ trim_t(Bin, N, Seps, Acc, Keep) when is_binary(Bin) ->
         <<>> -> unstack(Keep);
         Kept -> unstack([Kept|Acc])
     end.
+
+%% Look at the whole binary, as the general search raises on some malformed
+%% UTF-8 even when the last byte is not whitespace.
+is_ascii_bin(<<W:56, Rest/binary>>) when W band ?SWAR_MASK80 =:= 0 ->
+    is_ascii_bin(Rest);
+is_ascii_bin(<<C, Rest/binary>>) when C < 128 ->
+    is_ascii_bin(Rest);
+is_ascii_bin(Bin) ->
+    Bin =:= <<>>.
+
+%% CR and LF are whitespace both separately and as a cluster.
+trim_ascii_end(Bin, N) when N > 0 ->
+    case binary:at(Bin, N - 1) of
+        C when C =:= $\s; C >= $\t, C =< $\r -> trim_ascii_end(Bin, N - 1);
+        _ when N =:= byte_size(Bin) -> Bin;
+        _ -> binary:part(Bin, 0, N)
+    end;
+trim_ascii_end(_, 0) ->
+    <<>>.
 
 %% A binary: the part up to its last non-separator cluster.
 trim_tb(Bin, N, {GCs,_,_}=Seps0) ->

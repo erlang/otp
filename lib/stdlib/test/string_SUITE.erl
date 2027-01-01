@@ -327,6 +327,8 @@ pad(_) ->
     ok.
 
 trim(_) ->
+    ?assertEqual(<<"abc def">>, string:trim(<<"  abc def\t\n\v\f\r\n ">>)),
+    ?assertEqual(<<" x">>, string:trim(<<" x\r\n">>, trailing)),
     Str = "\t\s..Ha\s.llå..\t\n\r",
     ?TEST("", [], ""),
     ?TEST(Str, [both, "x"], Str),
