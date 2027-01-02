@@ -44,7 +44,8 @@
          is_whitespace/1,
          category/1,
          is_id/1,
-         incomplete_utf32_to_latin1/1
+         incomplete_utf32_to_latin1/1,
+         errors_across_chunks/1
         ]).
 
 suite() ->
@@ -62,7 +63,8 @@ all() ->
      bin_is_7bit,
      {group, classify},
      error_info,
-     incomplete_utf32_to_latin1].
+     incomplete_utf32_to_latin1,
+     errors_across_chunks].
 
 groups() -> 
     [{binaries_errors,[parallel],
@@ -193,6 +195,43 @@ utf32_inner_loop([_|List], BrokenPart, BrokenSz, PartlyBroken, PBSz, Endian) ->
     utf32_inner_loop(List, BrokenPart, BrokenSz, PartlyBroken, PBSz, Endian);
 utf32_inner_loop([], _, _, _, _, _) ->
     ok.
+
+%% OTP converts large data in chunks. An error must give the same result
+%% wherever a chunk ends, even right after the first byte of a character.
+errors_across_chunks(Config) when is_list(Config) ->
+    Results = [{Fun, In, unicode:Fun(In)} || {Fun, In} <- errors_across_chunks()],
+    setlimit(10),
+    try
+        [{Fun, In, Result} = {Fun, In, unicode:Fun(In)} || {Fun, In, Result} <- Results]
+    after
+        setlimit(default)
+    end,
+    ok.
+
+errors_across_chunks() ->
+    lists:append(
+      [error_across_chunks(N, Invalid) ||
+          N <- lists:seq(0, 150),
+          Invalid <- [<<16#E2,16#41>>, <<16#E2,16#82,16#41>>,
+                      <<16#F0,16#9F,16#98,16#41>>, <<16#C3,16#C3,16#A9>>]]).
+
+error_across_chunks(N, Invalid) ->
+    Prefix = binary:copy(<<"a">>, N),
+    Rest = <<Invalid/binary, (binary:copy(<<"b">>, 100))/binary>>,
+    Bin = <<Prefix/binary, Rest/binary>>,
+    List = binary_to_list(Prefix),
+    {error, Prefix, Rest} = unicode:characters_to_binary(Bin),
+    {error, Prefix, Rest} = unicode:characters_to_binary([Bin]),
+    {error, <<"x", Prefix/binary>>, [Rest]} = unicode:characters_to_binary([$x, Bin]),
+    {error, List, Rest} = unicode:characters_to_list(Bin),
+    {error, List, [Rest]} = unicode:characters_to_list([Bin]),
+    {error, [$x | List], [Rest]} = unicode:characters_to_list([$x, Bin]),
+    %% The invalid character may also start in the binary before.
+    Split = [[<<Prefix/binary, Head/binary>>, Tail] ||
+                K <- lists:seq(1, byte_size(Invalid) - 1),
+                <<Head:K/binary, Tail/binary>> <- [Rest]],
+    [{Fun, In} || Fun <- [characters_to_binary, characters_to_list],
+                  In <- [Bin, [Bin], [$x, Bin] | Split]].
 
 incomplete_utf32_to_latin1(Config) when is_list(Config) ->
     Cases = [{big,    <<0,0,0,$A, 0,0,0>>, <<0,0,0>>},
