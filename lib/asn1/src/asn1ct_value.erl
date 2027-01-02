@@ -317,6 +317,9 @@ c_string(C,Default) ->
 	    Sv;
 	{'SingleValue',V} when is_integer(V) ->
 	    [V];
+	{{'SingleValue',Sv},[]} when is_list(Sv) ->
+	    %% Extensible. Use the characters in the extension root.
+	    Sv;
 	no ->
 	    Default
     end.
