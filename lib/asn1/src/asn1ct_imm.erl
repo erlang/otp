@@ -2920,11 +2920,14 @@ greatest_Ub(L) ->
 	false -> lists:max(L)
     end.
 
-get_constraint(C, Key) ->
-    case lists:keyfind(Key, 1, C) of
-	false -> no;
-	{_,V} -> V
-    end.
+get_constraint([{'PermittedAlphabet',{{_,_},[]}}|T], Key) ->
+    %% An extensible permitted alphabet is not PER-visible
+    %% (X.691, 10.3.11).
+    get_constraint(T, Key);
+get_constraint([{Key,V}|_], Key) -> V;
+get_constraint([_|T], Key) ->
+    get_constraint(T, Key);
+get_constraint([], _) -> no.
 
 get_constraints([{Key,_}=Pair|T], Key) ->
     [Pair|get_constraints(T, Key)];

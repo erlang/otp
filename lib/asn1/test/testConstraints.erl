@@ -233,6 +233,20 @@ int_constraints(Rules) ->
     roundtrip('ShorterExt', "abcdef"),
 
     %%==========================================================
+    %%  Extensible permitted alphabets (GH-11862)
+    %%==========================================================
+
+    v_roundtrip(Rules, 'ExtAlphabetIntersection', "ab"),
+    v_roundtrip(Rules, 'ExtAlphabetFirst', "ab"),
+    v_roundtrip(Rules, 'ExtAlphabetLast', "ab"),
+    v_roundtrip(Rules, 'ExtAlphabetRestricted', "ab"),
+
+    %% Characters outside of the extension root.
+    roundtrip('ExtAlphabetIntersection', "A1"),
+    roundtrip('ExtAlphabetFirst', "A1"),
+    roundtrip('ExtAlphabetLast', "A1"),
+
+    %%==========================================================
     %%  Unions of INTEGER constraints
     %%==========================================================
     seq_roundtrip(Rules, 'SeqOverlapping', 'SeqNonOverlapping', 7580),
@@ -300,7 +314,15 @@ v(uper, 'Sv2', 18) -> "808900";
 v(Rule, 'Sv3', a) -> v(Rule, 'Sv2', 2);
 v(Rule, 'Sv3', b) -> v(Rule, 'Sv2', 3);
 v(Rule, 'Sv3', z) -> v(Rule, 'Sv2', 17);
-v(Rule, 'Sv3', Val) when is_integer(Val) -> v(Rule, 'Sv2', Val).
+v(Rule, 'Sv3', Val) when is_integer(Val) -> v(Rule, 'Sv2', Val);
+v(ber, 'ExtAlphabetIntersection', "ab") -> "16026162";
+v(per, 'ExtAlphabetIntersection', "ab") -> "406162";
+v(uper, 'ExtAlphabetIntersection', "ab") -> "70E2";
+v(Rule, 'ExtAlphabetFirst', Val) -> v(Rule, 'ExtAlphabetIntersection', Val);
+v(Rule, 'ExtAlphabetLast', Val) -> v(Rule, 'ExtAlphabetIntersection', Val);
+v(ber, 'ExtAlphabetRestricted', "ab") -> "16026162";
+v(per, 'ExtAlphabetRestricted', "ab") -> "0201";
+v(uper, 'ExtAlphabetRestricted', "ab") -> "0204".
 
 shorter_ext(per, "a") -> <<16#80,16#01,16#61>>;
 shorter_ext(uper, "a") -> <<16#80,16#E1>>;

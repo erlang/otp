@@ -105,6 +105,12 @@ pdf OBJECT IDENTIFIER ::= {1,2,3,4,5}
 
 ShorterExt ::= IA5String (SIZE (5, ...))
 
+-- An extensible permitted alphabet is not PER-visible.
+ExtAlphabetIntersection ::= IA5String (SIZE (1..4) ^ FROM ("a".."z", ...))
+ExtAlphabetFirst ::= IA5String (FROM ("a".."z", ...)) (SIZE (1..4))
+ExtAlphabetLast ::= IA5String (SIZE (1..4)) (FROM ("a".."z", ...))
+ExtAlphabetRestricted ::= IA5String (FROM ("a".."z", ...)) (FROM ("a".."f"))
+
 SeqOverlapping ::= SEQUENCE {
     v Overlapping
 }
