@@ -44,7 +44,7 @@ jobs:
         with:
           name: otp_prebuilt
       - name: Build on FreeBSD
-        uses: vmactions/freebsd-vm@c46abacb49f09938ca4e1702d15d836285d694cc # v1.5.9
+        uses: vmactions/freebsd-vm@c988f98e3e04e1964deb98d515dcecb3ab6bee60 # v1.6.3
         with:
             usesh: true
             copyback: false
